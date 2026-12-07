@@ -199,7 +199,19 @@ public final class MobScriptRegistry {
 		validate(script);
 		saveSource(code.encode(script));
 	}
-	public synchronized void saveSource(String source) throws IOException {
+	/**
+	 * Rewrites a script in the older step format in the Python-style language (see {@link ScriptConverter}). The old
+	 * file is kept as scripts/converted/&lt;id&gt;.mfs.
+	 */
+	public synchronized void convert(String id) throws IOException {
+		String source = source(id);
+		String converted = code.toLanguage(source);
+		Path backups = directory.resolve("converted");
+		Files.createDirectories(backups);
+		Files.writeString(backups.resolve(id + ".mfs"), source, StandardCharsets.UTF_8);
+		saveSource(converted);
+	}
+		public synchronized void saveSource(String source) throws IOException {
 		writeSource(directory, source);
 		reload();
 	}

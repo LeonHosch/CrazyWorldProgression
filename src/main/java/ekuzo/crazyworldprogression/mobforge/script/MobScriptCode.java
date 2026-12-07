@@ -29,21 +29,57 @@ public final class MobScriptCode {
      * command names and constant inputs are checked here, so mistakes are still reported with their line on load.
      */
     public MobScript decode(String source) {
+        return decodeWithLines(source, new ArrayList<>());
+    }
+
+    /**
+     * Like {@link #decode(String)}; {@code at} receives the source line (from 0) of every step, -1 where a step has
+     * no line of its own. For Python-style scripts these are the commands written out in full.
+     */
+    private MobScript decodeWithLines(String source, List<Integer> at) {
         try {
-            return decode(source, new ArrayList<>());
+            return decode(source, at);
         } catch (IllegalArgumentException legacyError) {
+            at.clear();
             ekuzo.crazyworldprogression.script.lang.Program program;
+            List<ScriptCommands.Placed> placed;
             try {
                 program = ekuzo.crazyworldprogression.script.lang.Program.compile(source);
                 if (program.id().isEmpty()) throw new ekuzo.crazyworldprogression.script.lang.ScriptError(1, "First line must be script <id>");
-                ScriptCommands.check(program, yaml);
+                placed = ScriptCommands.check(program, yaml);
             } catch (ekuzo.crazyworldprogression.script.lang.ScriptError languageError) {
                 // A file written entirely in the older format keeps its older error message.
                 if (looksLikeStepFormat(source)) throw legacyError;
                 throw new IllegalArgumentException(languageError.getMessage(), languageError);
             }
-            return MobScript.program(program);
+            List<MobScript.Step> steps = new ArrayList<>();
+            for (ScriptCommands.Placed command : placed) {
+                steps.add(command.step());
+                at.add(command.wholeLine() ? command.line() - 1 : -1);
+            }
+            return MobScript.program(program, steps);
         }
+    }
+
+    /**
+     * The script in the Python-style language (tabs, elif, check functions), running the same commands. Only files in
+     * the older step format can be converted.
+     */
+    public String toLanguage(String source) {
+        MobScript before = decode(source);
+        if (before.usesLanguage()) throw new IllegalArgumentException("Script " + before.id() + " already uses the new style");
+        String converted = ScriptConverter.convert(source);
+        MobScript after;
+        try {
+            after = decode(converted);
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalArgumentException("Could not convert " + before.id() + ": " + exception.getMessage(), exception);
+        }
+        if (!after.id().equals(before.id())) throw new IllegalArgumentException("Could not convert " + before.id());
+        // A script without blocks or shortened inputs reads the same in both styles and keeps running as steps.
+        if (!after.usesLanguage() && !after.steps().equals(before.steps()))
+            throw new IllegalArgumentException("Could not convert " + before.id());
+        return converted;
     }
 
     /**
@@ -205,13 +241,13 @@ public final class MobScriptCode {
     /** The source line (from 0) a decoded step comes from, or -1 for implied block ends and unknown steps. */
     public int stepLine(String source, int index) {
         List<Integer> at = new ArrayList<>();
-        decode(source, at);
+        decodeWithLines(source, at);
         return index < 0 || index >= at.size() ? -1 : at.get(index);
     }
 
     public String replaceSteps(String source, Map<Integer, MobScript.Step> replacements) {
         List<Integer> at = new ArrayList<>();
-        MobScript script = decode(source, at);
+        MobScript script = decodeWithLines(source, at);
         String[] lines = source.split("\\R", -1);
         for (Map.Entry<Integer, MobScript.Step> entry : replacements.entrySet()) {
             int index = entry.getKey();
@@ -222,11 +258,32 @@ public final class MobScriptCode {
                 throw new IllegalArgumentException("Step " + (index + 1) + " is not a single command");
             String original = lines[at.get(index)];
             int spaces = 0;
-            while (spaces < original.length() && original.charAt(spaces) == ' ') spaces++;
+            while (spaces < original.length() && (original.charAt(spaces) == ' ' || original.charAt(spaces) == '\t')) spaces++;
+            String code = stripComment(original).strip();
+            // A call that goes on over more lines cannot be replaced line by line.
+            if (script.usesLanguage() && !(code.endsWith(")") && balanced(code)))
+                throw new IllegalArgumentException("Step " + (index + 1) + " is not a single-line command");
             String comment = original.substring(stripComment(original).length());
             lines[at.get(index)] = original.substring(0, spaces) + encoded[2] + (comment.isEmpty() ? "" : "  " + comment);
         }
         return String.join(source.contains("\r\n") ? "\r\n" : "\n", lines);
+    }
+
+    /** True when every bracket opened in the text is closed again (outside strings). */
+    private static boolean balanced(String code) {
+        int depth = 0; char quote = 0;
+        for (int i = 0; i < code.length(); i++) {
+            char c = code.charAt(i);
+            if (quote != 0) {
+                if (c == '\\') i++;
+                else if (c == quote) quote = 0;
+                continue;
+            }
+            if (c == '"' || c == '\'') quote = c;
+            else if (c == '(' || c == '[' || c == '{') depth++;
+            else if (c == ')' || c == ']' || c == '}') depth--;
+        }
+        return depth == 0 && quote == 0;
     }
 
     private static String stripComment(String line) {

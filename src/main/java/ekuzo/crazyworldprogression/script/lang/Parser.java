@@ -13,7 +13,7 @@ public final class Parser {
 	private static final Pattern HEADER = Pattern.compile("script\\s+([^\\s#]+)\\s*(#.*)?");
 	private static final Pattern ID = Pattern.compile("[a-z0-9_-]+");
 	static final Set<String> KEYWORDS = Set.of("if", "elif", "else", "while", "for", "in", "def", "return", "break",
-			"continue", "pass", "and", "or", "not", "True", "False", "None", "global", "is");
+			"continue", "pass", "and", "or", "not", "True", "False", "None", "true", "false", "null", "global", "is");
 	private static final Set<String> UNSUPPORTED = Set.of("import", "class", "try", "except", "finally", "with",
 			"lambda", "yield", "async", "await", "del", "raise", "assert", "nonlocal");
 	private final List<Token> tokens;
@@ -390,9 +390,10 @@ public final class Parser {
 			}
 			case NAME: {
 				switch (token.text()) {
-					case "True": return new Const(Boolean.TRUE, line);
-					case "False": return new Const(Boolean.FALSE, line);
-					case "None": return new Const(null, line);
+					// true/false/null as well: MobForge scripts have always written them in lowercase.
+					case "True", "true": return new Const(Boolean.TRUE, line);
+					case "False", "false": return new Const(Boolean.FALSE, line);
+					case "None", "null": return new Const(null, line);
 					default:
 						if (KEYWORDS.contains(token.text())) throw new ScriptError(line, "Unexpected '" + token.text() + "'");
 						return new Name(token.text(), line);

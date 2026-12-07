@@ -20,7 +20,14 @@ public record MobScript(String id, List<Step> steps, ekuzo.crazyworldprogression
 	public MobScript(String id, List<Step> steps) { this(id, steps, null, null); }
 	/** A script in the Python-style language. */
 	public static MobScript program(ekuzo.crazyworldprogression.script.lang.Program program) {
-		return new MobScript(program.id(), List.of(), program, null);
+		return program(program, List.of());
+	}
+	/**
+	 * {@code steps} are the commands written out in full in the source, in source order. They are not run as steps;
+	 * they let previews, the workshop helpers and dependency checks see what the script does.
+	 */
+	public static MobScript program(ekuzo.crazyworldprogression.script.lang.Program program, List<Step> steps) {
+		return new MobScript(program.id(), steps, program, null);
 	}
 	/** True for scripts in the Python-style language, run by the script VM. */
 	public boolean usesLanguage() { return program != null; }

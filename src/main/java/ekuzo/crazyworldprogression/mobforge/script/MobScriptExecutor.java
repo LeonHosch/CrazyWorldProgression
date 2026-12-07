@@ -122,8 +122,13 @@ public final class MobScriptExecutor {
 			created.resumeFrom = (MobScript.EncounterEndStep) script.steps().get(created.step - 1);
 		}
 		if (script.usesLanguage()) {
+			// Written-out commands keep the positions they were written with; the checkpoint's spawn moves too.
+			if (created.resumeFrom != null) created.resumeFrom = (MobScript.EncounterEndStep)
+					ekuzo.crazyworldprogression.portals.PocketEditorService.translate(created.resumeFrom, script.offset());
 			ScriptInstance instance = new ScriptInstance(script.program(), name -> vmNative(created, name));
 			instance.output(text -> MobForge.LOGGER.info("[script {}] {}", script.id(), text));
+			// Raid checkpoints: how many encounters are already done; the script skips them with if checkpoint < n.
+			instance.globals().put("checkpoint", (long) resume);
 			created.vm = instance.start().host(created);
 		}
 		(ticking ? pending : active).put(id, created);

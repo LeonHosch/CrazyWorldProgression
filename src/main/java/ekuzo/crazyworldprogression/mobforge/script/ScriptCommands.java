@@ -42,6 +42,9 @@ public final class ScriptCommands {
 
 	private ScriptCommands() { }
 
+	/** The input a command takes without its name ({@code wait("2s")}), or "" when it has none. */
+	public static String firstInput(String name) { return FIRST_INPUT.getOrDefault(name, ""); }
+
 	public static boolean isCommand(String name) { return COMMANDS.contains(name); }
 	public static boolean isCheck(String name) { return CHECKS.contains(name); }
 
@@ -106,10 +109,18 @@ public final class ScriptCommands {
 	 * Fails with the line of the first call to an unknown name, or of the first command whose written-out inputs are
 	 * invalid.
 	 */
-	public static void check(Program program, MobScriptYaml reader) {
+	/**
+	 * A command written out in full in the source, as the step it runs. {@code wholeLine} is true when the call is a
+	 * statement of its own (it can then be rewritten in place, for example by the workshop helpers).
+	 */
+	public record Placed(MobScript.Step step, int line, boolean wholeLine) { }
+
+	public static List<Placed> check(Program program, MobScriptYaml reader) {
 		Set<String> bound = new HashSet<>();
 		List<Ast.Call> calls = new ArrayList<>();
-		collect(program.module().body(), bound, calls);
+		Set<Ast.Call> statements = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+		collect(program.module().body(), bound, calls, statements);
+		List<Placed> placed = new ArrayList<>();
 		for (Ast.Call call : calls) {
 			if (!(call.function() instanceof Ast.Name name)) continue;
 			String id = name.id();
@@ -131,11 +142,12 @@ public final class ScriptCommands {
 				throw args.error("needs named inputs, for example " + example(id));
 			if (!constant) continue;
 			try {
-				reader.command(id, inputs(id, args));
+				placed.add(new Placed(reader.command(id, inputs(id, args)), call.line(), statements.contains(call)));
 			} catch (IllegalArgumentException exception) {
 				throw new ScriptError(call.line(), clean(id, exception.getMessage()));
 			}
 		}
+		return placed;
 	}
 
 	/** A value written out in full (numbers, text, lists, dicts, pos(...)), else NOT_CONSTANT. */
@@ -174,24 +186,27 @@ public final class ScriptCommands {
 	}
 
 	/** Names a script binds anywhere (functions, variables, parameters, loop variables) and every call in it. */
-	private static void collect(List<Ast.Stmt> body, Set<String> bound, List<Ast.Call> calls) {
+	private static void collect(List<Ast.Stmt> body, Set<String> bound, List<Ast.Call> calls, Set<Ast.Call> statements) {
 		for (Ast.Stmt stmt : body) {
 			switch (stmt) {
-				case Ast.ExprStmt s -> expr(s.expr(), bound, calls);
+				case Ast.ExprStmt s -> {
+					if (s.expr() instanceof Ast.Call call) statements.add(call);
+					expr(s.expr(), bound, calls);
+				}
 				case Ast.Assign s -> {
 					for (Ast.Expr target : s.targets()) { if (target instanceof Ast.Name n) bound.add(n.id()); else expr(target, bound, calls); }
 					expr(s.value(), bound, calls);
 				}
 				case Ast.AugAssign s -> { if (s.target() instanceof Ast.Name n) bound.add(n.id()); expr(s.value(), bound, calls); }
-				case Ast.If s -> { expr(s.condition(), bound, calls); collect(s.body(), bound, calls); collect(s.otherwise(), bound, calls); }
-				case Ast.While s -> { expr(s.condition(), bound, calls); if (s.maxIterations() != null) expr(s.maxIterations(), bound, calls); collect(s.body(), bound, calls); }
-				case Ast.For s -> { bound.addAll(s.targets()); expr(s.iterable(), bound, calls); collect(s.body(), bound, calls); }
+				case Ast.If s -> { expr(s.condition(), bound, calls); collect(s.body(), bound, calls, statements); collect(s.otherwise(), bound, calls, statements); }
+				case Ast.While s -> { expr(s.condition(), bound, calls); if (s.maxIterations() != null) expr(s.maxIterations(), bound, calls); collect(s.body(), bound, calls, statements); }
+				case Ast.For s -> { bound.addAll(s.targets()); expr(s.iterable(), bound, calls); collect(s.body(), bound, calls, statements); }
 				case Ast.Def s -> {
 					bound.add(s.name());
 					bound.addAll(s.params());
 					s.defaults().forEach(e -> expr(e, bound, calls));
 					s.decorators().forEach(e -> expr(e, bound, calls));
-					collect(s.body(), bound, calls);
+					collect(s.body(), bound, calls, statements);
 				}
 				case Ast.Return s -> { if (s.value() != null) expr(s.value(), bound, calls); }
 				default -> { }

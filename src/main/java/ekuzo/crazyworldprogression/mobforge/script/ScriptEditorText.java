@@ -14,7 +14,8 @@ import java.util.regex.Pattern;
 public final class ScriptEditorText {
     public static final String INDENT = "    ";
     private static final Set<String> KEYWORDS = Set.of("if", "while", "else", "and", "or", "not", "true", "false",
-            "script");
+            "script", "elif", "for", "in", "def", "return", "break", "continue", "pass", "True", "False", "None",
+            "null", "is", "global", "checkpoint");
     private static final Pattern ERROR_LINE = Pattern.compile("^Line (\\d+): (.*)$", Pattern.DOTALL);
 
     private ScriptEditorText() { }
@@ -35,7 +36,8 @@ public final class ScriptEditorText {
     public static List<Span> highlight(String line) {
         List<Span> spans = new ArrayList<>();
         String trimmed = line.stripLeading();
-        boolean header = trimmed.startsWith("if ") || trimmed.startsWith("while ") || trimmed.startsWith("else");
+        boolean header = trimmed.startsWith("if ") || trimmed.startsWith("while ") || trimmed.startsWith("else")
+                || trimmed.startsWith("elif ");
         int index = 0, length = line.length();
         while (index < length) {
             char c = line.charAt(index);
@@ -190,6 +192,45 @@ public final class ScriptEditorText {
                 index = haystack.indexOf(needle, index + Math.max(1, needle.length())))
             found.add(index);
         return found;
+    }
+
+    /**
+     * The source as the in-game editor shows it: each leading tab becomes four spaces (Minecraft's font has no tab
+     * width). {@link #spacesToTabs} turns it back when a Python-style script is saved.
+     */
+    public static String tabsToSpaces(String source) {
+        StringBuilder out = new StringBuilder(source.length() + 64);
+        for (String line : source.split("\n", -1)) {
+            int tabs = 0;
+            while (tabs < line.length() && line.charAt(tabs) == '\t') tabs++;
+            out.append(INDENT.repeat(tabs)).append(line, tabs, line.length()).append('\n');
+        }
+        out.setLength(out.length() - 1);
+        return out.toString();
+    }
+
+    /**
+     * Leading groups of four spaces as tabs, for saving Python-style scripts. Returns the text unchanged when any
+     * indented line is not a whole number of four-space steps (or already mixes in tabs).
+     */
+    public static String spacesToTabs(String source) {
+        String[] lines = source.split("\n", -1);
+        for (String line : lines) {
+            if (line.isBlank()) continue;
+            int spaces = 0;
+            while (spaces < line.length() && line.charAt(spaces) == ' ') spaces++;
+            if (spaces % 4 != 0 || spaces < line.length() && line.charAt(spaces) == '\t') return source;
+        }
+        StringBuilder out = new StringBuilder(source.length());
+        for (int index = 0; index < lines.length; index++) {
+            String line = lines[index];
+            if (index > 0) out.append('\n');
+            if (line.isBlank()) continue;
+            int spaces = 0;
+            while (spaces < line.length() && line.charAt(spaces) == ' ') spaces++;
+            out.append("\t".repeat(spaces / 4)).append(line, spaces, line.length());
+        }
+        return out.toString();
     }
 
     /** Reads "Line N: message" from a load error. */

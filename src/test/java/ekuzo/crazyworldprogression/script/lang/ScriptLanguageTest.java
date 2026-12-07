@@ -24,6 +24,12 @@ class ScriptLanguageTest {
 		return run("result = " + expression + "\n").get("result");
 	}
 
+	@Test void lowercaseTrueFalseNullAsInOlderScripts() {
+		assertEquals(Boolean.TRUE, eval("true"));
+		assertEquals(Boolean.FALSE, eval("false and True"));
+		assertNull(eval("null"));
+	}
+
 	@Test void arithmeticFollowsPython() {
 		assertEquals(7L, eval("1 + 2 * 3"));
 		assertEquals(2.5, eval("5 / 2"));

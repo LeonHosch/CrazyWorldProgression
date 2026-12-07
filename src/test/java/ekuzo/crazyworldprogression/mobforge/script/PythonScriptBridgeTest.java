@@ -32,7 +32,8 @@ class PythonScriptBridgeTest {
 				""");
 		assertTrue(script.usesLanguage());
 		assertEquals("waves", script.id());
-		assertTrue(script.steps().isEmpty());
+		// Only commands written out in full are listed (for previews and the workshop helpers).
+		assertEquals(List.of(new MobScript.WaitDurationStep(40)), script.steps());
 	}
 
 	@Test void oldStepScriptsStayOnTheStepExecutor() {

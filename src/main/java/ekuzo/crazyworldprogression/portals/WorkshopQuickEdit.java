@@ -93,7 +93,7 @@ public final class WorkshopQuickEdit {
             if (edit.line() < 0 || edit.line() >= lines.length) return new Applied(source, 0, 0, "line " + (edit.line() + 1));
             String line = lines[edit.line()];
             int spaces = 0;
-            while (spaces < line.length() && line.charAt(spaces) == ' ') spaces++;
+            while (spaces < line.length() && (line.charAt(spaces) == ' ' || line.charAt(spaces) == '\t')) spaces++;
             if (!line.substring(spaces).equals(edit.original()))
                 return new Applied(source, 0, 0, "line " + (edit.line() + 1) + " changed since the menu opened");
             String text = edit.text().strip();

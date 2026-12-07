@@ -32,6 +32,9 @@ public final class ScriptCommands {
 			"box_triggers", "powered", "var", "dead", "health_percent", "phase", "blocks", "elapsed", "alive", "count",
 			"standing", "running");
 	public static final Set<String> OTHER = Set.of("log");
+	/** Functions other parts of CWP add through {@link ScriptNatives}: NPCs and quests. */
+	public static final Set<String> GAME = Set.of("npc_spawn", "npc_mode", "npc_set", "npc_despawn", "npc_downed",
+			"npc_arrived", "quest_progress", "quest_players", "quest_start", "quest_set_step", "quest_fail", "quest_step");
 	/** The input a command's single input without a name stands for, as in wait("2s") or message("Hallo"). */
 	private static final Map<String, String> FIRST_INPUT = Map.ofEntries(
 			Map.entry("wait", "duration"), Map.entry("message", "text"), Map.entry("mob_despawn", "mob"),
@@ -53,6 +56,7 @@ public final class ScriptCommands {
 		Set<String> names = new HashSet<>(COMMANDS);
 		names.addAll(CHECKS);
 		names.addAll(OTHER);
+		names.addAll(GAME);
 		names.addAll(Builtins.names());
 		return names;
 	}
@@ -124,7 +128,8 @@ public final class ScriptCommands {
 		for (Ast.Call call : calls) {
 			if (!(call.function() instanceof Ast.Name name)) continue;
 			String id = name.id();
-			if (bound.contains(id) || CHECKS.contains(id) || OTHER.contains(id) || Builtins.names().contains(id)) continue;
+			if (bound.contains(id) || CHECKS.contains(id) || OTHER.contains(id) || GAME.contains(id)
+					|| Builtins.names().contains(id)) continue;
 			if (!COMMANDS.contains(id)) throw new ScriptError(call.line(), "unknown command " + id);
 			List<Object> positional = new ArrayList<>();
 			Map<String, Object> named = new LinkedHashMap<>();

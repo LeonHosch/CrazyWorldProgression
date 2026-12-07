@@ -137,6 +137,7 @@ public class CrazyWorldProgression implements ModInitializer {
 		}
 		if (CwpModule.CHARACTER_SHEET.enabled()) ekuzo.crazyworldprogression.progression.skilltrees.CharacterSheet.initialize();
 		if (CwpModule.MOBFORGE.enabled()) MobForge.initialize();
+		if (CwpModule.NPCS.enabled()) ekuzo.crazyworldprogression.npc.Npcs.initialize();
 
 		// Load authoritative YAML only when a server starts, so remote clients never depend on local copies.
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {

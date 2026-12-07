@@ -102,6 +102,7 @@ public final class CwpAdminModule {
             tab(null, new AdminPanelRegistry.AdminTab(PLAYERS, "Players", AdminPanelRegistry.MODERATE, "Players")),
             tab(CwpModule.PORTALS, new AdminPanelRegistry.AdminTab(POCKET_INSTANCES, "Instances", AdminPanelRegistry.MODERATE, "Players")),
             tab(CwpModule.RANDOM_EVENTS, new AdminPanelRegistry.AdminTab(EVENTS, "Events", AdminPanelRegistry.MODERATE, "World")),
+            tab(CwpModule.NPCS, new AdminPanelRegistry.AdminTab(AdminNpcEditor.ROOT, "NPCs", AdminPanelRegistry.MODERATE, "Story")),
             tab(CwpModule.CURRENCY, new AdminPanelRegistry.AdminTab(CURRENCIES, "Currencies", AdminPanelRegistry.MODERATE, "Economy")),
             tab(CwpModule.REFORGE, AdminPanelRegistry.AdminTab.dynamic(AdminReforgeEditor.ROOT,
                     () -> ekuzo.crazyworldprogression.reforge.ReforgeBranding.get().name(), AdminPanelRegistry.MODERATE, "Economy")),
@@ -145,6 +146,7 @@ public final class CwpAdminModule {
         if (AdminCookingEditor.owns(pageId)) return CwpModule.COOKING;
         if (AdminFletchingEditor.owns(pageId)) return CwpModule.FLETCHING;
         if (AdminFishingEditor.owns(pageId)) return CwpModule.FISHING;
+        if (AdminNpcEditor.owns(pageId)) return CwpModule.NPCS;
         return null;
     }
 
@@ -196,6 +198,7 @@ public final class CwpAdminModule {
         if (AdminCrossbreedingEditor.owns(pageId)) return AdminCrossbreedingEditor.page(player, pageId, TABS);
         if (AdminCookingEditor.owns(pageId)) return AdminCookingEditor.page(player, pageId, TABS);
         if (AdminFletchingEditor.owns(pageId)) return AdminFletchingEditor.page(player, pageId, TABS);
+        if (AdminNpcEditor.owns(pageId)) return AdminNpcEditor.page(player, pageId, TABS);
         ScriptRoute scriptRoute = scriptRoute(pageId);
         if (scriptRoute != null) return AdminScriptEditor.page(player, pageId, scriptRoute.backPage(),
                 scriptRoute.pocketId(), scriptRoute.scriptId(), TABS);
@@ -1130,6 +1133,8 @@ public final class CwpAdminModule {
             return AdminCookingEditor.action(player, actionId, values);
         if (AdminFletchingEditor.owns(pageId) && actionId.startsWith("fletching."))
             return AdminFletchingEditor.action(player, actionId, values);
+        if (AdminNpcEditor.owns(pageId) && actionId.startsWith("npc."))
+            return AdminNpcEditor.action(player, actionId, values);
         MinecraftServer server = player.level().getServer();
         if (AdminCategories.owns(pageId)) return AdminCategories.action(player, pageId, actionId, values);
         if (actionId.startsWith("mob.template.delete|")) {

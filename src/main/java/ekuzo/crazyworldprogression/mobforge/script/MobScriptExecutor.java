@@ -19,6 +19,7 @@ import ekuzo.crazyworldprogression.api.mobforge.ScriptEntityHandle;
 import ekuzo.crazyworldprogression.api.mobforge.SpawnContext;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.resources.Identifier;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -490,6 +491,17 @@ public final class MobScriptExecutor {
 	private Object vmNative(ActiveRun run, String name) {
 		if (ScriptCommands.isCommand(name)) return new Builtin(name, (vm, args) -> vmCommand(run, vm, name, args));
 		if (ScriptCommands.isCheck(name)) return new Builtin(name, (vm, args) -> vmCheck(run, name, args));
+		if (ScriptCommands.GAME.contains(name)) return new Builtin(name, (vm, args) -> {
+			ScriptNatives.Native function = ScriptNatives.get(name);
+			if (function == null) throw args.error("is not available (its part of CWP is switched off)");
+			try {
+				return function.call(host(run), args);
+			} catch (ScriptError error) {
+				throw error;
+			} catch (IllegalArgumentException | IllegalStateException error) {
+				throw args.error(error.getMessage());
+			}
+		});
 		if (name.equals("log")) return new Builtin(name, (vm, args) -> {
 			StringBuilder text = new StringBuilder();
 			for (Object value : args.positional()) text.append(text.isEmpty() ? "" : " ").append(Values.str(value));
@@ -497,6 +509,57 @@ public final class MobScriptExecutor {
 			return null;
 		});
 		return null;
+	}
+
+	/** What game functions (ScriptNatives) see of a run. */
+	private ScriptHost host(ActiveRun run) {
+		return new ScriptHost() {
+			@Override public ServerLevel level() { return run.level; }
+			@Override public BlockPos offset() { return run.script.offset(); }
+			@Override public String scriptId() { return run.script.id(); }
+			@Override public void tag(String tag, Entity entity) {
+				if (tag != null && !tag.isBlank()) tagSpawned(run, new ekuzo.crazyworldprogression.api.mobforge.EntityHandle(entity), tag);
+			}
+			@Override public List<Entity> tagged(String tag) {
+				List<Entity> entities = new java.util.ArrayList<>();
+				ScriptEntityHandle handle = run.handles.get(tag);
+				List<ScriptEntityHandle> members = handle instanceof TagGroup group ? group.living()
+						: handle == null ? List.of() : List.of(handle);
+				for (ScriptEntityHandle member : members) {
+					Entity entity = run.level.getEntity(member.uuid());
+					if (entity != null && entity.isAlive()) entities.add(entity);
+				}
+				return entities;
+			}
+			@Override public List<ServerPlayer> players(Object spec) { return scriptPlayers(run, spec); }
+			@Override public ServerPlayer speaker() {
+				return run.speaker == null ? null : run.level.getServer().getPlayerList().getPlayer(run.speaker);
+			}
+		};
+	}
+
+	/** null: everyone online in the run's world; text: a player list of the run or a name; a list: names or UUIDs. */
+	private static List<ServerPlayer> scriptPlayers(ActiveRun run, Object spec) {
+		var list = run.level.getServer().getPlayerList();
+		if (spec == null) return List.copyOf(run.level.players());
+		List<ServerPlayer> players = new java.util.ArrayList<>();
+		if (spec instanceof String name && run.playerVariables.containsKey(name)) {
+			for (UUID id : run.playerVariables.get(name)) {
+				ServerPlayer player = list.getPlayer(id);
+				if (player != null) players.add(player);
+			}
+			return players;
+		}
+		List<?> names = spec instanceof List<?> items ? items : List.of(spec);
+		for (Object item : names) {
+			String name = Values.str(item);
+			ServerPlayer player = list.getPlayerByName(name);
+			if (player == null) {
+				try { player = list.getPlayer(UUID.fromString(name)); } catch (IllegalArgumentException ignored) { }
+			}
+			if (player != null && !players.contains(player)) players.add(player);
+		}
+		return players;
 	}
 
 	private Object vmCommand(ActiveRun run, ScriptRun vm, String name, Arguments args) {
@@ -1591,6 +1654,8 @@ public final class MobScriptExecutor {
 		private MobScript.Step retry;
 		private int retryKey;
 		private ScriptCondition.Context vmContext;
+		/** The player whose dialog started this run (call: in a dialog option), or null. */
+		private UUID speaker;
 		private ActiveRun(UUID id, MobScript script, ServerLevel level, Map<String, Vec3> anchors,
 		                  UUID encounterId, UUID pocketInstanceId, boolean groundSpawns, BlockPos delta,
 		                  Map<String, Long> variables, Map<String, Set<UUID>> playerVariables) {

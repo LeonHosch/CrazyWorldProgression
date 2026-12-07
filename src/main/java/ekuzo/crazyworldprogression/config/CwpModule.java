@@ -52,7 +52,8 @@ public enum CwpModule {
     PORTALS("portals", "Portals, pockets and their workshops, instances, raids, parties, buildings and waypoints.",
             "InstanceFireSpreadMixin", "InstanceMobSpawnMixin", "InstanceRandomTickMixin", "PocketBuildTrackingMixin",
             "PocketWeatherMixin", "LevelLightEngineBatchMixin", "client.EntityVisibilityMixin", "client.WorkshopMoveClickMixin"),
-    MOBFORGE("mobforge", "MobForge: custom mobs, their AI and encounter scripts.", "EntityNoVehicleMixin");
+    MOBFORGE("mobforge", "MobForge: custom mobs, their AI and encounter scripts.", "EntityNoVehicleMixin"),
+    NPCS("npcs", "NPCs, quests and dialogs (config/cwp/npcs, quests and dialogs), /quests and the quest tracker.");
 
     private final String key;
     private final String description;

@@ -53,7 +53,10 @@ public final class CwpAdminCommands {
 
     // Register the complete game-master-only /cwp command hierarchy.
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(Commands.literal("cwp")
+        var root = Commands.literal("cwp");
+        if (ekuzo.crazyworldprogression.config.CwpModule.NPCS.enabled())
+            root.then(ekuzo.crazyworldprogression.npc.NpcCommands.branch());
+        dispatcher.register(root
                 .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                 .executes(CwpAdminCommands::status)
                 .then(Commands.literal("admin").executes(CwpAdminCommands::openAdminPanel))
@@ -408,12 +411,14 @@ public final class CwpAdminCommands {
             BaselineStatRegistry.reload();
             SkillTreeManager.reload();
             RandomEventManager.reload();
+            String story = ekuzo.crazyworldprogression.config.CwpModule.NPCS.enabled()
+                    ? ", " + ekuzo.crazyworldprogression.npc.Npcs.reload(context.getSource().getServer()) + " NPCs" : "";
             int removedEvents = RandomEventService.reconcileDefinitions(context.getSource().getServer());
             SkillStatRegistry.refreshAll(context.getSource().getServer().getPlayerList().getPlayers());
             success(context.getSource(), "Reloaded CWP: " + SkillTreeManager.getSkillTrees().size() + " trees, "
                     + RandomEventManager.definitions().size() + " events, "
                     + BaselineStatRegistry.loadedModifierCount() + " baseline modifiers; ended "
-                    + removedEvents + " removed active event(s)", true);
+                    + removedEvents + " removed active event(s)" + story, true);
             return 1;
         } catch (IOException | RuntimeException exception) {
             context.getSource().sendFailure(Component.literal("CWP reload failed: " + exception.getMessage()));

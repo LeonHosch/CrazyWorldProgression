@@ -34,7 +34,8 @@ public final class ScriptCommands {
 	public static final Set<String> OTHER = Set.of("log");
 	/** Functions other parts of CWP add through {@link ScriptNatives}: NPCs and quests. */
 	public static final Set<String> GAME = Set.of("npc_spawn", "npc_mode", "npc_set", "npc_despawn", "npc_downed",
-			"npc_arrived", "quest_progress", "quest_players", "quest_start", "quest_set_step", "quest_fail", "quest_step");
+			"npc_arrived", "quest_progress", "quest_players", "quest_start", "quest_set_step", "quest_fail", "quest_step",
+			"quest_active", "quest_done");
 	/** The input a command's single input without a name stands for, as in wait("2s") or message("Hallo"). */
 	private static final Map<String, String> FIRST_INPUT = Map.ofEntries(
 			Map.entry("wait", "duration"), Map.entry("message", "text"), Map.entry("mob_despawn", "mob"),

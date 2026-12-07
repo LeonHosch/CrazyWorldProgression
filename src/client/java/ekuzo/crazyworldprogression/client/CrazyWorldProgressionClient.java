@@ -77,6 +77,7 @@ public class CrazyWorldProgressionClient implements ClientModInitializer {
 		if (CwpModule.NPCS.enabled()) {
 			QuestHud.initialize();
 			QuestScreen.initialize();
+			DialogScreen.initialize();
 		}
 	}
 }

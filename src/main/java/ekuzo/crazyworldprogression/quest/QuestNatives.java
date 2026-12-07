@@ -15,6 +15,8 @@ import net.minecraft.server.level.ServerPlayer;
  * quest_set_step("rescue", "protect")
  * quest_fail("rescue")
  * step = quest_step("rescue")                          # the talking player's step (dialog code), else None
+ * if quest_active("rescue"): ...                       # the talking player is on it (dialog code), else False
+ * if quest_done("rescue"): ...                         # the talking player completed it at least once
  * </pre>
  */
 public final class QuestNatives {
@@ -62,6 +64,18 @@ public final class QuestNatives {
             String quest = known(args.requireString(0, "quest"));
             ServerPlayer speaker = host.speaker();
             return speaker == null ? null : QuestService.log(speaker).step(quest);
+        });
+        ScriptNatives.register("quest_active", (host, args) -> {
+            args.allowOnly(1, "quest");
+            String quest = known(args.requireString(0, "quest"));
+            ServerPlayer speaker = host.speaker();
+            return speaker != null && QuestService.log(speaker).active(quest);
+        });
+        ScriptNatives.register("quest_done", (host, args) -> {
+            args.allowOnly(1, "quest");
+            String quest = known(args.requireString(0, "quest"));
+            ServerPlayer speaker = host.speaker();
+            return speaker != null && QuestService.log(speaker).done(quest);
         });
     }
 

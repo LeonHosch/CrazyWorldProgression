@@ -413,7 +413,8 @@ public final class CwpAdminCommands {
             RandomEventManager.reload();
             String story = ekuzo.crazyworldprogression.config.CwpModule.NPCS.enabled()
                     ? ", " + ekuzo.crazyworldprogression.npc.Npcs.reload(context.getSource().getServer()) + " NPCs, "
-                    + ekuzo.crazyworldprogression.quest.QuestService.reload(context.getSource().getServer()) + " quests" : "";
+                    + ekuzo.crazyworldprogression.quest.QuestService.reload(context.getSource().getServer()) + " quests, "
+                    + ekuzo.crazyworldprogression.dialog.DialogService.reload(context.getSource().getServer()) + " dialogs" : "";
             int removedEvents = RandomEventService.reconcileDefinitions(context.getSource().getServer());
             SkillStatRegistry.refreshAll(context.getSource().getServer().getPlayerList().getPlayers());
             success(context.getSource(), "Reloaded CWP: " + SkillTreeManager.getSkillTrees().size() + " trees, "

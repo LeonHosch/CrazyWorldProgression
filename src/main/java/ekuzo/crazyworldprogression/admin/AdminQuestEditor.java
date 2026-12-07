@@ -48,6 +48,14 @@ final class AdminQuestEditor {
                         + (problems.isEmpty() ? "" : " · " + problems.size() + " file(s) failed: " + String.join("; ", problems)),
                 problems.isEmpty() ? GOOD : WARNING, List.of(),
                 List.of(new AdminPanelRegistry.AdminAction("quest.reload", "Reload", false)), null)));
+        var dialogs = ekuzo.crazyworldprogression.dialog.DialogService.DEFINITIONS;
+        rows.add(CwpAdminModule.in("Files", new AdminPanelRegistry.AdminEntry("config/cwp/dialogs",
+                dialogs.all().size() + " dialog(s) loaded"
+                        + (dialogs.all().isEmpty() ? "" : ": " + String.join(", ", dialogs.ids()))
+                        + (dialogs.problems().isEmpty() ? "" : " · " + dialogs.problems().size() + " file(s) failed: "
+                        + String.join("; ", dialogs.problems())),
+                dialogs.problems().isEmpty() ? GOOD : WARNING, List.of(),
+                List.of(new AdminPanelRegistry.AdminAction("quest.dialogs", "Reload", false)), null)));
         List<QuestDefinition> quests = quests();
         String questSection = "Quests (" + quests.size() + ")";
         if (quests.isEmpty()) rows.add(CwpAdminModule.in(questSection, AdminPanelRegistry.AdminEntry.info("No quests yet",
@@ -125,6 +133,10 @@ final class AdminQuestEditor {
         if (actionId.equals("quest.reload")) {
             int count = QuestService.reload(viewer.level().getServer());
             return AdminPanelRegistry.ActionResult.success("Loaded " + count + " quest(s)");
+        }
+        if (actionId.equals("quest.dialogs")) {
+            int count = ekuzo.crazyworldprogression.dialog.DialogService.reload(viewer.level().getServer());
+            return AdminPanelRegistry.ActionResult.success("Loaded " + count + " dialog(s)");
         }
         String[] parts = actionId.split("\\|");
         if (parts.length < 3) throw new IllegalArgumentException("Unknown quest action");

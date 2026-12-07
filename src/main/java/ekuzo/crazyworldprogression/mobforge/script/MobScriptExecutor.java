@@ -137,6 +137,32 @@ public final class MobScriptExecutor {
 		return id;
 	}
 
+	/**
+	 * Calls one function of a Python-style script as a run of its own (with every MobForge command, waits included),
+	 * without running the script's top-level code. {@code speaker} is the player whose dialog started it: quest_step()
+	 * answers for them and the function gets their name when it takes an input.
+	 */
+	public UUID callFunction(MobScript script, ServerLevel level, String function, ServerPlayer speaker) {
+		if (!script.usesLanguage()) throw new IllegalArgumentException("Script " + script.id() + " is not a Python-style script");
+		UUID id = start(script, level, Map.of(), null, null, false, 0, BlockPos.ZERO, null, null);
+		ActiveRun run = (ticking ? pending : active).get(id);
+		ScriptInstance instance = new ScriptInstance(script.program().library(), name -> vmNative(run, name));
+		instance.output(text -> MobForge.LOGGER.info("[script {}] {}", script.id(), text));
+		ScriptRun definitions = instance.start();
+		definitions.resume(VM_BUDGET);
+		if (!(instance.globals().get(function) instanceof ekuzo.crazyworldprogression.script.lang.ScriptFunction target)) {
+			(ticking ? pending : active).remove(id);
+			throw new IllegalArgumentException("Script " + script.id() + " has no function " + function);
+		}
+		if (speaker != null) {
+			run.speaker = speaker.getUUID();
+			instance.globals().put("player", speaker.getName().getString());
+		}
+		List<Object> args = target.code().paramCount() > 0 && speaker != null ? List.of(speaker.getName().getString()) : List.of();
+		run.vm = instance.call(target, args, Map.of()).host(run);
+		return id;
+	}
+
 	public int cancel(String scriptId) {
 		int count = 0;
 		for (ActiveRun run : active.values()) if (run.script.id().equals(scriptId)) { canceled.add(run.id); count++; }

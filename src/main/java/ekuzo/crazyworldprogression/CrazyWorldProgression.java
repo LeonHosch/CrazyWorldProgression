@@ -140,6 +140,7 @@ public class CrazyWorldProgression implements ModInitializer {
 		if (CwpModule.NPCS.enabled()) {
 			ekuzo.crazyworldprogression.npc.Npcs.initialize();
 			ekuzo.crazyworldprogression.quest.QuestService.initialize();
+			ekuzo.crazyworldprogression.dialog.DialogService.initialize();
 		}
 
 		// Load authoritative YAML only when a server starts, so remote clients never depend on local copies.

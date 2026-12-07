@@ -46,7 +46,6 @@ public final class QuestService {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> QuestNetworking.sync(handler.player));
         Npcs.onDeath((npc, npcId, tag, level, position) -> npcDied(level.getServer(), npcId));
         Npcs.onArrival(QuestService::npcArrived);
-        Npcs.onTalk((player, npc) -> talked(player, npc.definitionId()));
     }
 
     public static int reload(MinecraftServer server) {
@@ -128,6 +127,11 @@ public final class QuestService {
     public static void reset(ServerPlayer player, String questId) {
         save(player, log(player).with(questId, null));
         QuestNetworking.sync(player);
+    }
+
+    /** Sets (or with null removes) one of the player's story variables (dialog var / set_var). */
+    public static void setVar(ServerPlayer player, String name, String value) {
+        save(player, log(player).var(name, value));
     }
 
     public static void track(ServerPlayer player, String questId) {

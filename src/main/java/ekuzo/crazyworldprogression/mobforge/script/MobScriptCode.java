@@ -98,7 +98,17 @@ public final class MobScriptCode {
         }
         if (id == null) throw new IllegalArgumentException("First line must be script <id>");
         while (!blocks.isEmpty()) close(blocks, steps, at, lines.length);
-        return yaml.decode(dump.dumpToString(Map.of("id", id, "steps", steps)));
+        try {
+            return yaml.decode(dump.dumpToString(Map.of("id", id, "steps", steps)));
+        } catch (IllegalArgumentException exception) {
+            // Name the source line instead of the internal step number.
+            Matcher step = Pattern.compile("steps\\[(\\d+)]").matcher(String.valueOf(exception.getMessage()));
+            if (!step.find()) throw exception;
+            int index = Integer.parseInt(step.group(1));
+            if (index >= at.size() || at.get(index) < 0) throw exception;
+            throw new IllegalArgumentException("Line " + (at.get(index) + 1) + ": "
+                    + exception.getMessage().replace(step.group() + ": ", "").replace(step.group(), "step"), exception);
+        }
     }
 
     public String encode(MobScript script) {
@@ -157,6 +167,13 @@ public final class MobScriptCode {
      * The source with only the given steps (by index) rewritten in place: each keeps its line, indentation and
      * trailing comment, and every other line stays exactly as written. Only single-line command steps can be replaced.
      */
+    /** The source line (from 0) a decoded step comes from, or -1 for implied block ends and unknown steps. */
+    public int stepLine(String source, int index) {
+        List<Integer> at = new ArrayList<>();
+        decode(source, at);
+        return index < 0 || index >= at.size() ? -1 : at.get(index);
+    }
+
     public String replaceSteps(String source, Map<Integer, MobScript.Step> replacements) {
         List<Integer> at = new ArrayList<>();
         MobScript script = decode(source, at);

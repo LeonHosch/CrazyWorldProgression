@@ -13,19 +13,29 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/** World-owned fishing locations with rulesets. Legacy rule IDs remain internal to ruleset edits. */
+/**
+ * World-owned fishing locations. Format 3: fishing conditions sit on nested pools only, one per nested pool.
+ * Format 2: each location has exactly one rule, whose pick-one pool holds the
+ * location's catches with their own conditions (see {@link LootPoolData.Entry}). Format 1 allowed several rules per
+ * location, each with conditions; {@link FishingLootService} merges those once (see its migrate).
+ */
 public final class FishingLootData extends SavedData {
+    static final int FORMAT = 3;
     static final Codec<FishingLootData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Rule.CODEC.listOf().optionalFieldOf("rules", List.of()).forGetter(data -> data.rules),
-            Codec.STRING.listOf().optionalFieldOf("locations", List.of()).forGetter(data -> data.locations())
+            Codec.STRING.listOf().optionalFieldOf("locations", List.of()).forGetter(data -> data.locations()),
+            Codec.INT.optionalFieldOf("format", 1).forGetter(data -> data.format)
     ).apply(instance, FishingLootData::new));
     private static final SavedDataType<FishingLootData> TYPE = new SavedDataType<>(
             CrazyWorldProgression.id("fishing_loot"), FishingLootData::new, CODEC, null);
     private final List<Rule> rules = new ArrayList<>();
     private final Set<String> locations = new LinkedHashSet<>();
+    /** Format of the stored rules; a new world starts on the current one. */
+    int format = FORMAT;
 
     private FishingLootData() { }
-    private FishingLootData(List<Rule> rules, List<String> locations) {
+    private FishingLootData(List<Rule> rules, List<String> locations, int format) {
+        this.format = format;
         this.rules.addAll(rules);
         this.locations.addAll(locations);
         // Existing worlds only stored rules. Each old biome/pocket becomes one location.
@@ -66,6 +76,15 @@ public final class FishingLootData extends SavedData {
 
     void remove(Identifier id) {
         if (rules.removeIf(rule -> rule.id().equals(id))) setDirty();
+    }
+
+    /** Replaces every rule (the merge from format 1) and marks the data as the current format. */
+    void replaceRules(List<Rule> merged) {
+        rules.clear();
+        rules.addAll(merged);
+        merged.forEach(rule -> locations.add(rule.biome()));
+        format = FORMAT;
+        setDirty();
     }
 
     /** Empty biome or # selectors are retained for older worlds; new locations use biome or pocket IDs. */

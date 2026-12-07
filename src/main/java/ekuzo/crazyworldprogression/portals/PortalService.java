@@ -65,6 +65,7 @@ public final class PortalService {
         InstanceEntityLeases.initialize();
         InstanceBuilds.initialize();
         WorkshopWipes.initialize();
+        InstanceSlotResets.initialize();
         PocketCaptures.initialize();
         net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register(
                 (player, origin, destination) -> PortalEnvironmentService.syncDistances(player, destination));
@@ -155,12 +156,33 @@ public final class PortalService {
     /** Named, persistent placements of a shared portal definition. */
     public static Map<String, PortalPlacement> locations(MinecraftServer server, Identifier id) {
         Map<String, PortalPlacement> result = new java.util.LinkedHashMap<>();
-        PortalData.get(server).locations(id).forEach((name, location) -> result.put(name,
-                new PortalPlacement(location.dimension(), location.x(), location.y(), location.z())));
+        PortalDefinition portal = portal(server, id);
+        PortalData.get(server).locations(id).forEach((name, location) -> {
+            PortalDefinition.Plane plane = location.effectivePlane(portal == null ? PortalDefinition.Plane.XY : portal.plane());
+            Vec3 center = PortalDefinition.centerOf(plane, portal == null ? 0.0 : portal.height(), location.block());
+            result.put(name, new PortalPlacement(location.dimension(), center.x, center.y, center.z,
+                    location.plane().isEmpty() ? null : PortalDefinition.Plane.parse(location.plane()),
+                    location.block()));
+        });
         return java.util.Collections.unmodifiableMap(result);
     }
 
-    public record PortalPlacement(Identifier dimension, double x, double y, double z) { }
+    /**
+     * x, y, z: the hitbox center; {@code block}: the whole block the copy stands in, which is what is saved.
+     * {@code plane}: this copy's own orientation, or null for the portal's.
+     */
+    public record PortalPlacement(Identifier dimension, double x, double y, double z, PortalDefinition.Plane plane,
+                                  BlockPos block) { }
+
+    /** Turns one placed copy of a portal; null gives it the portal's orientation again. */
+    public static void setLocationPlane(MinecraftServer server, Identifier id, String name, PortalDefinition.Plane plane) {
+        PortalData.PortalLocation current = PortalData.get(server).locations(id).get(name);
+        if (current == null) throw new IllegalArgumentException("Unknown portal location: " + name);
+        PortalData.get(server).putLocation(id, name, new PortalData.PortalLocation(current.dimension(), current.block(),
+                plane == null ? "" : plane.serializedName()));
+        rebuildIndex(server);
+        PortalNetworking.broadcast(server);
+    }
 
     public static void addLocation(MinecraftServer server, Identifier id, String name,
                                    Identifier dimension, Vec3 center) {
@@ -172,13 +194,35 @@ public final class PortalService {
         setLocation(server, id, name, dimension, center);
     }
 
+    /** Adds a copy standing in the given block (for example the block at a player's feet). */
+    public static void addLocation(MinecraftServer server, Identifier id, String name,
+                                   Identifier dimension, BlockPos block) {
+        if (locations(server, id).containsKey(name))
+            throw new IllegalArgumentException("Portal location already exists: " + name);
+        setLocation(server, id, name, dimension, block);
+    }
+
+    /** Moves a copy so its hitbox center is the nearest block-grid center to {@code center}. */
     public static void setLocation(MinecraftServer server, Identifier id, String name,
                                    Identifier dimension, Vec3 center) {
+        PortalDefinition portal = portal(server, id);
+        if (portal == null) throw new IllegalArgumentException("Unknown portal: " + id);
+        PortalData.PortalLocation previous = PortalData.get(server).locations(id).get(name);
+        PortalDefinition.Plane plane = previous == null ? portal.plane() : previous.effectivePlane(portal.plane());
+        setLocation(server, id, name, dimension,
+                PortalDefinition.anchorOf(plane, portal.height(), center.x, center.y, center.z));
+    }
+
+    /** Moves a copy so it stands in the given block: centered on its floor, or filling it when flat (XZ). */
+    public static void setLocation(MinecraftServer server, Identifier id, String name,
+                                   Identifier dimension, BlockPos block) {
         if (portal(server, id) == null) throw new IllegalArgumentException("Unknown portal: " + id);
         if (name == null || !name.matches("[a-z0-9_-]{1,48}"))
             throw new IllegalArgumentException("Location name must use lowercase letters, numbers, _ or -");
-        PortalData.get(server).putLocation(id, name,
-                new PortalData.PortalLocation(dimension, center.x, center.y, center.z));
+        // Moving a copy keeps its own orientation.
+        PortalData.PortalLocation previous = PortalData.get(server).locations(id).get(name);
+        PortalData.get(server).putLocation(id, name, new PortalData.PortalLocation(dimension, block.immutable(),
+                previous == null ? "" : previous.plane()));
         rebuildIndex(server);
         PortalNetworking.broadcast(server);
     }
@@ -194,7 +238,7 @@ public final class PortalService {
     public static void create(MinecraftServer server, PortalDefinition portal) {
         createUnplaced(server, portal);
         PortalData.get(server).putLocation(portal.id(), "original", new PortalData.PortalLocation(
-                portal.dimension(), portal.centerX(), portal.centerY(), portal.centerZ()));
+                portal.dimension(), portal.anchor(), ""));
         rebuildIndex(server);
         PortalNetworking.broadcast(server);
     }
@@ -454,6 +498,8 @@ public final class PortalService {
     // Move an administrator into this pocket's dedicated persistent build dimension.
     public static void enterPocketEditor(ServerPlayer player, Identifier pocketId) {
         MinecraftServer server = player.level().getServer();
+        // Workshops are built in build mode: its own inventory, creative, and the place to come back to.
+        ekuzo.crazyworldprogression.build.BuildMode.enter(player);
         Identifier dimension = PocketEditorService.ensureEditor(server, pocketId);
         ServerLevel editor = server.getLevel(dimensionKey(dimension));
         if (editor == null) throw new IllegalStateException("Pocket editor dimension is not registered");
@@ -636,9 +682,9 @@ public final class PortalService {
                     "The exit is closed during an encounter"));
             return;
         }
-        if (!canPlayerEnter(server, player, touching)) {
-            player.sendOverlayMessage(Component.literal("You have already used "
-                    + touching.effectiveDisplayName()));
+        String blocked = entryBlockReason(server, player, touching);
+        if (blocked != null) {
+            player.sendOverlayMessage(Component.literal(blocked));
             return;
         }
         if (touching.isCoordinates() && coordinateTravelOnCooldown(server, player.getUUID(), tick)) return;
@@ -678,7 +724,24 @@ public final class PortalService {
 
     // Check the persistent per-player entry record against one portal's configured reuse policy.
     private static boolean canPlayerEnter(MinecraftServer server, ServerPlayer player, PortalDefinition portal) {
-        if (!RaidService.canUse(player, portal)) return false;
+        return entryBlockReason(server, player, portal) == null;
+    }
+
+    // Why this player may not use the portal right now, or null when they may. Each reason gets its own
+    // message, so a build-mode or encounter block is not reported as "already used".
+    private static String entryBlockReason(MinecraftServer server, ServerPlayer player, PortalDefinition portal) {
+        if (ekuzo.crazyworldprogression.build.BuildMode.active(player))
+            return "Portals don't work in build mode. Leave it with /build.";
+        if (!RaidService.canUse(player, portal)) {
+            return portal.entryPolicy() == PortalDefinition.EntryPolicy.ONCE_PER_ATTEMPT && !RaidService.isDown(player)
+                    ? "You have already used " + portal.effectiveDisplayName() + " in this attempt"
+                    : "You can't use portals while you are down";
+        }
+        return hasEntryLeft(server, player, portal) ? null
+                : "You have already used " + portal.effectiveDisplayName();
+    }
+
+    private static boolean hasEntryLeft(MinecraftServer server, ServerPlayer player, PortalDefinition portal) {
         if (portal.entryPolicy() == PortalDefinition.EntryPolicy.ONCE_PER_ATTEMPT
                 && RaidService.isRaid(server, player.level().dimension().identifier())) return true;
         if (portal.isCoordinates()) return portal.entryPolicy() == PortalDefinition.EntryPolicy.REPEATABLE
@@ -959,6 +1022,54 @@ public final class PortalService {
         player.resetFallDistance();
     }
 
+    /**
+     * Test run of a pocket: leaves build mode (normal inventory and game mode come back), then puts the player alone
+     * into a fresh instance of the pocket, exactly as a portal into it would, with that portal's rules. The workshop
+     * is never touched; the test instance is a copy like any other and is cleaned up when the player leaves it.
+     * {@code /leave} brings them back to where build mode started.
+     */
+    public static void startTest(ServerPlayer player, Identifier pocket) { startTest(player, pocket, null); }
+
+    /** {@code kit}: the test kit to carry (null: an empty inventory); the player's own inventory waits meanwhile. */
+    public static void startTest(ServerPlayer player, Identifier pocket, ekuzo.crazyworldprogression.creative.TestKits.Kit kit) {
+        MinecraftServer server = player.level().getServer();
+        if (!PocketEditorService.exists(server, pocket)) throw new IllegalArgumentException("Unknown pocket " + pocket);
+        if (inInstance(player)) throw new IllegalStateException("Leave the instance you are in first");
+        if (ekuzo.crazyworldprogression.creative.TestKits.testing(player))
+            throw new IllegalStateException("You are already in a test run");
+        PortalDefinition portal = portals(server).stream()
+                .filter(candidate -> !candidate.isExit() && !candidate.isCoordinates()
+                        && candidate.templateId().equals(pocket))
+                .findFirst().orElseThrow(() -> new IllegalStateException(
+                        "No portal leads into this pocket yet. Create one (Portals, Identity: this pocket) to test it."));
+        if (!PocketEditorService.saveSettled(server, pocket)) {
+            PocketEditorService.saveNow(server, pocket);
+            throw new IllegalStateException("Saving your latest build first. Press Test again in a few seconds.");
+        }
+        if (PortalTemplateService.template(server, pocket) == null)
+            throw new IllegalStateException("This pocket has no saved build yet");
+        if (ekuzo.crazyworldprogression.build.BuildMode.active(player))
+            ekuzo.crazyworldprogression.build.BuildMode.leave(player);
+        else if (PocketEditorService.isEditorDimension(player.level().dimension().identifier()))
+            leavePocketEditor(player);
+        PortalData.StoredInstance instance = createInstance(server, portal, List.of(player.getUUID().toString()));
+        ekuzo.crazyworldprogression.creative.TestKits.begin(player, kit);
+        // Its own lease: the test never joins (or is joined by) the player's party runs of this portal.
+        Parties.bindLease(server, instance, "test:" + player.getUUID());
+        ReturnPoint back = new ReturnPoint(player.level().dimension().identifier(), player.position(),
+                player.getYRot(), player.getXRot());
+        try {
+            teleportInto(server, player, portal, instance, back);
+        } catch (RuntimeException exception) {
+            expireInstance(server, instance.slotDimension());
+            ekuzo.crazyworldprogression.creative.TestKits.cancel(player);
+            throw exception;
+        }
+        player.sendSystemMessage(Component.literal("Test run of " + pocket + " through " + portal.effectiveDisplayName()
+                + (kit == null ? " with an empty inventory" : " with kit " + kit.displayName())
+                + ". /leave ends it; your own inventory comes back then.").withStyle(net.minecraft.ChatFormatting.GOLD));
+    }
+
     private static ReturnPoint returnPointAt(ServerPlayer player, PortalDefinition portal) {
         return new ReturnPoint(player.level().dimension().identifier(),
                 portal.safeReturnPosition(player.position(), player.position().add(0.0, 0.9, 0.0),
@@ -1182,7 +1293,7 @@ public final class PortalService {
             long buildingIndex = task.buildingIndex();
             boolean clearingBuildings = next < 0L;
             if (clearingBuildings) {
-                buildingIndex = BuildingService.clearInstanceBatch(level, buildingIndex,
+                buildingIndex = BuildingService.clearTeardownBatch(level, buildingIndex,
                         ekuzo.crazyworldprogression.cleanup.TickBudget.Priority.CLEANUP);
             } else {
                 next = PortalTemplateService.clearBatch(level, task.instance(), next);
@@ -1324,7 +1435,7 @@ public final class PortalService {
         Map<Identifier, List<PortalDefinition>> mutable = new HashMap<>();
         for (PortalDefinition definition : portals(server)) {
             for (PortalPlacement location : locations(server, definition.id()).values()) {
-                PortalDefinition portal = definition.movedTo(location.dimension(),
+                PortalDefinition portal = definition.withPlane(location.plane()).movedTo(location.dimension(),
                         new Vec3(location.x(), location.y(), location.z()));
                 if (portal.baseActive() && !suppressed(server, portal.dimension(), portal.id()))
                     mutable.computeIfAbsent(portal.dimension(), ignored -> new ArrayList<>()).add(portal);

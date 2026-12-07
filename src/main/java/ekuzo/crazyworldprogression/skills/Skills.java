@@ -99,6 +99,7 @@ public final class Skills {
 
     /** Adds XP (up to the max level's total), shows it on the action bar and announces level-ups. */
     public static void add(ServerPlayer player, Skill skill, int amount) {
+        if (ekuzo.crazyworldprogression.creative.TestKits.testing(player)) return; // Test runs give no real skill XP.
         if (amount <= 0) return;
         Map<String, Integer> all = new HashMap<>(player.getAttachedOrCreate(XP));
         int before = all.getOrDefault(skill.key(), 0);

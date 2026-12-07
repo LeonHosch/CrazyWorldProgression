@@ -25,6 +25,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.WeakHashMap;
 
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.card;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.tab;
+
 /**
  * The MobForge mob editor (the only one; /mobforge editor opens it too). Size, movement speed and attack speed are
  * entered as multipliers of the entity type's own defaults; health, damage, follow range, armor and knockback as
@@ -71,11 +74,11 @@ final class AdminMobEditor {
                         + defaults(type, MULTIPLIED.toArray(String[]::new)),
                 List.of(multiplier("scale", "Size ×", v), multiplier("movement_speed", "Movement speed ×", v),
                         multiplier("attack_speed", "Attack speed ×", v)), List.of(), null));
-        rows.add(row("Values", "Combat", "Blank keeps the default. "
+        rows.add(row("Combat", "Combat", "Blank keeps the default. "
                         + defaults(type, "max_health", "attack_damage", "follow_range"),
                 List.of(text("max_health", "Health", "default", v, 16), text("attack_damage", "Attack damage", "default", v, 16),
                         text("follow_range", "Follow range", "default", v, 16)), List.of(), null));
-        rows.add(row("Values", "Defense", "Blank keeps the default. Knockback resistance goes from 0 to 1. "
+        rows.add(row("Defense", "Defense", "Knockback values from 0 to 1; blank keeps the default. "
                         + defaults(type, "armor", "armor_toughness", "knockback_resistance", "attack_knockback"),
                 List.of(text("armor", "Armor", "default", v, 16), text("armor_toughness", "Toughness", "default", v, 16),
                         text("knockback_resistance", "Knockback res.", "default", v, 16),
@@ -83,17 +86,18 @@ final class AdminMobEditor {
 
         List<String> items = itemIds();
         for (String slot : SLOTS) {
-            rows.add(row("Equipment", slotName(slot), "Type to search; leave empty for nothing.",
+            rows.add(row(slot.equals("main_hand") || slot.equals("off_hand") ? "Hands" : "Armor", slotName(slot),
+                    "Type to search; leave empty for nothing.",
                     List.of(new AdminPanelRegistry.AdminField("equip_" + slot, slotName(slot) + " (type to search)", "empty",
                                     v.get("equip_" + slot), 128, items),
                             text("equip_" + slot + "_count", "Count", "1", v, 4)),
                     List.of(), new AdminPanelRegistry.EntryPreview("item", "field:equip_" + slot, 0)));
         }
 
-        rows.add(row("Properties", "Behavior", "How the entity behaves in the world.",
+        rows.add(row("Behavior", "Behavior", "How the entity behaves in the world.",
                 List.of(yesNo("persistent", "Persistent", v), yesNo("burns", "Burns in daylight", v),
                         yesNo("pickup", "Picks up loot", v), yesNo("silent", "Silent", v)), List.of(), null));
-        rows.add(row("Properties", "Appearance and physics", "Despawn: vanilla rules or never.",
+        rows.add(row("Appearance and physics", "Appearance and physics", "Despawn: vanilla rules or never.",
                 List.of(yesNo("glowing", "Glowing", v), yesNo("invulnerable", "Invulnerable", v),
                         yesNo("gravity", "No gravity", v),
                         AdminPanelRegistry.AdminField.select("despawn", "Despawn", v.get("despawn"), DESPAWN)),
@@ -114,7 +118,10 @@ final class AdminMobEditor {
                     List.of(text("ai_x", "X", "0", v, 32), text("ai_y", "Y", "64", v, 32), text("ai_z", "Z", "0", v, 32),
                             text("ai_arrival", "Arrival radius", "2", v, 32)), List.of(), null));
             case "target_player" -> rows.add(row("AI", "Target player", "The player it pursues.",
-                    List.of(text("ai_player", "Player", "name", v, 64)), List.of(), null));
+                    List.of(new AdminPanelRegistry.AdminField("ai_player", "Player", "name", v.getOrDefault("ai_player", ""),
+                            64, player.level().getServer().getPlayerList().getPlayers().stream()
+                                    .map(online -> online.getGameProfile().name()).sorted().toList())),
+                    List.of(), null));
             case "nearest_player" -> rows.add(row("AI", "Player search", "How far it looks for the nearest player.",
                     List.of(text("ai_range", "Range", "64", v, 32)), List.of(), null));
             default -> { }
@@ -128,12 +135,26 @@ final class AdminMobEditor {
 
         rows.add(row("Actions", "Save mob", "Validate and save this mob.", List.of(),
                 List.of(AdminPanelRegistry.AdminAction.wide("mob.save", "Save mob", false),
-                        action("mob.duplicate", "Duplicate"), AdminPanelRegistry.AdminAction.navigate("Back", backPage)),
-                null));
+                        AdminPanelRegistry.AdminAction.navigate("Back", backPage)), null));
+        rows.add(row("Actions", "Duplicate", "Copies this mob into a new draft; give it a new ID, then save.", List.of(),
+                List.of(action("mob.duplicate", "Duplicate")), null));
+        rows.add(row("Preview", v.get("id"), v.get("id") + "\n" + "HP " + stat(type, v, "max_health") + " · DMG "
+                        + stat(type, v, "attack_damage") + " · ARM " + stat(type, v, "armor") + "\nPool: "
+                        + (v.getOrDefault("loot_pool", "").isBlank() ? "none" : v.get("loot_pool")),
+                List.of(), List.of(), new AdminPanelRegistry.EntryPreview("entity", "field:entity", 0)));
         if (!draft.originId.isBlank()) rows.add(row("Actions", "Delete mob", "Remove this mob's YAML file.",
                 List.of(), List.of(new AdminPanelRegistry.AdminAction("mob.delete", "Delete mob", true)), null));
         return new AdminPanelRegistry.AdminPage(pageId, draft.originId.isBlank() ? "Create MobForge mob" : "Edit MobForge mob",
-                v.get("id"), tabs, rows, AdminPanelRegistry.PageLayout.EDITOR, DRAFT_ACTION);
+                v.get("id"), tabs, rows, AdminPanelRegistry.PageLayout.EDITOR, DRAFT_ACTION).withEditorTabs(
+                tab("identity", "Identity", card("Identity", 0, 0, 4, 11), card("Preview", 4, 0, 2, 11),
+                        card("Actions", 0, 11, 4, 4), card("Danger zone", 4, 11, 2, 5)),
+                tab("stats", "Stats", card("Combat", 0, 0, 2, 6), card("Multipliers", 2, 0, 2, 6),
+                        card("Defense", 0, 6, 4, 5), card("Preview", 4, 0, 2, 11)),
+                tab("equipment", "Equipment", card("Hands", 0, 0, 3, 8), card("Armor", 3, 0, 3, 15)),
+                tab("behaviour", "Behaviour", card("Behavior", 0, 0, 6, 5), card("Appearance and physics", 0, 5, 6, 5),
+                        card("Abilities", 0, 10, 6, 6)),
+                tab("ai", "AI", card("AI", 0, 0, 6, 11)),
+                tab("loot", "Loot", card("Loot", 0, 0, 6, 11)));
     }
 
     static AdminPanelRegistry.ActionResult action(ServerPlayer player, String pageId, String templateId,
@@ -201,6 +222,14 @@ final class AdminMobEditor {
     private static EntityType<?> entityType(String value) {
         Identifier id = value == null ? null : Identifier.tryParse(value.trim());
         return id == null ? null : BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
+    }
+
+    /** The typed value of an attribute, else the entity type's default ("?" when unknown). */
+    private static String stat(EntityType<?> type, Map<String, String> values, String attribute) {
+        String typed = values.getOrDefault(attribute, "").trim();
+        if (!typed.isEmpty()) return typed;
+        double value = type == null ? -1 : MobTemplateValidator.defaultValue(type, attribute);
+        return value >= 0 ? number(value) : "?";
     }
 
     /** For example "Defaults: size 1, movement speed 0.23, follow range 35". */

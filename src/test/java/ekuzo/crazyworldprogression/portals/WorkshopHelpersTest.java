@@ -22,4 +22,29 @@ class WorkshopHelpersTest {
         assertEquals("replace", building.mode());
         assertNull(WorkshopHelpers.shifted(new MobScript.WaitDurationStep(20), 1, 0, 0));
     }
+
+    @Test void stepsBelongToTheEncounterTheyAreIn() {
+        var steps = new ekuzo.crazyworldprogression.mobforge.script.MobScriptCode().decode("""
+                script raid
+                wait(duration="1s")
+                encounter_start(name="crystal")
+                wait(duration="1s")
+                encounter_end()
+                encounter_start()
+                encounter_start()
+                """).steps();
+        assertEquals(java.util.List.of("", "crystal", "crystal", "crystal", "encounter 2", "encounter 3"),
+                WorkshopHelpers.encounters(steps, ""));
+        assertEquals("inherited", WorkshopHelpers.encounters(steps, "inherited").getFirst());
+    }
+
+    @Test void scriptAndEncounterFiltersHideOnlyScriptHelpers() {
+        var helper = WorkshopHelpers.Helper.point("event_box", "gate", "a #1", 0, 0, 0);
+        assertTrue(WorkshopHelpers.visible(helper, java.util.Set.of("a"), java.util.Set.of(WorkshopHelpers.OUTSIDE)));
+        var scoped = new WorkshopHelpers.Helper("event_box", "gate", "a #1", "point", 0, 0, 0, 0, 0, 0, 0, 0, false,
+                0, 0, 0, "a", "");
+        assertFalse(WorkshopHelpers.visible(scoped, java.util.Set.of("a"), java.util.Set.of()));
+        assertFalse(WorkshopHelpers.visible(scoped, java.util.Set.of(), java.util.Set.of(WorkshopHelpers.OUTSIDE)));
+        assertTrue(WorkshopHelpers.visible(scoped, java.util.Set.of("b"), java.util.Set.of("crystal")));
+    }
 }

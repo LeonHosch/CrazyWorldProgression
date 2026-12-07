@@ -3,6 +3,7 @@ package ekuzo.crazyworldprogression.portals;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -65,6 +66,11 @@ public record PortalDefinition(Identifier id, Identifier dimension, Shape shape,
                 || !Double.isFinite(width) || !Double.isFinite(height) || width <= 0.0 || height <= 0.0) {
             throw new IllegalArgumentException("Portal position and size must be positive and finite");
         }
+        // Every hitbox sits on the block grid, so placements never end up half a block off.
+        Vec3 snapped = snapCenter(plane, height, centerX, centerY, centerZ);
+        centerX = snapped.x;
+        centerY = snapped.y;
+        centerZ = snapped.z;
         if (admission.destination() == Destination.RETURN) {
             templateId = EXIT_TEMPLATE;
             admission = admission.withDestination(Destination.POCKET);
@@ -103,6 +109,32 @@ public record PortalDefinition(Identifier id, Identifier dimension, Shape shape,
                             Identifier templateId, long lifetimeSeconds, int colorRgb, Schedule schedule) {
         this(id, dimension, shape, plane, centerX, centerY, centerZ, width, height, templateId,
                 lifetimeSeconds, colorRgb, "", "", 1, EntryPolicy.REPEATABLE, schedule);
+    }
+
+    /**
+     * The block a portal stands in. Upright portals (XY, YZ) stand centered on the floor of this block; flat
+     * portals (XZ) fill it. Any center is turned into the nearest such block.
+     */
+    public static BlockPos anchorOf(Plane plane, double height, double x, double y, double z) {
+        int blockY = plane == Plane.XZ ? (int) Math.floor(y) : (int) Math.round(y - height / 2.0);
+        return new BlockPos((int) Math.floor(x), blockY, (int) Math.floor(z));
+    }
+
+    /** The hitbox center of a portal standing in the given block. */
+    public static Vec3 centerOf(Plane plane, double height, BlockPos anchor) {
+        return new Vec3(anchor.getX() + 0.5,
+                plane == Plane.XZ ? anchor.getY() + 0.5 : anchor.getY() + height / 2.0,
+                anchor.getZ() + 0.5);
+    }
+
+    /** The nearest center that lies on the block grid. */
+    public static Vec3 snapCenter(Plane plane, double height, double x, double y, double z) {
+        return centerOf(plane, height, anchorOf(plane, height, x, y, z));
+    }
+
+    /** The block this portal stands in. */
+    public BlockPos anchor() {
+        return anchorOf(plane, height, centerX, centerY, centerZ);
     }
 
     // Test a point against the finite two-dimensional surface with a small perpendicular trigger thickness.
@@ -162,6 +194,13 @@ public record PortalDefinition(Identifier id, Identifier dimension, Shape shape,
             case XZ -> new Vec3(feet.x, centerY + sign * 2.0, feet.z);
             case YZ -> new Vec3(centerX + sign * 2.0, feet.y, feet.z);
         };
+    }
+
+    /** The same portal turned into another plane (one placed copy can face differently). */
+    public PortalDefinition withPlane(Plane replacement) {
+        if (replacement == null || replacement == plane) return this;
+        return new PortalDefinition(id, dimension, shape, replacement, centerX, centerY, centerZ, width, height,
+                templateId, lifetimeSeconds, colorRgb, displayName, description, difficulty, entryPolicy, schedule, admission);
     }
 
     // Return a copy moved to a new dimension and center.

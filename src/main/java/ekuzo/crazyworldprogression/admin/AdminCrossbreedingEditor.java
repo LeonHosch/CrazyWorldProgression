@@ -20,6 +20,8 @@ import java.util.Map;
 
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.GOOD;
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.NORMAL;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.card;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.tab;
 
 /**
  * Crossbreeding recipes in the Moderate workspace: a list of seed pairs, a create page, and one page per pair with
@@ -84,9 +86,10 @@ final class AdminCrossbreedingEditor {
         String base = recipe.id().toString();
         rows.add(new AdminPanelRegistry.AdminEntry(itemName(recipe.first()) + " + " + itemName(recipe.second()),
                 "→ " + recipe.count() + "× " + itemName(recipe.output()), NORMAL, List.of(),
-                List.of(AdminPanelRegistry.AdminAction.navigate("Back", ROOT)), "Crossbreed",
-                new AdminPanelRegistry.EntryPreview("item", recipe.output().toString(), 0)));
-        rows.add(AdminPanelRegistry.AdminEntry.editor("Settings", "Result and rules",
+                List.of(), "Crossbreed", new AdminPanelRegistry.EntryPreview("item", recipe.output().toString(), 0)));
+        rows.add(AdminPanelRegistry.AdminEntry.editor("Actions", "Back", "", List.of(),
+                List.of(AdminPanelRegistry.AdminAction.navigate("Back", ROOT))));
+        rows.add(AdminPanelRegistry.AdminEntry.editor("Result and rules", "Result and rules",
                 "Players below the farming level cannot crossbreed, plant or harvest the result; their harvest is "
                         + "destroyed without drops. The failure chance only applies until a player has bred it once.",
                 List.of(field("output", "Result (type to search)", "", recipe.output().toString(), itemIds()),
@@ -116,7 +119,9 @@ final class AdminCrossbreedingEditor {
                         field("cost_currency_amount", "Amount", "1", "", List.of())),
                 List.of(new AdminPanelRegistry.AdminAction("crossbreeding.cost_currency|" + base, "Add currency", false))));
         return new AdminPanelRegistry.AdminPage(RECIPE + base, itemName(recipe.output()),
-                recipe.id() + " · farming " + ekuzo.crazyworldprogression.skills.Proficiency.name(recipe.level()), tabs, rows, AdminPanelRegistry.PageLayout.EDITOR);
+                recipe.id() + " · farming " + ekuzo.crazyworldprogression.skills.Proficiency.name(recipe.level()), tabs, rows, AdminPanelRegistry.PageLayout.EDITOR)
+                .withEditorTabs(tab("general", "General", card("Crossbreed", 0, 0, 2, 6),
+                        card("Result and rules", 2, 0, 4, 6), card(section, 0, 6, 6, 14)));
     }
 
     static AdminPanelRegistry.ActionResult action(ServerPlayer player, String actionId, Map<String, String> values) {

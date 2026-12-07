@@ -275,11 +275,14 @@ public final class PortalCommands {
             Identifier template = identifierArgument(context, "template_id");
             PortalDefinition.Shape shape = PortalDefinition.Shape.parse(StringArgumentType.getString(context, "shape"));
             PortalDefinition.Plane plane = PortalDefinition.Plane.parse(StringArgumentType.getString(context, "plane"));
-            var position = context.getSource().getPosition();
+            double height = DoubleArgumentType.getDouble(context, "height");
+            // The portal stands in the block at the source's feet.
+            var position = PortalDefinition.centerOf(plane, height,
+                    BlockPos.containing(context.getSource().getPosition()));
             PortalDefinition portal = new PortalDefinition(id,
                     context.getSource().getLevel().dimension().identifier(), shape, plane,
                     position.x, position.y, position.z, DoubleArgumentType.getDouble(context, "width"),
-                    DoubleArgumentType.getDouble(context, "height"), template,
+                    height, template,
                     IntegerArgumentType.getInteger(context, "lifetime_minutes") * 60L,
                     colorRgb, PortalDefinition.Schedule.always());
             PortalService.create(context.getSource().getServer(), portal);
@@ -349,9 +352,10 @@ public final class PortalCommands {
                 player.level().dimension().identifier());
         if (pocket == null) return failure(context, new IllegalArgumentException("Enter a pocket editor first"));
         Identifier id = identifierArgument(context, "portal_id");
+        var center = PortalDefinition.centerOf(PortalDefinition.Plane.XY, 6, player.blockPosition());
         PortalDefinition exit = new PortalDefinition(id, player.level().dimension().identifier(),
                 PortalDefinition.Shape.RECTANGLE, PortalDefinition.Plane.XY,
-                player.getX(), player.getY() + 0.9, player.getZ(), 4, 6,
+                center.x, center.y, center.z, 4, 6,
                 PortalDefinition.EXIT_TEMPLATE, 5_400L, PortalDefinition.DEFAULT_COLOR_RGB,
                 "Exit", "Return to the main world", 1, PortalDefinition.EntryPolicy.REPEATABLE,
                 PortalDefinition.Schedule.always());
@@ -438,7 +442,8 @@ public final class PortalCommands {
         if (portal == null) return 0;
         try {
             PortalService.setLocation(context.getSource().getServer(), portal.id(), "original",
-                    context.getSource().getLevel().dimension().identifier(), context.getSource().getPosition());
+                    context.getSource().getLevel().dimension().identifier(),
+                    BlockPos.containing(context.getSource().getPosition()));
             return success(context, "Set original location for " + portal.id());
         } catch (RuntimeException exception) {
             return failure(context, exception);

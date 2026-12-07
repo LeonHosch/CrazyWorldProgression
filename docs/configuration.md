@@ -7,7 +7,7 @@ The file has three sections:
 - **modules:** turns each part of the framework on or off.
 - **worlds:** sets how many instance and workshop worlds CWP creates.
 - **performance:** the tick time budget for block work, in milliseconds. These settings used to live in `crazy-world-progression-performance.properties`. CWP copies them over once, and after that it no longer reads the old file.
-- **permissions:** who is a builder (may use creative and spectator, helpers and workshops).
+- **permissions:** whether level-1 operators get the builder role.
 - **buildings:** how script `building` steps without their own `mode` place and remove saved buildings.
 
 ## Parts
@@ -100,7 +100,7 @@ permissions:
   builder: op2
 ```
 
-`op2` (default): operator level 2 or higher is a builder. `op1`: level 1 or higher. Only builders may be in creative or spectator mode. See [workshop helpers](workshop-helpers.md#builders-and-creative-mode).
+Builders get the role with `/cwp builder add <player>` and build in build mode (`/build`). Admins (operator level 2 or higher) are always builders and are the only ones allowed in the real creative and spectator modes. `op2` (default): only the role and admins. `op1`: operators of level 1 get the builder role too. See [builders and build mode](workshop-helpers.md#builders-and-build-mode).
 
 ## Buildings
 

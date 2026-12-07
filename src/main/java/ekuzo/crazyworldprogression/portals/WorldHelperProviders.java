@@ -39,7 +39,7 @@ public final class WorldHelperProviders {
                         return;
                     result.add(WorkshopHelpers.Helper.point("portal", portal.effectiveDisplayName()
                                     + " (" + portal.id() + (name.equals("original") ? "" : "/" + name) + ")",
-                            portal.id() + "|" + name, location.x(), location.y() - portal.height() / 2, location.z()));
+                            portal.id() + "|" + name, location.x(), location.block().getY(), location.z()));
                 });
             }
             return result;
@@ -52,7 +52,7 @@ public final class WorldHelperProviders {
             var location = PortalService.locations(level.getServer(), portal).get(id.substring(bar + 1));
             if (location == null) return false;
             PortalService.setLocation(level.getServer(), portal, id.substring(bar + 1), location.dimension(),
-                    new Vec3(location.x() + dx, location.y() + dy, location.z() + dz));
+                    location.block().offset(dx, dy, dz));
             return true;
         }
     }

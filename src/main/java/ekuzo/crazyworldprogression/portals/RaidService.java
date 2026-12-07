@@ -112,6 +112,30 @@ public final class RaidService {
     private static final Map<MinecraftServer, Map<UUID, Long>> LAST_REVIVE = new java.util.WeakHashMap<>();
     private static final Map<MinecraftServer, Map<UUID, Vec3>> LAST_SAFE = new java.util.WeakHashMap<>();
 
+    /** revive_point(...): where a player goes down instead of where they fell, per instance slot. */
+    private record RevivePoint(String slot, Vec3 point) { }
+    private static final Map<MinecraftServer, Map<UUID, RevivePoint>> REVIVE_POINTS = new java.util.WeakHashMap<>();
+
+    /**
+     * From now on, until it is cleared or the encounter starts, ends or wipes, this player goes down at
+     * {@code point} in this instance (null clears it).
+     */
+    public static void setRevivePoint(ServerPlayer player, Vec3 point) {
+        Map<UUID, RevivePoint> points = REVIVE_POINTS.computeIfAbsent(player.level().getServer(), ignored -> new HashMap<>());
+        if (point == null) points.remove(player.getUUID());
+        else points.put(player.getUUID(), new RevivePoint(player.level().dimension().identifier().toString(), point));
+    }
+
+    private static Vec3 revivePoint(ServerPlayer player) {
+        RevivePoint point = REVIVE_POINTS.getOrDefault(player.level().getServer(), Map.of()).get(player.getUUID());
+        return point != null && point.slot().equals(player.level().dimension().identifier().toString()) ? point.point() : null;
+    }
+
+    private static void clearRevivePoints(MinecraftServer server, Identifier slot) {
+        Map<UUID, RevivePoint> points = REVIVE_POINTS.get(server);
+        if (points != null) points.values().removeIf(point -> point.slot().equals(slot.toString()));
+    }
+
     private static Map<UUID, Down> downs(MinecraftServer server) {
         return DOWNS.computeIfAbsent(server, ignored -> new HashMap<>());
     }
@@ -153,7 +177,9 @@ public final class RaidService {
         long now = server.getTickCount();
         Long revived = LAST_REVIVE.computeIfAbsent(server, ignored -> new HashMap<>()).get(player.getUUID());
         Vec3 point;
+        Vec3 scripted = revivePoint(player);
         if (RaidDowns.useCheckpoint(revived == null ? -1L : now - revived, fellOut || drowned)) point = rallyPoint(server, instance);
+        else if (scripted != null) point = scripted;
         else if (fellOut) point = LAST_SAFE.computeIfAbsent(server, ignored -> new HashMap<>())
                 .getOrDefault(player.getUUID(), rallyPoint(server, instance));
         else point = player.position();
@@ -308,6 +334,7 @@ public final class RaidService {
     private static void tickDowns(MinecraftServer server) {
         long now = server.getTickCount();
         Map<UUID, Down> downs = downs(server);
+        Set<UUID> leashed = new java.util.HashSet<>();
         tickRevives(server, now);
         for (PortalData.StoredInstance instance : PortalData.get(server).instances().values()) {
             PortalDefinition portal = portalOf(server, instance.slotDimension());
@@ -331,9 +358,14 @@ public final class RaidService {
                 }
                 if (down == null) continue;
                 if (player.getCamera() != player) player.setCamera(player);
-                Vec3 clamped = RaidDowns.leash(down.point(), player.position(), RaidDowns.LEASH_RADIUS);
-                if (clamped != player.position())
+                leashed.add(player.getUUID());
+                syncLeash(player, down.point(), now);
+                Vec3 clamped = RaidDowns.leash(down.point(), player.position(),
+                        RaidDowns.LEASH_RADIUS + RaidDowns.LEASH_SAFETY);
+                if (clamped != player.position()) {
+                    player.setDeltaMovement(Vec3.ZERO);
                     player.teleportTo(level, clamped.x, clamped.y, clamped.z, Set.of(), player.getYRot(), player.getXRot(), false);
+                }
                 long ticksDown = now - down.downedTick();
                 if (instanceMode == PortalDefinition.InstanceMode.PLAYER_REVIVE) {
                     long left = RaidDowns.PLAYER_REVIVE_WINDOW_TICKS - ticksDown;
@@ -359,14 +391,37 @@ public final class RaidService {
             }
         }
         downs.values().removeIf(down -> !PortalData.get(server).instances().containsKey(down.slot()));
+        // Players no longer downed (revived, sent out, left) get their normal spectator or survival movement back.
+        Map<UUID, Vec3> sent = SENT_LEASH.computeIfAbsent(server, ignored -> new HashMap<>());
+        sent.keySet().removeIf(id -> {
+            if (leashed.contains(id)) return false;
+            ServerPlayer player = server.getPlayerList().getPlayer(id);
+            if (player != null) ekuzo.crazyworldprogression.CwpPayloads.send(player, RaidLeashPayload.NONE);
+            return true;
+        });
+    }
+
+    /** Revive points last sent to each downed player's client. */
+    private static final Map<MinecraftServer, Map<UUID, Vec3>> SENT_LEASH = new java.util.WeakHashMap<>();
+
+    /** Sends the revive point and leash radius when it changed, and every 5 seconds (rejoins, missed packets). */
+    private static void syncLeash(ServerPlayer player, Vec3 point, long now) {
+        Map<UUID, Vec3> sent = SENT_LEASH.computeIfAbsent(player.level().getServer(), ignored -> new HashMap<>());
+        if (point.equals(sent.get(player.getUUID())) && now % 100L != 0L) return;
+        sent.put(player.getUUID(), point);
+        ekuzo.crazyworldprogression.CwpPayloads.send(player,
+                new RaidLeashPayload(true, point.x, point.y, point.z, RaidDowns.LEASH_RADIUS));
     }
 
     /** Clears down records of one instance after a wipe or a completed encounter restored everyone. */
     private static void clearDowns(MinecraftServer server, Identifier slot) {
         downs(server).values().removeIf(down -> down.slot().equals(slot.toString()));
+        clearRevivePoints(server, slot);
     }
 
     public static void initialize() {
+        net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.clientboundPlay()
+                .register(RaidLeashPayload.TYPE, RaidLeashPayload.CODEC);
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(RaidService::tickWipes);
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(RaidService::tickDowns);
         ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) ->
@@ -432,6 +487,7 @@ public final class RaidService {
         RaidData.Attempt before = data.get(slot.toString());
         if (before == null) before = RaidData.Attempt.first();
         if (!before.deaths().isEmpty()) throw new IllegalStateException("Cannot start an encounter while players are down");
+        clearRevivePoints(server, slot);
         Map<String, RaidData.Spot> stillDown = new HashMap<>();
         for (Map.Entry<UUID, Down> entry : downs(server).entrySet())
             if (entry.getValue().slot().equals(slot.toString())) stillDown.put(entry.getKey().toString(),
@@ -467,6 +523,7 @@ public final class RaidService {
 
     static void remove(MinecraftServer server, Identifier slot) {
         RaidSnapshots.instanceEnded(server, slot.toString());
+        clearRevivePoints(server, slot);
         java.util.Map<String, Long> pendingWipes = PENDING_WIPES.get(server);
         if (pendingWipes != null) pendingWipes.remove(slot.toString());
         ServerLevel instanceLevel = level(server, slot);
@@ -523,6 +580,15 @@ public final class RaidService {
         return portal.entryPolicy() != PortalDefinition.EntryPolicy.ONCE_PER_ATTEMPT
                 || !attempt.portalEntries().getOrDefault(portal.id().toString(), List.of())
                         .contains(player.getUUID().toString());
+    }
+
+    /** True while this player is recorded as down or waiting to respawn in the active encounter here. */
+    static boolean isDown(ServerPlayer player) {
+        MinecraftServer server = player.level().getServer();
+        if (!inEncounter(server, player.level().dimension().identifier())) return false;
+        RaidData.Attempt attempt = RaidData.get(server).get(player.level().dimension().identifier().toString());
+        return attempt != null && (attempt.deaths().containsKey(player.getUUID().toString())
+                || attempt.pendingRespawn().contains(player.getUUID().toString()));
     }
 
     static void portalUsed(ServerPlayer player, ServerLevel source, Identifier portalId,
@@ -634,6 +700,8 @@ public final class RaidService {
 
     /** Where the revive marker goes: the death position, or the rally point when the player fell out of the world. */
     static RaidData.Spot deathSpot(ServerPlayer player, PortalData.StoredInstance instance) {
+        Vec3 scripted = revivePoint(player);
+        if (scripted != null) return new RaidData.Spot(scripted.x, scripted.y, scripted.z);
         if (player.getY() >= player.level().getMinY()) return new RaidData.Spot(player.getX(), player.getY(), player.getZ());
         RaidData.Spot moved = spawnPoint(player.level().getServer(), instance);
         if (moved != null) return moved;
@@ -805,6 +873,7 @@ public final class RaidService {
         MinecraftServer server = level.getServer();
         Identifier slot = level.dimension().identifier();
         if (!isRaid(server, slot)) throw new IllegalStateException("Raid completion requires a raid instance");
+        clearRevivePoints(server, slot);
         RaidData data = RaidData.get(server);
         RaidData.Attempt before = data.get(slot.toString());
         if (before == null) return;

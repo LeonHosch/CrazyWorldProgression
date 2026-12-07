@@ -20,6 +20,8 @@ import java.util.Map;
 
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.GOOD;
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.NORMAL;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.card;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.tab;
 
 /**
  * Resmith tiers in the Moderate workspace, laid out like the reforge editor: a tier list, a create page, a tier
@@ -96,7 +98,7 @@ final class AdminSmithingEditor {
 
     private static AdminPanelRegistry.AdminPage tier(SmithingData.Tier tier, List<AdminPanelRegistry.AdminTab> tabs) {
         List<AdminPanelRegistry.AdminEntry> rows = new ArrayList<>();
-        rows.add(AdminPanelRegistry.AdminEntry.editor("Tier", "Settings", AdminIds.display(tier.id()),
+        rows.add(AdminPanelRegistry.AdminEntry.editor("Tier", "Tier", AdminIds.display(tier.id()),
                 List.of(field("name", "Display name", "", tier.name(), List.of()),
                         AdminPanelRegistry.AdminField.select("required", "Needs " + systemName(),
                                 ekuzo.crazyworldprogression.skills.Proficiency.name(tier.requiredLevel()), ekuzo.crazyworldprogression.skills.Proficiency.names()),
@@ -125,7 +127,9 @@ final class AdminSmithingEditor {
         return new AdminPanelRegistry.AdminPage(TIER + tier.id(), tier.name(),
                 tier.id() + " · needs " + ekuzo.crazyworldprogression.skills.Proficiency.name(tier.requiredLevel()) + " " + systemName() + " · "
                         + percent(10_000 - tier.failureChance()) + " success", tabs, rows,
-                AdminPanelRegistry.PageLayout.EDITOR);
+                AdminPanelRegistry.PageLayout.EDITOR).withEditorTabs(
+                tab("general", "General", card("Tier", 0, 0, 6, 5), card("How it works", 0, 5, 6, 4)),
+                tab("items", section, card(section, 0, 0, 6, 15), card("Add", 0, 15, 6, 5)));
     }
 
     private static AdminPanelRegistry.AdminPage item(SmithingData.Tier tier, SmithingData.ItemCost entry,
@@ -133,8 +137,9 @@ final class AdminSmithingEditor {
         List<AdminPanelRegistry.AdminEntry> rows = new ArrayList<>();
         String base = tier.id() + "|" + entry.item();
         rows.add(new AdminPanelRegistry.AdminEntry("Item preview", entry.item().toString(), NORMAL, List.of(),
-                List.of(AdminPanelRegistry.AdminAction.navigate("Back", TIER + tier.id())), "Item",
-                new AdminPanelRegistry.EntryPreview("item", entry.item().toString(), 0)));
+                List.of(), "Item", new AdminPanelRegistry.EntryPreview("item", entry.item().toString(), 0)));
+        rows.add(AdminPanelRegistry.AdminEntry.editor("Actions", "Back", "", List.of(),
+                List.of(AdminPanelRegistry.AdminAction.navigate("Back", TIER + tier.id()))));
         String section = "Costs per " + SmithingBranding.get().action().toLowerCase(java.util.Locale.ROOT)
                 + " (" + entry.costs().size() + ")";
         if (entry.costs().isEmpty()) rows.add(AdminPanelRegistry.AdminEntry.editor(section, "Free",
@@ -158,7 +163,8 @@ final class AdminSmithingEditor {
                         field("cost_currency_amount", "Amount", "1", "", List.of())),
                 List.of(new AdminPanelRegistry.AdminAction("smithing.cost_currency|" + base, "Add currency", false))));
         return new AdminPanelRegistry.AdminPage(ITEM + base, itemName(entry.item()), tier.name() + " · " + entry.item(),
-                tabs, rows, AdminPanelRegistry.PageLayout.EDITOR);
+                tabs, rows, AdminPanelRegistry.PageLayout.EDITOR).withEditorTabs(
+                tab("general", "General", card("Item", 0, 0, 2, 4), card(section, 2, 0, 4, 20)));
     }
 
     static AdminPanelRegistry.ActionResult action(ServerPlayer player, String actionId, Map<String, String> values) {

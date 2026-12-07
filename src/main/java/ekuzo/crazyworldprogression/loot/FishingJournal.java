@@ -39,7 +39,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The loot journal (item ID still {@code fishing_journal}): one book for everything that has a loot pool attached,
+ * The loot journal (opened from the pause menu): one book for everything that has a loot pool attached,
  * sorted into categories, and in each category the things that have one:
  * <ul>
  *   <li><b>Fishing</b>: each fishing location (biome or pocket) with the fish its rules can give, grouped by when they
@@ -75,31 +75,26 @@ public final class FishingJournal {
     public static final AttachmentType<Map<String, List<String>>> LOOTED = AttachmentRegistry.create(
             CrazyWorldProgression.id("looted"), builder -> builder.persistent(
                     Codec.unboundedMap(Codec.STRING, Codec.STRING.listOf())).copyOnDeath().initializer(Map::of));
-    public static final Item ITEM = register();
-
     private FishingJournal() { }
-
-    private static Item register() {
-        ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, CrazyWorldProgression.id("fishing_journal"));
-        return Registry.register(BuiltInRegistries.ITEM, key, new JournalItem(new Item.Properties().stacksTo(1).setId(key)));
-    }
 
     public static void initialize() {
         SkillStatRegistry.registerNumberStat(LEVEL_STAT, "stat.crazy-world-progression.fishing_level",
                 ekuzo.crazyworldprogression.skills.Proficiency.NOVICE, true,
                 value -> { }, (player, value) -> { });
         PayloadTypeRegistry.clientboundPlay().register(Payload.TYPE, Payload.CODEC);
+        // The journal opens from the pause menu (it used to be an item).
+        PayloadTypeRegistry.serverboundPlay().register(OpenPayload.TYPE, OpenPayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(OpenPayload.TYPE,
+                (payload, context) -> context.server().execute(() -> open(context.player())));
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register(
                 (handler, server) -> SENT.remove(handler.player.getUUID()));
-        CreativeModeTabEvents.modifyOutputEvent(ResourceKey.create(Registries.CREATIVE_MODE_TAB,
-                        Identifier.withDefaultNamespace("tools_and_utilities")))
-                .register(output -> output.insertAfter(Items.FISHING_ROD, ITEM));
     }
 
     public static int level(ServerPlayer player) { return ekuzo.crazyworldprogression.skills.Proficiency.of(player, LEVEL_STAT); }
 
     /** Remembers the caught items (called with every custom fishing catch). */
     public static void record(ServerPlayer player, List<ItemStack> caught) {
+        if (ekuzo.crazyworldprogression.creative.TestKits.testing(player)) return; // The journal records only real finds.
         Set<String> known = new java.util.LinkedHashSet<>(player.getAttachedOrCreate(CAUGHT));
         boolean changed = false;
         for (ItemStack stack : caught)
@@ -109,6 +104,7 @@ public final class FishingJournal {
 
     /** Remembers the items a loot pool roll gave the player (called with every roll). */
     public static void recordLoot(ServerPlayer player, Identifier pool, List<LootPoolData.Entry> rewards) {
+        if (ekuzo.crazyworldprogression.creative.TestKits.testing(player)) return; // The journal records only real finds.
         Map<String, List<String>> all = new java.util.HashMap<>(player.getAttachedOrCreate(LOOTED));
         Set<String> known = new java.util.LinkedHashSet<>(all.getOrDefault(pool.toString(), List.of()));
         boolean changed = false;
@@ -120,6 +116,7 @@ public final class FishingJournal {
 
     /** Remembers the items a pool's vanilla entry gave the player. */
     public static void recordLootItems(ServerPlayer player, Identifier pool, List<ItemStack> items) {
+        if (ekuzo.crazyworldprogression.creative.TestKits.testing(player)) return; // The journal records only real finds.
         Map<String, List<String>> all = new java.util.HashMap<>(player.getAttachedOrCreate(LOOTED));
         Set<String> known = new java.util.LinkedHashSet<>(all.getOrDefault(pool.toString(), List.of()));
         boolean changed = false;
@@ -182,8 +179,13 @@ public final class FishingJournal {
         for (String location : FishingLootService.locations(server)) {
             // Each item once, with the lowest level any of its entries needs and every condition it bites under.
             Map<String, Info> fish = new LinkedHashMap<>();
-            for (FishingLootData.Rule rule : FishingLootService.rulesAt(server, location))
-                collect(rule.pool(), pools, fish, condition(rule), new HashSet<>(), 0);
+            for (FishingLootData.Rule rule : FishingLootService.rulesAt(server, location)) {
+                LootPoolData.Pool pool = pools.get(rule.pool().toString());
+                if (pool == null) continue;
+                // Each top-level entry of a fishing pool has its own conditions.
+                for (LootPoolData.Entry top : pool.entries())
+                    collectEntry(top, pools, fish, ALWAYS, new HashSet<>(Set.of(pool.id().toString())), 1);
+            }
             if (fish.isEmpty()) continue;
             JsonObject entry = new JsonObject();
             entry.addProperty("id", location);
@@ -411,18 +413,35 @@ public final class FishingJournal {
         final Set<String> conditions = new java.util.LinkedHashSet<>();
     }
 
-    /** "weather|time|liquid"; water (the normal case) is left empty. */
-    private static String condition(FishingLootData.Rule rule) {
-        String liquid = rule.liquid().equals("minecraft:water") ? "" : rule.liquid();
-        return rule.weather() + "|" + rule.time() + "|" + liquid;
+    /** "weather|time|liquid" of a fishing entry; any liquid and water (the normal case) are left empty. */
+    private static String condition(LootPoolData.Entry entry) {
+        String liquid = switch (entry.liquid()) {
+            case "lava" -> "minecraft:lava";
+            default -> "";
+        };
+        return entry.weather() + "|" + entry.time() + "|" + liquid;
+    }
+
+    /** The conditions of a nested pool added to those of the pools around it. */
+    private static String merge(String outer, String inner) {
+        String[] first = outer.split("\\|", -1), second = inner.split("\\|", -1);
+        String weather = second[0].equals("any") ? first[0] : second[0];
+        String time = second[1].equals("any") ? first[1] : second[1];
+        String liquid = second[2].isEmpty() ? first[2] : second[2];
+        return weather + "|" + time + "|" + liquid;
     }
 
     private static void collect(Identifier id, Map<String, LootPoolData.Pool> pools, Map<String, Info> fish,
                                 String condition, Set<String> seen, int depth) {
         LootPoolData.Pool pool = pools.get(id.toString());
         if (pool == null || depth > LootPoolService.MAX_DEPTH || !seen.add(id.toString())) return;
-        for (LootPoolData.Entry entry : pool.entries()) {
-            if (entry.kind().equals("pool")) collect(entry.target(), pools, fish, condition, seen, depth + 1);
+        for (LootPoolData.Entry entry : pool.entries()) collectEntry(entry, pools, fish, condition, seen, depth);
+    }
+
+    private static void collectEntry(LootPoolData.Entry entry, Map<String, LootPoolData.Pool> pools,
+                                     Map<String, Info> fish, String condition, Set<String> seen, int depth) {
+        {
+            if (entry.kind().equals("pool")) collect(entry.target(), pools, fish, merge(condition, condition(entry)), seen, depth + 1);
             else if (entry.kind().equals(MobLoot.VANILLA) && entry.chance() > 0) {
                 for (String item : MobLoot.tableItems(entry.target())) {
                     Info info = fish.computeIfAbsent(item, ignored -> new Info());
@@ -438,14 +457,11 @@ public final class FishingJournal {
     }
 
     /** Right-click to open the journal. */
-    private static final class JournalItem extends Item {
-        JournalItem(Properties properties) { super(properties); }
-
-        @Override
-        public InteractionResult use(Level level, Player player, InteractionHand hand) {
-            if (player instanceof ServerPlayer serverPlayer) open(serverPlayer);
-            return InteractionResult.SUCCESS;
-        }
+    /** Sent by the client's pause menu button: open the journal. */
+    public record OpenPayload() implements CustomPacketPayload {
+        public static final Type<OpenPayload> TYPE = new Type<>(CrazyWorldProgression.id("open_journal"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, OpenPayload> CODEC = StreamCodec.unit(new OpenPayload());
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     /** The journal contents as JSON (see {@link #snapshot}), or empty: open the copy the client already has. */

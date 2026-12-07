@@ -2,17 +2,13 @@
 
 Open the CWP admin panel and choose **Loot Pools**. The tab works like Pockets, Portals and Buildings: click **Create**, enter a namespaced pool ID such as `cwp:raid_rewards` and a display name, and the pool opens in its editor. Pools are saved in the world, so they remain available after a restart.
 
-In the editor, add entries from the **Add** section at the bottom:
+The editor lists the pool's entries. The last row adds an entry directly: type an item (a dropdown suggests items with their icons; `currency:…`, `mount:…`, `pet:…` and `vanilla:<mob>` for a mob's vanilla drops), its chance (or weight in a nested pool) and an amount such as `2` or `1-3`, then click **Add**. **+ Nested pool** adds a nested pool with that chance. Nested pools open and close in place (▸/▾): their entries appear indented, followed by a row to add to that nested pool. Nested pools can contain more nested pools, up to 16 levels deep.
 
-- **Item**: type part of an item's name or ID (for example `sword` or `diamond`). A dropdown lists matching items, including items from other mods, with their icons. Click one, or use the arrow keys and Enter. Set a chance and an amount, either a number like `2` or a range like `1-3`. Optional XP per item and level values are available below the item fields.
-- **Nested pool**: set its chance and click **Add nested pool**. The editor opens the new nested pool so you can fill it. Nested pools can contain more nested pools, up to 16 levels deep.
-- **Currency**: credits a player currency. This row only appears when a player-scoped currency exists.
-
-Each entry row has **Edit** (chance, amount, optional stat values, chat announcement), **↑ / ↓** to reorder, and **Remove**. Nested pool rows also have **Open**. A nested pool's **Back** button returns to the pool that contains it.
+Each entry row has **Edit** (chance or weight, amount, chat announcement; a nested pool's name), **↑ / ↓** to reorder, and **Remove**. Which nested pools are open is remembered per player while the server runs.
 
 An item's optional **Level** is a minimum level for the stat associated with the roll. A blank value means no level requirement. Fishing rolls check it against the player's fishing level (the `addFishingLevel` stat from skill trees and sets): entries above it are left out, as if they were not in the pool, so a pick-one pool shares its odds among the rest. Other rolls do not check levels yet.
 
-The **Fishing Journal** (book + any fish) lists every fishing biome or pocket and its fish. Caught fish show as themselves, uncaught ones as a grey fish, and fish above the player's fishing level as a black fish.
+The **Loot Journal** (Esc menu → Loot Journal) lists every fishing biome or pocket and its fish. Caught fish show as themselves, uncaught ones as a grey fish, and fish above the player's fishing level as a black fish.
 
 How a pool rolls:
 

@@ -48,10 +48,13 @@ public final class WorkshopHelperClient {
             Map.entry("effect", 0xFFAAAAAA), Map.entry("portal", 0xFFD07CFF), Map.entry("anomaly", 0xFF7CE0C8),
             Map.entry("bonus_area", 0xFF9CFF7C));
     private static final double PICK_RANGE = 96.0;
-    private static KeyMapping pocketKey, scriptKey, menuKey, moveKey, northKey, southKey, westKey, eastKey;
+    private static KeyMapping scriptKey, menuKey, moveKey, quickKey, northKey, southKey, westKey, eastKey;
     private static volatile String dimension = "";
     private static volatile List<WorkshopHelpers.Helper> helpers = List.of();
     private static final Set<String> hidden = new LinkedHashSet<>();
+    /** Scripts and encounters (see {@link WorkshopHelpers#visible}) whose helpers this designer hides. */
+    private static final Set<String> hiddenScripts = new LinkedHashSet<>();
+    private static final Set<String> hiddenEncounters = new LinkedHashSet<>();
     /** Selected helpers by source ("script_id #step" or "pocket"), for move mode. */
     private static final Set<String> selected = new LinkedHashSet<>();
     private static boolean labels = true;
@@ -61,10 +64,10 @@ public final class WorkshopHelperClient {
     private WorkshopHelperClient() { }
 
     public static void initialize() {
-        pocketKey = key("workshop_pocket", GLFW.GLFW_KEY_F6);
         scriptKey = key("workshop_script", GLFW.GLFW_KEY_F7);
         menuKey = key("workshop_helpers", GLFW.GLFW_KEY_F8);
         moveKey = key("workshop_move", GLFW.GLFW_KEY_F9);
+        quickKey = key("workshop_quick_edit", GLFW.GLFW_KEY_G);
         northKey = key("workshop_move_north", GLFW.GLFW_KEY_UP);
         southKey = key("workshop_move_south", GLFW.GLFW_KEY_DOWN);
         westKey = key("workshop_move_west", GLFW.GLFW_KEY_LEFT);
@@ -74,6 +77,9 @@ public final class WorkshopHelperClient {
             helpers = WorkshopHelpers.decode(payload.json());
             selected.retainAll(helpers.stream().map(WorkshopHelpers.Helper::source).toList());
         });
+        ClientPlayNetworking.registerGlobalReceiver(ekuzo.crazyworldprogression.portals.WorkshopQuickEdit.MenuPayload.TYPE,
+                (payload, context) -> context.client().gui.setScreen(new WorkshopQuickEditScreen(
+                        ekuzo.crazyworldprogression.portals.WorkshopQuickEdit.decode(payload.json()))));
         ClientPlayNetworking.registerGlobalReceiver(WorkshopHelpers.OpenMenuPayload.TYPE,
                 (payload, context) -> openMenu(context.client()));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -83,10 +89,10 @@ public final class WorkshopHelperClient {
             moveMode = false;
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            while (pocketKey.consumeClick()) if (client.gui.screen() == null) openEditor(client, "pocket");
             while (scriptKey.consumeClick()) if (client.gui.screen() == null) openEditor(client, "script");
             while (menuKey.consumeClick()) if (client.gui.screen() == null) openMenu(client);
             while (moveKey.consumeClick()) if (client.gui.screen() == null && inWorkshop()) setMoveMode(!moveMode);
+            while (quickKey.consumeClick()) if (client.gui.screen() == null && inWorkshop()) openQuickEdit(client);
             if (!inWorkshop()) selected.clear();
             arrows(client);
             draw(client);
@@ -112,6 +118,18 @@ public final class WorkshopHelperClient {
     }
 
     static int selectedCount() { return selected.size(); }
+
+    /** G with helpers selected: asks the server for their script lines and opens the quick edit menu. */
+    private static void openQuickEdit(Minecraft client) {
+        List<String> steps = selected.stream().filter(ref -> ref.contains(" #")).toList();
+        if (steps.isEmpty()) {
+            if (moveMode) client.gui.hud.setOverlayMessage(Component.translatable(
+                    "message.crazy-world-progression.workshop.quick_select"), false);
+            return;
+        }
+        CwpClientPayloads.send(new ekuzo.crazyworldprogression.portals.WorkshopQuickEdit.RequestPayload(
+                steps.size() > 256 ? steps.subList(0, 256) : steps));
+    }
 
     static void clearSelection() { selected.clear(); }
 
@@ -224,6 +242,46 @@ public final class WorkshopHelperClient {
         save();
     }
 
+    /** Scripts the workshop's helpers come from, in the order they come. */
+    static List<String> scripts() {
+        Set<String> result = new LinkedHashSet<>();
+        helpers().forEach(helper -> { if (!helper.script().isEmpty()) result.add(helper.script()); });
+        return List.copyOf(result);
+    }
+
+    /** Encounters of the workshop's helpers; {@link WorkshopHelpers#OUTSIDE} for steps outside every encounter. */
+    static List<String> encounters() {
+        Set<String> result = new LinkedHashSet<>();
+        helpers().forEach(helper -> {
+            if (!helper.script().isEmpty()) result.add(helper.encounter().isEmpty() ? WorkshopHelpers.OUTSIDE : helper.encounter());
+        });
+        return List.copyOf(result);
+    }
+
+    /** "scripts" or "encounters": whether that script or encounter's helpers show. */
+    static boolean filterShown(String kind, String value) {
+        load();
+        return !(kind.equals("scripts") ? hiddenScripts : hiddenEncounters).contains(value);
+    }
+
+    static void setFilterShown(String kind, String value, boolean shown) {
+        load();
+        Set<String> set = kind.equals("scripts") ? hiddenScripts : hiddenEncounters;
+        if (shown) set.remove(value);
+        else set.add(value);
+        save();
+    }
+
+    /** Shows only this script or encounter (the others of its kind are hidden), or all of them with null. */
+    static void showOnly(String kind, String value) {
+        load();
+        Set<String> set = kind.equals("scripts") ? hiddenScripts : hiddenEncounters;
+        set.clear();
+        if (value != null) for (String other : kind.equals("scripts") ? scripts() : encounters())
+            if (!other.equals(value)) set.add(other);
+        save();
+    }
+
     static boolean labels() { load(); return labels; }
 
     static void setLabels(boolean value) { load(); labels = value; save(); }
@@ -233,6 +291,7 @@ public final class WorkshopHelperClient {
         String categories = categories().stream().filter(WorkshopHelperClient::shown)
                 .collect(Collectors.joining(","));
         if (categories.isEmpty()) categories = "none";
+        categories += ";" + String.join(",", hiddenScripts) + ";" + String.join(",", hiddenEncounters);
         CwpClientPayloads.send(new WorkshopHelpers.ActionPayload(action, categories));
     }
 
@@ -262,7 +321,8 @@ public final class WorkshopHelperClient {
         Vec3 eye = client.player.getEyePosition();
         try (var ignored = client.collectPerTickGizmos()) {
             for (WorkshopHelpers.Helper helper : current) {
-                if (hidden.contains(helper.category())) continue;
+                if (hidden.contains(helper.category())
+                        || !WorkshopHelpers.visible(helper, hiddenScripts, hiddenEncounters)) continue;
                 double distance = eye.distanceToSqr(helper.centerX(), helper.y(), helper.centerZ());
                 if (distance > SHAPE_DISTANCE_SQUARED) continue;
                 int color = COLORS.getOrDefault(helper.category(), 0xFF000000 | net.minecraft.util.Mth.hsvToRgb((helper.category().hashCode() & 0xFF) / 255F, 0.6F, 1F));
@@ -325,6 +385,8 @@ public final class WorkshopHelperClient {
         if (player.equals(loadedFor)) return;
         loadedFor = player;
         hidden.clear();
+        hiddenScripts.clear();
+        hiddenEncounters.clear();
         labels = true;
         if (player.isEmpty() || !Files.isRegularFile(FILE)) return;
         Properties values = new Properties();
@@ -332,6 +394,10 @@ public final class WorkshopHelperClient {
             values.load(stream);
             String stored = values.getProperty(player + ".hidden", "");
             if (!stored.isBlank()) hidden.addAll(Arrays.asList(stored.split(",")));
+            String scripts = values.getProperty(player + ".hidden_scripts", "");
+            if (!scripts.isBlank()) hiddenScripts.addAll(Arrays.asList(scripts.split(",")));
+            String encounters = values.getProperty(player + ".hidden_encounters", "");
+            if (!encounters.isBlank()) hiddenEncounters.addAll(Arrays.asList(encounters.split(",")));
             labels = Boolean.parseBoolean(values.getProperty(player + ".labels", "true"));
         } catch (IOException exception) {
             CrazyWorldProgression.LOGGER.warn("Could not read workshop helper settings", exception);
@@ -346,6 +412,8 @@ public final class WorkshopHelperClient {
                 values.load(stream);
             }
             values.setProperty(loadedFor + ".hidden", String.join(",", hidden));
+            values.setProperty(loadedFor + ".hidden_scripts", String.join(",", hiddenScripts));
+            values.setProperty(loadedFor + ".hidden_encounters", String.join(",", hiddenEncounters));
             values.setProperty(loadedFor + ".labels", Boolean.toString(labels));
             Files.createDirectories(FILE.getParent());
             try (OutputStream stream = Files.newOutputStream(FILE)) {

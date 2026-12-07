@@ -23,6 +23,8 @@ import java.util.Map;
 
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.GOOD;
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.NORMAL;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.card;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.tab;
 
 /**
  * Fletching recipes in the Moderate workspace: recipes grouped by the Craftsmanship rank they need, a create page,
@@ -94,11 +96,14 @@ final class AdminFletchingEditor {
         top.add(AdminPanelRegistry.AdminAction.navigate("Back", ROOT));
         ArrowType type = BuiltInRegistries.ITEM.getOptional(recipe.output())
                 .map(item -> item instanceof FletchedArrowItem arrow ? arrow.type() : null).orElse(null);
-        if (type != null) top.add(new AdminPanelRegistry.AdminAction("fletching.default|" + base, "Reset to default", true));
         rows.add(new AdminPanelRegistry.AdminEntry(recipe.count() + "× " + itemName(recipe.output()),
-                "Needs " + Proficiency.name(recipe.rank()) + " " + SmithingBranding.get().name(), NORMAL, List.of(), top, "Recipe",
-                new AdminPanelRegistry.EntryPreview("item", recipe.output().toString(), 0)));
-        rows.add(AdminPanelRegistry.AdminEntry.editor("Settings", "Result and rank",
+                "Needs " + Proficiency.name(recipe.rank()) + " " + SmithingBranding.get().name(), NORMAL, List.of(), List.of(),
+                "Recipe", new AdminPanelRegistry.EntryPreview("item", recipe.output().toString(), 0)));
+        rows.add(AdminPanelRegistry.AdminEntry.editor("Actions", "Back", "", List.of(), top));
+        if (type != null) rows.add(AdminPanelRegistry.AdminEntry.editor("Danger zone", "Reset to default",
+                "Replaces this recipe with the arrow's built-in one.", List.of(),
+                List.of(new AdminPanelRegistry.AdminAction("fletching.default|" + base, "Reset to default", true))));
+        rows.add(AdminPanelRegistry.AdminEntry.editor("Result and rank", "Result and rank",
                 "Players below the rank see the recipe but cannot craft it.",
                 List.of(field("output", "Result (type to search)", "", recipe.output().toString(), itemIds()),
                         field("count", "Amount per craft", "4", Integer.toString(recipe.count()), List.of()),
@@ -128,7 +133,9 @@ final class AdminFletchingEditor {
                     List.of(new AdminPanelRegistry.AdminAction("fletching.cost_currency|" + base, "Add currency", false))));
         }
         return new AdminPanelRegistry.AdminPage(RECIPE + base, itemName(recipe.output()),
-                recipe.id() + " · " + Proficiency.name(recipe.rank()), tabs, rows, AdminPanelRegistry.PageLayout.EDITOR);
+                recipe.id() + " · " + Proficiency.name(recipe.rank()), tabs, rows, AdminPanelRegistry.PageLayout.EDITOR)
+                .withEditorTabs(tab("general", "General", card("Recipe", 0, 0, 2, 5),
+                        card("Result and rank", 2, 0, 4, 5), card(section, 0, 5, 4, 15), card("Danger zone", 4, 15, 2, 5)));
     }
 
     static AdminPanelRegistry.ActionResult action(ServerPlayer player, String actionId, Map<String, String> values) {

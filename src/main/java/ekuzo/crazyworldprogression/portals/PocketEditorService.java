@@ -301,6 +301,12 @@ public final class PocketEditorService {
         else pending.put(id, new AutoSave(startTick, state.lastTick(), 0L, null));
     }
 
+    /** True when the pocket has no unsaved build edits and no save is running. */
+    public static boolean saveSettled(MinecraftServer server, Identifier id) {
+        Map<Identifier, AutoSave> pending = AUTO_SAVES.get(server);
+        return (pending == null || !pending.containsKey(id)) && !PocketCaptures.capturing(server, id);
+    }
+
     public static String autoSaveStatus(MinecraftServer server, Identifier id) {
         Map<Identifier, AutoSave> pending = AUTO_SAVES.get(server);
         AutoSave state = pending == null ? null : pending.get(id);
@@ -476,7 +482,8 @@ public final class PocketEditorService {
                 var anchors = java.util.Map.of("origin", Vec3.atBottomCenterOf(instanceOrigin),
                         "pocket_spawn", Vec3.atBottomCenterOf(spawn),
                         "arena_center", Vec3.atBottomCenterOf(center));
-                MobForge.SCRIPT_EXECUTOR.run(translated, instance, anchors, instanceId, instanceId, true, resumeEncounters);
+                MobForge.SCRIPT_EXECUTOR.run(translated, instance, anchors, instanceId, instanceId, true, resumeEncounters,
+                        sourceOrigin == null ? BlockPos.ZERO : instanceOrigin.subtract(sourceOrigin));
             } catch (RuntimeException exception) {
                 CrazyWorldProgression.LOGGER.error("Could not start MobForge script {} for pocket {}", scriptId, id, exception);
             }
@@ -526,6 +533,15 @@ public final class PocketEditorService {
                 return (MobScript.Step) new MobScript.EncounterEndStep(shifted(end.spawn(), delta));
 			if (step instanceof MobScript.FinishInstanceStep finish && finish.spawn() != null)
 				return (MobScript.Step) new MobScript.FinishInstanceStep(shifted(finish.spawn(), delta));
+            if (step instanceof MobScript.TeleportStep teleport) return (MobScript.Step) new MobScript.TeleportStep(
+                    teleport.playerId(), shifted(teleport.location(), delta), teleport.yaw(), teleport.pitch());
+            if (step instanceof MobScript.SetBlockStep set) return (MobScript.Step) new MobScript.SetBlockStep(
+                    set.block(), shifted(set.location(), delta));
+            if (step instanceof MobScript.BoatStep boat && boat.location() != null)
+                return (MobScript.Step) new MobScript.BoatStep(boat.playerId(), boat.action(),
+                        shifted(boat.location(), delta), boat.type(), boat.yaw(), boat.locked());
+            if (step instanceof MobScript.RevivePointStep revive && revive.location() != null)
+                return (MobScript.Step) new MobScript.RevivePointStep(revive.playerId(), shifted(revive.location(), delta));
             if (!(step instanceof MobScript.SpawnStep spawn)) return step;
             var position = spawn.location();
             MobTemplate.Ai ai = spawn.aiOverride();

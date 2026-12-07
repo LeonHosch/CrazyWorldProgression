@@ -19,9 +19,13 @@ public final class CurrencyService {
     // Route a balance read to the shared global wallet or the requested player's wallet based on the definition.
     public static long getBalance(MinecraftServer server, UUID playerUuid, Identifier currencyId) {
         CurrencyDefinition currency = CurrencyRegistry.require(currencyId);
-        return currency.scope() == GLOBAL
-                ? GlobalProgressionData.get(server).balance(currencyId)
-                : PlayerProgressionData.get(server).balance(playerUuid, currencyId);
+        if (currency.scope() == GLOBAL) return GlobalProgressionData.get(server).balance(currencyId);
+        // Build mode and test runs see their pretend wallet (the real balance until something changes it).
+        if (SandboxWallets.active(server, playerUuid)) {
+            Long pretend = SandboxWallets.get(playerUuid, currencyId);
+            if (pretend != null) return pretend;
+        }
+        return PlayerProgressionData.get(server).balance(playerUuid, currencyId);
     }
 
     // Add an amount with overflow detection and return both the old and new balances for command feedback.
@@ -59,7 +63,8 @@ public final class CurrencyService {
             if (playerUuid == null) {
                 throw new IllegalArgumentException("A player UUID is required for " + currencyId);
             }
-            PlayerProgressionData.get(server).setBalance(playerUuid, currencyId, amount);
+            if (SandboxWallets.active(server, playerUuid)) SandboxWallets.set(playerUuid, currencyId, amount);
+            else PlayerProgressionData.get(server).setBalance(playerUuid, currencyId, amount);
         }
     }
 

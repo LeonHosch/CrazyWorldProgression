@@ -92,7 +92,7 @@ public final class CwpConfig {
      */
     public boolean replaceBuildings() { return replaceBuildings; }
 
-    /** Operator level a builder needs (permissions.builder: op1 or op2). Builders may use creative and spectator. */
+    /** permissions.builder: 1 when level-1 operators also get the builder role (op1), else 2 (op2, the default). */
     public int builderLevel() { return builderLevel; }
 
     private void load(Path configDir) {
@@ -256,9 +256,10 @@ public final class CwpConfig {
                   # removing it clears the whole box. A step's own mode (mode="replace" or "skip_air") always wins.
                   placement_mode: %s
 
-                # Who counts as a builder: op2 (operator level 2 or higher, the default) or op1 (level 1 or higher).
-                # Only builders may be in creative or spectator mode (anyone else is switched to survival; downed raid
-                # players inside instances stay spectators), see and move helpers with F8/F9 and design workshops.
+                # Builders get the role with /cwp builder add <player> and build in build mode (/build), in their own
+                # workshops. Admins (operator level 2 or higher) are always builders and may use the real creative and
+                # spectator modes; nobody else may (downed raid players inside instances stay spectators).
+                # op2 (the default): only the role and admins. op1: operators of level 1 get the builder role too.
                 permissions:
                   builder: op%d
                 """, MAX_WORLDS, instances, workshops, tickBufferMs, minBudgetMs, maxBudgetMs, scriptMaxMs, cleanupFloorMs,

@@ -7,8 +7,19 @@ import net.minecraft.world.phys.Vec3;
  * and when they may revive themselves.
  */
 final class RaidDowns {
-    /** Spectators stay inside a sphere of this radius around their revive point. */
+    /**
+     * Spectators stay inside a sphere of this radius around their revive point. Clients with CWP stop them at this
+     * radius themselves (a solid wall, see RaidLeashPayload).
+     */
     static final double LEASH_RADIUS = 10.0;
+    /** The server only steps in this far beyond {@link #LEASH_RADIUS}: a safety net for lag and clients without CWP. */
+    static final double LEASH_SAFETY = 1.0;
+    /**
+     * Crossing the server leash pulls the spectator this far back inside it. Clamping exactly onto the sphere left
+     * them a hair outside after rounding, so they were teleported again every tick and the client's movement was
+     * ignored while each teleport waited for confirmation: they got stuck at the edge.
+     */
+    static final double LEASH_PULLBACK = 1.5;
     /** A downed player may self-revive after this many ticks (15 seconds), where self-revive is allowed. */
     static final long SELF_REVIVE_DELAY_TICKS = 300L;
     /** Dungeons that keep inventory: self-revive during an encounter after this many ticks (60 seconds). */
@@ -55,11 +66,14 @@ final class RaidDowns {
         return ENCOUNTER_SELF_REVIVE_DELAY_TICKS;
     }
 
-    /** The position clamped onto the leash sphere, or the position itself when it is inside. */
+    /**
+     * The position itself when it is inside the leash sphere; otherwise a position pulled {@link #LEASH_PULLBACK}
+     * blocks back inside along the same line, so the next tick finds it inside and the player can move again.
+     */
     static Vec3 leash(Vec3 point, Vec3 position, double radius) {
         Vec3 offset = position.subtract(point);
         double distance = offset.length();
         if (distance <= radius || distance == 0.0) return position;
-        return point.add(offset.scale(radius / distance));
+        return point.add(offset.scale(Math.max(0.0, radius - LEASH_PULLBACK) / distance));
     }
 }

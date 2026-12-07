@@ -60,6 +60,10 @@ public final class PostmasterService {
 
     public static DepositResult deposit(ServerPlayer player, ItemStack incoming) {
         if (incoming.isEmpty()) return new DepositResult(0, 0, occupied(slots(player)));
+        // Mail for players in build mode or a test run is deleted, never stored.
+        if (ekuzo.crazyworldprogression.creative.TestKits.testing(player)
+                || ekuzo.crazyworldprogression.build.BuildMode.active(player))
+            return new DepositResult(incoming.getCount(), 0, occupied(slots(player)));
         MinecraftServer server = player.level().getServer();
         MailContainer active = OPEN.computeIfAbsent(server, ignored -> new HashMap<>()).get(player.getUUID());
         List<ItemStack> slots = active == null ? PostmasterData.get(server).slots(player.getUUID())

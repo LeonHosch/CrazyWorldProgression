@@ -84,12 +84,29 @@ public final class MobScriptExecutor {
 	 */
 	public UUID run(MobScript script, ServerLevel level, Map<String, Vec3> anchors, UUID encounterId,
 	                UUID pocketInstanceId, boolean groundSpawns, int resumeEncounters) {
+		return run(script, level, anchors, encounterId, pocketInstanceId, groundSpawns, resumeEncounters, BlockPos.ZERO);
+	}
+
+	/**
+	 * {@code delta} is how far the script was moved from where it was written (pocket instances); scripts started
+	 * with run_script are moved the same way.
+	 */
+	public UUID run(MobScript script, ServerLevel level, Map<String, Vec3> anchors, UUID encounterId,
+	                UUID pocketInstanceId, boolean groundSpawns, int resumeEncounters, BlockPos delta) {
+		return start(script, level, anchors, encounterId, pocketInstanceId, groundSpawns, resumeEncounters, delta,
+				null, null);
+	}
+
+	/** Shared variable and player list maps (run_script) are used as they are; null gives the run its own. */
+	private UUID start(MobScript script, ServerLevel level, Map<String, Vec3> anchors, UUID encounterId,
+	                   UUID pocketInstanceId, boolean groundSpawns, int resumeEncounters, BlockPos delta,
+	                   Map<String, Long> variables, Map<String, Set<UUID>> playerVariables) {
 		java.util.Objects.requireNonNull(script, "script");
 		java.util.Objects.requireNonNull(level, "script world");
 		java.util.Objects.requireNonNull(anchors, "script anchors");
 		UUID id = UUID.randomUUID();
 		ActiveRun created = new ActiveRun(id, script, level, Map.copyOf(anchors), encounterId, pocketInstanceId,
-				groundSpawns);
+				groundSpawns, delta == null ? BlockPos.ZERO : delta, variables, playerVariables);
 		int resume = Math.max(0, Math.min(resumeEncounters, encounterCount(script)));
 		if (resume > 0) {
 			// Jump straight past the checkpoint's encounter_end; its spawn becomes the starting point.
@@ -176,6 +193,21 @@ public final class MobScriptExecutor {
 
 	public int activeRunCount() { return active.size(); }
 
+	/** True while a run of the script is active (or about to start) in this world. */
+	private boolean isRunning(ServerLevel level, String scriptId) {
+		for (ActiveRun other : active.values())
+			if (other.level == level && other.script.id().equals(scriptId) && !canceled.contains(other.id)) return true;
+		for (ActiveRun other : pending.values()) if (other.level == level && other.script.id().equals(scriptId)) return true;
+		return false;
+	}
+
+	/** stop_script: cancels every run of the script in this world except the calling run. */
+	private void stopScript(ServerLevel level, String scriptId, UUID self) {
+		for (ActiveRun other : active.values())
+			if (other.level == level && other.script.id().equals(scriptId) && !other.id.equals(self)) canceled.add(other.id);
+		pending.values().removeIf(other -> other.level == level && other.script.id().equals(scriptId));
+	}
+
 	/**
 	 * Bound mobs walk back when they stray past their area's edge (and are put back in the middle when far out), and
 	 * forget targets outside the area.
@@ -247,6 +279,8 @@ public final class MobScriptExecutor {
 			}
 		}
 		ticking = false;
+		// A run canceled after its turn this tick (stop_script) must not continue next tick.
+		active.keySet().removeAll(canceled);
 		canceled.clear();
 		active.putAll(pending);
 		pending.clear();
@@ -289,6 +323,7 @@ public final class MobScriptExecutor {
 		}
 		PortalService.resetRuntimeLocations(run.level.getServer(), run.level.dimension().identifier());
 		run.handles.clear();
+		removeVehicles(run, new java.util.ArrayList<>(run.vehicles.keySet()));
 		run.boxes.clear(); run.boxPlayers.clear(); run.boxOccupied.clear(); run.boxTriggers.clear();
 		clearCharging(run);
 		run.redstone.clear(); run.kills.clear(); run.portalUses.clear(); run.watches.clear();
@@ -304,7 +339,7 @@ public final class MobScriptExecutor {
 	}
 
 	private boolean advance(ActiveRun run) {
-		ScriptCondition.Context context = run.context(clock);
+		ScriptCondition.Context context = run.context(clock, script -> isRunning(run.level, script));
 		for (var entry : run.boxes.entrySet()) {
 			ScriptCondition.Box box = entry.getValue();
 			if (box.mode().equals("players") && !box.playerVariable().isEmpty()) {
@@ -346,6 +381,7 @@ public final class MobScriptExecutor {
 		trackAreas(run);
 		tickAuras(run);
 		tickCharging(run);
+		tickVehicles(run);
 		if (run.resumeFrom != null) {
 			MobScript.EncounterEndStep checkpoint = run.resumeFrom;
 			run.resumeFrom = null;
@@ -355,6 +391,12 @@ public final class MobScriptExecutor {
 					Integer.toString(run.encountersCompleted + 1));
 		}
 		if (clock < run.wakeTick) return false;
+		if (run.awaiting != null) {
+			// run_script(wait=true): continue once the started run has finished.
+			if (pending.containsKey(run.awaiting) || active.containsKey(run.awaiting) && !canceled.contains(run.awaiting))
+				return false;
+			run.awaiting = null;
+		}
 		int operations = 0;
 		while (run.step < run.script.steps().size()) {
 			if (++operations > 256) return false;
@@ -436,7 +478,7 @@ public final class MobScriptExecutor {
 				if (holder == null) throw new IllegalArgumentException("Unknown achievement " + achievement.achievementId());
 				for (UUID playerId : playerTargets(run, achievement.playerId())) {
 					var player = run.level.getServer().getPlayerList().getPlayer(playerId);
-					if (player == null || player.level() != run.level) continue;
+					if (player == null || player.level() != run.level || ekuzo.crazyworldprogression.creative.TestKits.testing(player)) continue;
 					for (String criterion : player.getAdvancements().getOrStartProgress(holder).getRemainingCriteria())
 						player.getAdvancements().award(holder, criterion);
 				}
@@ -633,6 +675,60 @@ public final class MobScriptExecutor {
 							entity.getY() + entity.getBbHeight() / 2, entity.getZ(), 10, 0.3, 0.4, 0.3, 0.02);
 					entity.discard();
 				}
+			} else if (step instanceof MobScript.PlayersStep players) {
+				run.step++;
+				changePlayers(run, players);
+			} else if (step instanceof MobScript.TeleportStep teleport) {
+				run.step++;
+				teleport(run, teleport);
+			} else if (step instanceof MobScript.SetBlockStep set) {
+				run.step++;
+				if (!BuiltInRegistries.BLOCK.containsKey(set.block()))
+					throw new IllegalArgumentException("Unknown block " + set.block());
+				BlockPos target = BlockPos.containing(set.location().x(), set.location().y(), set.location().z());
+				ekuzo.crazyworldprogression.buildings.BuildingService.recordScriptEdit(run.level, target, target);
+				run.level.setBlock(target, BuiltInRegistries.BLOCK.getValue(set.block()).defaultBlockState(), 3);
+			} else if (step instanceof MobScript.KillStep kill) {
+				run.step++;
+				for (var player : onlinePlayers(run, kill.playerId()))
+					if (player.isAlive() && !player.isSpectator() && !player.isCreative()) player.kill(run.level);
+			} else if (step instanceof MobScript.BoatStep boat) {
+				run.step++;
+				if (boat.action().equals("remove")) removeVehicles(run, new java.util.ArrayList<>(playerTargets(run, boat.playerId())));
+				else spawnVehicle(run, boat);
+			} else if (step instanceof MobScript.RunScriptStep runStep) {
+				run.step++;
+				MobScript child = MobForge.SCRIPTS.get(runStep.script())
+						.orElseThrow(() -> new IllegalArgumentException("Unknown script " + runStep.script()));
+				if (!run.delta.equals(BlockPos.ZERO))
+					child = ekuzo.crazyworldprogression.portals.PocketEditorService.translate(child, run.delta);
+				UUID childId = start(child, run.level, run.anchors, run.encounterId, run.pocketInstanceId,
+						run.groundSpawns, 0, run.delta, run.variables, run.playerVariables);
+				if (runStep.waitForEnd()) {
+					run.awaiting = childId;
+					return false;
+				}
+			} else if (step instanceof MobScript.StopScriptStep stop) {
+				run.step++;
+				stopScript(run.level, stop.script(), run.id);
+			} else if (step instanceof MobScript.RevivePointStep revive) {
+				run.step++;
+				Vec3 point = revive.location() == null ? null
+						: new Vec3(revive.location().x(), revive.location().y(), revive.location().z());
+				for (var player : onlinePlayers(run, revive.playerId())) RaidService.setRevivePoint(player, point);
+			} else if (step instanceof MobScript.ShuffleStep shuffle) {
+				run.step++;
+				List<Long> values = ScriptRandom.shuffle(shuffle.count(), ThreadLocalRandom.current());
+				for (int i = 0; i < values.size(); i++) setNumber(run, shuffle.name() + "_" + (i + 1), values.get(i));
+			} else if (step instanceof MobScript.SequenceStep sequence) {
+				run.step++;
+				long answer = run.variables.getOrDefault(sequence.answer(), 0L);
+				if (answer < 1 || answer > sequence.options())
+					throw new IllegalStateException("sequence answer variable " + sequence.answer() + " must hold 1 to "
+							+ sequence.options() + ", not " + answer);
+				List<Long> values = ScriptRandom.sequence(sequence.length(), sequence.options(), answer,
+						sequence.hits(), ThreadLocalRandom.current());
+				for (int i = 0; i < values.size(); i++) setNumber(run, sequence.name() + "_" + (i + 1), values.get(i));
 			}
 		}
 		return run.watches.isEmpty();
@@ -931,6 +1027,7 @@ public final class MobScriptExecutor {
 		long volume = (long) (max.getX() - min.getX() + 1) * (max.getY() - min.getY() + 1) * (max.getZ() - min.getZ() + 1);
 		if (volume > 4_000_000) throw new IllegalArgumentException("replace_blocks covers too many blocks (max 4 million)");
 		var state = to.defaultBlockState();
+		ekuzo.crazyworldprogression.buildings.BuildingService.recordScriptEdit(run.level, min, max);
 		for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
 			if (area != null && !area.contains(Vec3.atCenterOf(pos))) continue;
 			if (run.level.getBlockState(pos).is(from)) run.level.setBlock(pos, state, 3);
@@ -955,6 +1052,126 @@ public final class MobScriptExecutor {
 		}
 	}
 
+	/** The players of a list (or everyone in the world for a blank list) who are online in the run's world. */
+	private static List<net.minecraft.server.level.ServerPlayer> onlinePlayers(ActiveRun run, String playerId) {
+		List<net.minecraft.server.level.ServerPlayer> result = new java.util.ArrayList<>();
+		for (UUID id : playerTargets(run, playerId)) {
+			var player = run.level.getServer().getPlayerList().getPlayer(id);
+			if (player != null && player.level() == run.level) result.add(player);
+		}
+		return result;
+	}
+
+	/** players(...): set, add, remove, take or clear the players of a list. */
+	private static void changePlayers(ActiveRun run, MobScript.PlayersStep step) {
+		Set<UUID> source;
+		if (step.from().isEmpty()) {
+			source = new LinkedHashSet<>();
+			for (var player : run.level.players()) if (!player.isSpectator()) source.add(player.getUUID());
+		} else source = run.playerVariables.getOrDefault(step.from(), new LinkedHashSet<>());
+		run.variables.remove(step.list());
+		Set<UUID> list = run.playerVariables.computeIfAbsent(step.list(), ignored -> new LinkedHashSet<>());
+		switch (step.action()) {
+			case "set" -> { list.clear(); list.addAll(source); }
+			case "add" -> list.addAll(source);
+			case "remove" -> list.removeAll(source);
+			case "keep" -> list.retainAll(source);
+			case "clear" -> list.clear();
+			case "take" -> {
+				List<UUID> candidates = new java.util.ArrayList<>(source);
+				candidates.removeAll(list);
+				java.util.Collections.shuffle(candidates);
+				for (UUID id : candidates.subList(0, Math.min(step.count(), candidates.size()))) {
+					list.add(id);
+					if (!step.from().isEmpty()) source.remove(id);
+				}
+			}
+			default -> throw new IllegalArgumentException("Unknown players action " + step.action());
+		}
+	}
+
+	/** teleport(...): players riding something take the whole vehicle, with everyone on it, along. */
+	private static void teleport(ActiveRun run, MobScript.TeleportStep step) {
+		Vec3 target = new Vec3(step.location().x(), step.location().y(), step.location().z());
+		Set<Entity> moved = new HashSet<>();
+		for (var player : onlinePlayers(run, step.playerId())) {
+			if (player.isSpectator()) continue;
+			float yaw = step.yaw() == null ? player.getYRot() : step.yaw().floatValue();
+			float pitch = step.pitch() == null ? player.getXRot() : step.pitch().floatValue();
+			Entity vehicle = player.getRootVehicle();
+			if (vehicle != player) {
+				if (!moved.add(vehicle)) continue;
+				vehicle.teleport(new net.minecraft.world.level.portal.TeleportTransition(run.level, target, Vec3.ZERO,
+						yaw, vehicle.getXRot(), net.minecraft.world.level.portal.TeleportTransition.DO_NOTHING));
+				vehicle.resetFallDistance();
+				for (Entity passenger : vehicle.getIndirectPassengers()) passenger.resetFallDistance();
+			} else {
+				player.teleportTo(run.level, target.x, target.y, target.z, java.util.Set.of(), yaw, pitch, false);
+				player.resetFallDistance();
+			}
+		}
+	}
+
+	/** boat(...): a new vehicle at the location with the list's players on it; it replaces their previous one. */
+	private static void spawnVehicle(ActiveRun run, MobScript.BoatStep step) {
+		List<net.minecraft.server.level.ServerPlayer> riders = new java.util.ArrayList<>();
+		for (var player : onlinePlayers(run, step.playerId())) if (!player.isSpectator()) riders.add(player);
+		removeVehicles(run, riders.stream().map(Entity::getUUID).toList());
+		Vec3 at = new Vec3(step.location().x(), step.location().y(), step.location().z());
+		float yaw = step.yaw() != null ? step.yaw().floatValue() : riders.isEmpty() ? 0F : riders.get(0).getYRot();
+		ScriptEntityHandle handle = EntitySpawnService.spawn(step.type(), new SpawnContext(run.level, at, yaw, 0,
+				run.encounterId, run.pocketInstanceId, run.id, Map.of()));
+		Entity vehicle = run.level.getEntity(handle.uuid());
+		if (!(vehicle instanceof net.minecraft.world.entity.vehicle.VehicleEntity)) {
+			if (vehicle != null) vehicle.discard();
+			throw new IllegalArgumentException(step.type() + " is not a boat or other vehicle");
+		}
+		for (var rider : riders) {
+			rider.stopRiding();
+			rider.teleportTo(run.level, at.x, at.y, at.z, java.util.Set.of(), yaw, rider.getXRot(), false);
+			if (!rider.startRiding(vehicle)) continue;
+			run.vehicles.put(rider.getUUID(), vehicle.getUUID());
+			if (step.locked()) run.lockedRiders.add(rider.getUUID());
+		}
+	}
+
+	/** Takes these riders off the run's vehicles; a vehicle none of the run's riders use any more is removed. */
+	private static void removeVehicles(ActiveRun run, java.util.Collection<UUID> riders) {
+		for (UUID rider : riders) {
+			run.lockedRiders.remove(rider);
+			UUID vehicleId = run.vehicles.remove(rider);
+			if (vehicleId == null || run.vehicles.containsValue(vehicleId)) continue;
+			Entity vehicle = run.level.getEntity(vehicleId);
+			if (vehicle != null) {
+				vehicle.ejectPassengers();
+				vehicle.discard();
+			}
+		}
+	}
+
+	/**
+	 * Locked riders who got off are put back on. Riders who are gone, down, or (unlocked) got off are let go, and a
+	 * vehicle nobody of the run is on any more is removed.
+	 */
+	private static void tickVehicles(ActiveRun run) {
+		if (run.vehicles.isEmpty()) return;
+		List<UUID> released = new java.util.ArrayList<>();
+		for (var entry : run.vehicles.entrySet()) {
+			Entity vehicle = run.level.getEntity(entry.getValue());
+			var rider = run.level.getServer().getPlayerList().getPlayer(entry.getKey());
+			if (vehicle == null || !vehicle.isAlive() || rider == null || rider.level() != run.level
+					|| !rider.isAlive() || rider.isSpectator()) {
+				released.add(entry.getKey());
+				continue;
+			}
+			if (rider.getVehicle() == vehicle) continue;
+			if (run.lockedRiders.contains(rider.getUUID()) && rider.getVehicle() == null && rider.distanceTo(vehicle) < 8
+					&& rider.startRiding(vehicle)) continue;
+			released.add(entry.getKey());
+		}
+		if (!released.isEmpty()) removeVehicles(run, released);
+	}
+
 	private static Set<UUID> playerTargets(ActiveRun run, String playerId) {
 		Set<UUID> targets = new LinkedHashSet<>();
 		if (playerId.isBlank()) {
@@ -972,10 +1189,24 @@ public final class MobScriptExecutor {
 		}
 		return targets;
 	}
+	private static void setNumber(ActiveRun run, String name, long value) {
+		run.playerVariables.remove(name);
+		run.variables.put(name, value);
+	}
 	private static void changeVariable(ActiveRun run, String name, String operation, String value) {
 		changeVariable(run, name, operation, value, 1L);
 	}
 	private static void changeVariable(ActiveRun run, String name, String operation, String value, long occurrences) {
+		if (operation.equals("copy")) {
+			setNumber(run, name, run.variables.getOrDefault(value, 0L));
+			return;
+		}
+		if (operation.equals("random")) {
+			long[] range = MobScriptYaml.randomRange(value);
+			run.playerVariables.remove(name);
+			run.variables.put(name, ThreadLocalRandom.current().nextLong(range[0], range[1] + 1));
+			return;
+		}
 		long number = value.equals("true") ? 1L : value.equals("false") ? 0L : Long.parseLong(value);
 		run.playerVariables.remove(name);
 		if (operation.equals("set")) run.variables.put(name, number);
@@ -1186,8 +1417,16 @@ public final class MobScriptExecutor {
 		private final boolean groundSpawns;
 		private final Map<String, ScriptEntityHandle> handles = new HashMap<>();
 		private final MobScriptFlow flow;
-		private final Map<String, Long> variables = new HashMap<>();
-		private final Map<String, Set<UUID>> playerVariables = new HashMap<>();
+		/** Shared with the runs this run started with run_script (and with the run that started this one). */
+		private final Map<String, Long> variables;
+		private final Map<String, Set<UUID>> playerVariables;
+		/** How far the script was moved from where it was written; run_script moves its scripts the same way. */
+		private final BlockPos delta;
+		/** A run started with run_script(wait=true) that this run waits for. */
+		private UUID awaiting;
+		/** boat(...): each rider's vehicle, and the riders who are put back on when they get off. */
+		private final Map<UUID, UUID> vehicles = new LinkedHashMap<>();
+		private final Set<UUID> lockedRiders = new HashSet<>();
 		private final Map<String, ScriptCondition.Box> boxes = new HashMap<>();
 		private final Map<String, Set<UUID>> boxPlayers = new HashMap<>();
 		private final Map<String, Boolean> boxOccupied = new HashMap<>();
@@ -1218,15 +1457,30 @@ public final class MobScriptExecutor {
 		private long buildingClearIndex;
 		private long buildingPlaceIndex;
 		private ActiveRun(UUID id, MobScript script, ServerLevel level, Map<String, Vec3> anchors,
-		                  UUID encounterId, UUID pocketInstanceId, boolean groundSpawns) {
+		                  UUID encounterId, UUID pocketInstanceId, boolean groundSpawns, BlockPos delta,
+		                  Map<String, Long> variables, Map<String, Set<UUID>> playerVariables) {
 			this.id = id; this.script = script; this.level = level; this.anchors = anchors; this.encounterId = encounterId;
-			this.pocketInstanceId = pocketInstanceId; this.groundSpawns = groundSpawns;
+			this.pocketInstanceId = pocketInstanceId; this.groundSpawns = groundSpawns; this.delta = delta;
+			this.variables = variables == null ? new HashMap<>() : variables;
+			this.playerVariables = playerVariables == null ? new HashMap<>() : playerVariables;
 			this.flow = MobScriptFlow.compile(script.steps());
 		}
-		private ScriptCondition.Context context(long clock) {
+		private ScriptCondition.Context context(long clock, java.util.function.Predicate<String> running) {
 			if (startClock < 0) startClock = clock;
 			return new ScriptCondition.Context(level, variables, boxes, redstone, kills, portalUses, boxTriggers, areas,
-					clock - startClock);
+					clock - startClock, list -> {
+						Set<UUID> players = playerVariables.get(list);
+						return players == null ? 0L : players.size();
+					}, running, list -> {
+						Set<UUID> players = playerVariables.get(list);
+						if (players == null) return 0L;
+						long standing = 0;
+						for (UUID id : players) {
+							var player = level.getServer().getPlayerList().getPlayer(id);
+							if (player != null && player.level() == level && player.isAlive() && !player.isSpectator()) standing++;
+						}
+						return standing;
+					});
 		}
 		private void clearState() {
 			areas.clear(); areaLeft.clear(); auras.clear();

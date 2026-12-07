@@ -68,7 +68,25 @@ public final class WorkshopHelpers {
      */
     public record Helper(String category, String name, String source, String shape, double x, double y, double z,
                          double maxX, double maxY, double maxZ, double radius, double height, boolean direction,
-                         double targetX, double targetY, double targetZ) {
+                         double targetX, double targetY, double targetZ, String script, String encounter) {
+        /**
+         * {@code script} is the script the helper comes from and {@code encounter} the encounter its step belongs to
+         * (both blank for world helpers and the workshop entry); designers can hide helpers by either.
+         */
+        public Helper(String category, String name, String source, String shape, double x, double y, double z,
+                      double maxX, double maxY, double maxZ, double radius, double height, boolean direction,
+                      double targetX, double targetY, double targetZ) {
+            this(category, name, source, shape, x, y, z, maxX, maxY, maxZ, radius, height, direction, targetX, targetY,
+                    targetZ, "", "");
+        }
+        public Helper {
+            if (script == null) script = "";
+            if (encounter == null) encounter = "";
+        }
+        Helper scoped(String scriptId, String encounterName) {
+            return new Helper(category, name, source, shape, x, y, z, maxX, maxY, maxZ, radius, height, direction,
+                    targetX, targetY, targetZ, scriptId, encounterName);
+        }
         public static Helper point(String category, String name, String source, double x, double y, double z) {
             return new Helper(category, name, source, "point", x, y, z, x, y, z, 0, 0, false, 0, 0, 0);
         }
@@ -83,11 +101,12 @@ public final class WorkshopHelpers {
             return new Helper(category, name, source, "cylinder", x, y, z, x, y, z, radius, height, false, 0, 0, 0);
         }
         public Helper toward(double tx, double ty, double tz) {
-            return new Helper(category, name, source, shape, x, y, z, maxX, maxY, maxZ, radius, height, true, tx, ty, tz);
+            return new Helper(category, name, source, shape, x, y, z, maxX, maxY, maxZ, radius, height, true, tx, ty, tz,
+                    script, encounter);
         }
         Helper withSource(String replacement) {
             return new Helper(category, name, replacement, shape, x, y, z, maxX, maxY, maxZ, radius, height, direction,
-                    targetX, targetY, targetZ);
+                    targetX, targetY, targetZ, script, encounter);
         }
         /** Where a designer is taken to look at it. */
         public double centerX() { return shape.equals("box") ? (x + maxX) / 2 : x; }
@@ -101,6 +120,7 @@ public final class WorkshopHelpers {
         PayloadTypeRegistry.serverboundPlay().register(MovePayload.TYPE, MovePayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(ActionPayload.TYPE, (payload, context) ->
                 handle(context.player(), payload.action(), payload.categories()));
+        WorkshopQuickEdit.registerPayloadTypes();
         ServerPlayNetworking.registerGlobalReceiver(MovePayload.TYPE, (payload, context) ->
                 move(context.player(), payload.helpers(), payload.dx(), payload.dy(), payload.dz()));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
@@ -137,21 +157,22 @@ public final class WorkshopHelpers {
         return ekuzo.crazyworldprogression.CwpPermissions.isBuilder(player);
     }
 
-    /** The workshop the player designs in right now, or null. */
+    /** The workshop the player designs in right now and may edit (BuildAccess), or null. */
     public static Identifier workshop(ServerPlayer player) {
         if (!designer(player)) return null;
-        return PocketEditorService.pocketForDimension(player.level().getServer(),
-                player.level().dimension().identifier());
+        return ekuzo.crazyworldprogression.build.BuildAccess.editableWorkshop(player);
     }
 
     /**
-     * Whether the player sees helpers where they are: builders in a workshop, and builders in creative anywhere else
-     * except instance worlds.
+     * Whether the player sees helpers where they are: builders in a workshop they may edit, and admins and world builders in creative
+     * anywhere else except instance worlds.
      */
     public static boolean seesHelpers(ServerPlayer player) {
         Identifier dimension = player.level().dimension().identifier();
         if (!designer(player) || PortalRegistry.instanceSlots().contains(dimension)) return false;
-        return workshop(player) != null || player.isCreative();
+        // World helpers move things in the real world: admins and world builders only.
+        return workshop(player) != null
+                || player.isCreative() && ekuzo.crazyworldprogression.CwpPermissions.isWorldBuilder(player);
     }
 
     /** Everything the player sees: the workshop's script helpers, then world helpers nearby. */
@@ -209,20 +230,65 @@ public final class WorkshopHelpers {
         return true;
     }
 
-    /** Every helper of the pocket's attached scripts, in script and step order, after the workshop entry. */
+    /**
+     * Every helper of the pocket's attached scripts and the scripts they start with run_script, in script and step
+     * order, after the workshop entry. Each is tagged with its script and encounter.
+     */
     public static List<Helper> helpers(MinecraftServer server, Identifier pocket) {
         List<Helper> result = new ArrayList<>();
         BlockPos entry = PocketEditorService.entry(server, pocket);
         result.add(Helper.point("spawn_point", "Workshop entry", "pocket", entry.getX() + 0.5, entry.getY(),
                 entry.getZ() + 0.5));
-        for (String scriptId : PocketEditorService.scripts(server, pocket)) {
+        for (Map.Entry<String, String> scoped : workshopScripts(server, pocket).entrySet()) {
+            String scriptId = scoped.getKey();
             MobScript script = MobForge.SCRIPTS.get(scriptId).orElse(null);
             if (script == null) continue;
             List<MobScript.Step> steps = script.steps();
+            List<String> encounters = encounters(steps, scoped.getValue());
             for (int index = 0; index < steps.size(); index++) {
                 Helper helper = helper(server, steps.get(index), scriptId + " #" + (index + 1));
-                if (helper != null) result.add(helper);
+                if (helper != null) result.add(helper.scoped(scriptId, encounters.get(index)));
             }
+        }
+        return result;
+    }
+
+    /**
+     * The pocket's attached scripts and, after them, every script they (or those) start with run_script, each with
+     * the encounter it is started in ("" for none). A script started from several places keeps the first.
+     */
+    static Map<String, String> workshopScripts(MinecraftServer server, Identifier pocket) {
+        Map<String, String> result = new LinkedHashMap<>();
+        java.util.ArrayDeque<String> queue = new java.util.ArrayDeque<>();
+        for (String scriptId : PocketEditorService.scripts(server, pocket))
+            if (result.putIfAbsent(scriptId, "") == null) queue.add(scriptId);
+        while (!queue.isEmpty()) {
+            String scriptId = queue.poll();
+            MobScript script = MobForge.SCRIPTS.get(scriptId).orElse(null);
+            if (script == null) continue;
+            List<String> encounters = encounters(script.steps(), result.get(scriptId));
+            for (int index = 0; index < script.steps().size(); index++)
+                if (script.steps().get(index) instanceof MobScript.RunScriptStep child
+                        && result.putIfAbsent(child.script(), encounters.get(index)) == null) queue.add(child.script());
+        }
+        return result;
+    }
+
+    /**
+     * For each step, the encounter it belongs to: from an encounter_start to its encounter_end, named by the start's
+     * name or "encounter N". Steps outside encounters get {@code outside} (a started script's inherited encounter).
+     */
+    static List<String> encounters(List<MobScript.Step> steps, String outside) {
+        List<String> result = new ArrayList<>();
+        String current = outside;
+        int number = 0;
+        for (MobScript.Step step : steps) {
+            if (step instanceof MobScript.EncounterStartStep start) {
+                number++;
+                current = start.name().isEmpty() ? "encounter " + number : start.name();
+            }
+            result.add(current);
+            if (step instanceof MobScript.EncounterEndStep) current = outside;
         }
         return result;
     }
@@ -296,6 +362,21 @@ public final class WorkshopHelpers {
         if (step instanceof MobScript.SoundStep sound && sound.location() != null)
             return Helper.point("effect", "sound " + sound.soundId(), source, sound.location().x(),
                     sound.location().y(), sound.location().z());
+        if (step instanceof MobScript.TeleportStep teleport)
+            return Helper.point("spawn_point", "teleport " + (teleport.playerId().isEmpty() ? "everyone"
+                    : teleport.playerId()), source, teleport.location().x(), teleport.location().y(),
+                    teleport.location().z());
+        if (step instanceof MobScript.BoatStep boat && boat.location() != null)
+            return Helper.point("spawn_point", "boat " + boat.playerId(), source, boat.location().x(),
+                    boat.location().y(), boat.location().z());
+        if (step instanceof MobScript.RevivePointStep revive && revive.location() != null)
+            return Helper.point("spawn_point", "revive point " + revive.playerId(), source, revive.location().x(),
+                    revive.location().y(), revive.location().z());
+        if (step instanceof MobScript.SetBlockStep set)
+            return Helper.box("replace_blocks", "set_block " + set.block(), source, Math.floor(set.location().x()),
+                    Math.floor(set.location().y()), Math.floor(set.location().z()),
+                    Math.floor(set.location().x()) + 1, Math.floor(set.location().y()) + 1,
+                    Math.floor(set.location().z()) + 1);
         return null;
     }
 
@@ -309,7 +390,7 @@ public final class WorkshopHelpers {
         if (!seesHelpers(player) || refs.isEmpty() || refs.size() > 256
                 || Math.abs(dx) > 16 || Math.abs(dy) > 16 || Math.abs(dz) > 16 || (dx | dy | dz) == 0) return;
         Identifier pocket = workshop(player);
-        List<String> attached = pocket == null ? List.of() : PocketEditorService.scripts(server, pocket);
+        Set<String> attached = pocket == null ? Set.of() : workshopScripts(server, pocket).keySet();
         Set<String> nearby = null;
         Map<String, Map<Integer, MobScript.Step>> changes = new LinkedHashMap<>();
         int moved = 0;
@@ -369,6 +450,12 @@ public final class WorkshopHelpers {
         }
     }
 
+    /** Sends every designer their helpers again, after scripts changed. */
+    static void refresh(MinecraftServer server) {
+        LAST_SENT.clear();
+        send(server);
+    }
+
     /** The step with its own position shifted, or null when it has none the helpers show. */
     static MobScript.Step shifted(MobScript.Step step, int dx, int dy, int dz) {
         java.util.function.UnaryOperator<MobScript.Position> by = point -> point == null ? null
@@ -405,6 +492,14 @@ public final class WorkshopHelpers {
             return new MobScript.ExplosionStep(by.apply(explosion.location()), explosion.power());
         if (step instanceof MobScript.SoundStep sound && sound.location() != null)
             return new MobScript.SoundStep(sound.soundId(), by.apply(sound.location()));
+        if (step instanceof MobScript.TeleportStep teleport) return new MobScript.TeleportStep(teleport.playerId(),
+                by.apply(teleport.location()), teleport.yaw(), teleport.pitch());
+        if (step instanceof MobScript.SetBlockStep set) return new MobScript.SetBlockStep(set.block(), by.apply(set.location()));
+        if (step instanceof MobScript.BoatStep boat && boat.location() != null)
+            return new MobScript.BoatStep(boat.playerId(), boat.action(), by.apply(boat.location()), boat.type(),
+                    boat.yaw(), boat.locked());
+        if (step instanceof MobScript.RevivePointStep revive && revive.location() != null)
+            return new MobScript.RevivePointStep(revive.playerId(), by.apply(revive.location()));
         return null;
     }
 
@@ -426,16 +521,34 @@ public final class WorkshopHelpers {
             return;
         }
         List<Helper> all = helpersFor(player);
-        Set<String> wanted = categories.isBlank()
+        // "categories;hidden scripts;hidden encounters", each comma-separated (older clients send categories only).
+        String[] parts = categories.split(";", -1);
+        Set<String> wanted = parts[0].isBlank()
                 ? all.stream().map(Helper::category).collect(java.util.stream.Collectors.toSet())
-                : Set.of(categories.split(","));
-        List<Helper> helpers = all.stream().filter(helper -> wanted.contains(helper.category())).toList();
+                : Set.of(parts[0].split(","));
+        Set<String> hiddenScripts = parts.length > 1 && !parts[1].isBlank() ? Set.of(parts[1].split(",")) : Set.of();
+        Set<String> hiddenEncounters = parts.length > 2 && !parts[2].isBlank() ? Set.of(parts[2].split(",")) : Set.of();
+        List<Helper> helpers = all.stream().filter(helper -> wanted.contains(helper.category())
+                && visible(helper, hiddenScripts, hiddenEncounters)).toList();
         switch (action) {
             case "list" -> list(player, helpers);
             case "next", "previous", "nearest" -> jump(player, helpers, action);
             default -> { }
         }
     }
+
+    /**
+     * Whether a helper passes the designer's script and encounter filters. Helpers without a script (the workshop
+     * entry, world helpers) always do; {@link #OUTSIDE} stands for steps outside every encounter.
+     */
+    public static boolean visible(Helper helper, Set<String> hiddenScripts, Set<String> hiddenEncounters) {
+        if (helper.script().isEmpty()) return true;
+        if (hiddenScripts.contains(helper.script())) return false;
+        return !hiddenEncounters.contains(helper.encounter().isEmpty() ? OUTSIDE : helper.encounter());
+    }
+
+    /** Filter key of steps outside every encounter. */
+    public static final String OUTSIDE = "-";
 
     /**
      * Opens the workshop's pocket editor, or its first attached script (the pocket editor lists the others). The admin
@@ -561,7 +674,7 @@ public final class WorkshopHelpers {
         public static final Type<ActionPayload> TYPE = new Type<>(CrazyWorldProgression.id("workshop_action"));
         public static final StreamCodec<RegistryFriendlyByteBuf, ActionPayload> CODEC = StreamCodec.composite(
                 ByteBufCodecs.stringUtf8(64), ActionPayload::action,
-                ByteBufCodecs.stringUtf8(1024), ActionPayload::categories, ActionPayload::new);
+                ByteBufCodecs.stringUtf8(8192), ActionPayload::categories, ActionPayload::new);
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 }

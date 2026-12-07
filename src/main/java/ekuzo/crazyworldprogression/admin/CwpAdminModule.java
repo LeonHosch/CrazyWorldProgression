@@ -53,6 +53,7 @@ import java.util.stream.Collectors;
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.GOOD;
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.NORMAL;
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.WARNING;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.card;
 
 /** Native CWP administration module implemented entirely through the public generic panel contract. */
 public final class CwpAdminModule {
@@ -65,7 +66,13 @@ public final class CwpAdminModule {
     private static final String PORTALS = "portals";
     private static final String PORTAL_NEW = PORTALS + "/new";
     private static final String PORTAL_EDIT = PORTALS + "/edit/";
+    /** Timezone suggestions: the common ones first, then every region ID. */
+    private static final List<String> TIMEZONES = java.util.stream.Stream.concat(
+            java.util.stream.Stream.of("Europe/Berlin", "UTC"),
+            java.time.ZoneId.getAvailableZoneIds().stream().filter(zone -> zone.contains("/")).sorted()
+                    .filter(zone -> !zone.equals("Europe/Berlin"))).toList();
     private static final String BUILDINGS = "buildings";
+    static final String KITS = "kits";
     private static final String BUILDING_NEW = BUILDINGS + "/new";
     private static final String CURRENCIES = "currencies";
     private static final String CURRENCY_EDIT = CURRENCIES + "/edit/";
@@ -78,6 +85,7 @@ public final class CwpAdminModule {
     private static final String MOB_EDIT = MOB_MOBS + "/edit/";
     private static final String MOB_SCRIPT_EDIT = MOBFORGE + SCRIPT_SEGMENT;
     private static final List<String> SHAPES = List.of("Rectangle", "Ellipse", "Diamond", "Triangle");
+    private static final String LIKE_PORTAL = "Like the portal";
     private static final List<String> PLANES = List.of(
             "Vertical north/south", "Vertical east/west", "Horizontal floor/ceiling");
     private static final List<String> PORTAL_COLORS = Arrays.stream(PortalDefinition.PortalColor.values())
@@ -91,29 +99,30 @@ public final class CwpAdminModule {
     private static final String LOGS = "logs";
     /** The admin pages of parts that are switched off are left out (CwpModule). */
     private static final List<AdminPanelRegistry.AdminTab> TABS = java.util.stream.Stream.of(
-            tab(null, new AdminPanelRegistry.AdminTab(PLAYERS, "Players", AdminPanelRegistry.MODERATE)),
-            tab(CwpModule.PORTALS, new AdminPanelRegistry.AdminTab(POCKET_INSTANCES, "Instances", AdminPanelRegistry.MODERATE)),
-            tab(CwpModule.RANDOM_EVENTS, new AdminPanelRegistry.AdminTab(EVENTS, "Events", AdminPanelRegistry.MODERATE)),
-            tab(CwpModule.CURRENCY, new AdminPanelRegistry.AdminTab(CURRENCIES, "Currencies", AdminPanelRegistry.MODERATE)),
+            tab(null, new AdminPanelRegistry.AdminTab(PLAYERS, "Players", AdminPanelRegistry.MODERATE, "Players")),
+            tab(CwpModule.PORTALS, new AdminPanelRegistry.AdminTab(POCKET_INSTANCES, "Instances", AdminPanelRegistry.MODERATE, "Players")),
+            tab(CwpModule.RANDOM_EVENTS, new AdminPanelRegistry.AdminTab(EVENTS, "Events", AdminPanelRegistry.MODERATE, "World")),
+            tab(CwpModule.CURRENCY, new AdminPanelRegistry.AdminTab(CURRENCIES, "Currencies", AdminPanelRegistry.MODERATE, "Economy")),
             tab(CwpModule.REFORGE, AdminPanelRegistry.AdminTab.dynamic(AdminReforgeEditor.ROOT,
-                    () -> ekuzo.crazyworldprogression.reforge.ReforgeBranding.get().name(), AdminPanelRegistry.MODERATE)),
+                    () -> ekuzo.crazyworldprogression.reforge.ReforgeBranding.get().name(), AdminPanelRegistry.MODERATE, "Economy")),
             tab(CwpModule.SMITHING, AdminPanelRegistry.AdminTab.dynamic(AdminSmithingEditor.ROOT,
-                    () -> ekuzo.crazyworldprogression.smithing.SmithingBranding.get().name(), AdminPanelRegistry.MODERATE)),
-            tab(CwpModule.FARMING, new AdminPanelRegistry.AdminTab(AdminCrossbreedingEditor.ROOT, "Crossbreeding", AdminPanelRegistry.MODERATE)),
-            tab(CwpModule.COOKING, new AdminPanelRegistry.AdminTab(AdminCookingEditor.ROOT, "Cooking", AdminPanelRegistry.MODERATE)),
-            tab(CwpModule.FLETCHING, new AdminPanelRegistry.AdminTab(AdminFletchingEditor.ROOT, "Fletching", AdminPanelRegistry.MODERATE)),
-            tab(CwpModule.PORTALS, new AdminPanelRegistry.AdminTab(POCKETS, "Pockets", AdminPanelRegistry.BUILD)),
-            tab(CwpModule.PORTALS, new AdminPanelRegistry.AdminTab(PORTALS, "Portals", AdminPanelRegistry.BUILD)),
-            tab(CwpModule.PORTALS, new AdminPanelRegistry.AdminTab(BUILDINGS, "Buildings", AdminPanelRegistry.BUILD)),
-            tab(CwpModule.MOBFORGE, new AdminPanelRegistry.AdminTab(MOB_MOBS, "Mobs", AdminPanelRegistry.BUILD)),
-            tab(CwpModule.MOBFORGE, new AdminPanelRegistry.AdminTab(MOB_SCRIPTS, "Scripts", AdminPanelRegistry.BUILD)),
-            tab(null, new AdminPanelRegistry.AdminTab(AdminLootPoolEditor.ROOT, "Loot pools", AdminPanelRegistry.BUILD)),
-            tab(CwpModule.MOB_LOOT, new AdminPanelRegistry.AdminTab(AdminLootPoolEditor.MOBS, "Mob drops", AdminPanelRegistry.BUILD)),
-            tab(CwpModule.FISHING, new AdminPanelRegistry.AdminTab(AdminFishingEditor.ROOT, "Fishing", AdminPanelRegistry.BUILD)),
-            tab(null, new AdminPanelRegistry.AdminTab(AdminPerformance.PAGE, "Performance", AdminPanelRegistry.LOGS)),
-            tab(null, new AdminPanelRegistry.AdminTab(LOGS, "Server log", AdminPanelRegistry.LOGS)),
-            tab(CwpModule.SKILL_TREES, new AdminPanelRegistry.AdminTab(SKILL_TREES, "Skill trees", AdminPanelRegistry.LOGS)),
-            tab(null, new AdminPanelRegistry.AdminTab(OVERVIEW, "CWP status", AdminPanelRegistry.LOGS))).filter(java.util.Objects::nonNull).toList();
+                    () -> ekuzo.crazyworldprogression.smithing.SmithingBranding.get().name(), AdminPanelRegistry.MODERATE, "Economy")),
+            tab(CwpModule.FARMING, new AdminPanelRegistry.AdminTab(AdminCrossbreedingEditor.ROOT, "Crossbreeding", AdminPanelRegistry.MODERATE, "Crafting")),
+            tab(CwpModule.COOKING, new AdminPanelRegistry.AdminTab(AdminCookingEditor.ROOT, "Cooking", AdminPanelRegistry.MODERATE, "Crafting")),
+            tab(CwpModule.FLETCHING, new AdminPanelRegistry.AdminTab(AdminFletchingEditor.ROOT, "Fletching", AdminPanelRegistry.MODERATE, "Crafting")),
+            tab(CwpModule.PORTALS, new AdminPanelRegistry.AdminTab(POCKETS, "Pockets", AdminPanelRegistry.BUILD, "World")),
+            tab(CwpModule.PORTALS, new AdminPanelRegistry.AdminTab(PORTALS, "Portals", AdminPanelRegistry.BUILD, "World")),
+            tab(CwpModule.PORTALS, new AdminPanelRegistry.AdminTab(BUILDINGS, "Buildings", AdminPanelRegistry.BUILD, "World")),
+            tab(CwpModule.PORTALS, new AdminPanelRegistry.AdminTab(KITS, "Kits", AdminPanelRegistry.BUILD, "Loot")),
+            tab(CwpModule.MOBFORGE, new AdminPanelRegistry.AdminTab(MOB_MOBS, "Mobs", AdminPanelRegistry.BUILD, "Creatures")),
+            tab(CwpModule.MOBFORGE, new AdminPanelRegistry.AdminTab(MOB_SCRIPTS, "Scripts", AdminPanelRegistry.BUILD, "Creatures")),
+            tab(null, new AdminPanelRegistry.AdminTab(AdminLootPoolEditor.ROOT, "Loot pools", AdminPanelRegistry.BUILD, "Loot")),
+            tab(CwpModule.MOB_LOOT, new AdminPanelRegistry.AdminTab(AdminLootPoolEditor.MOBS, "Mob drops", AdminPanelRegistry.BUILD, "Loot")),
+            tab(CwpModule.FISHING, new AdminPanelRegistry.AdminTab(AdminFishingEditor.ROOT, "Fishing", AdminPanelRegistry.BUILD, "Loot")),
+            tab(null, new AdminPanelRegistry.AdminTab(AdminPerformance.PAGE, "Performance", AdminPanelRegistry.LOGS, "Server")),
+            tab(null, new AdminPanelRegistry.AdminTab(LOGS, "Server log", AdminPanelRegistry.LOGS, "Server")),
+            tab(CwpModule.SKILL_TREES, new AdminPanelRegistry.AdminTab(SKILL_TREES, "Skill trees", AdminPanelRegistry.LOGS, "Progression")),
+            tab(null, new AdminPanelRegistry.AdminTab(OVERVIEW, "CWP status", AdminPanelRegistry.LOGS, "Server"))).filter(java.util.Objects::nonNull).toList();
     /** Per admin: whether the server log shows only warnings and errors. */
     private static final Map<java.util.UUID, Boolean> LOG_PROBLEMS_ONLY = new java.util.HashMap<>();
 
@@ -123,7 +132,8 @@ public final class CwpAdminModule {
 
     /** The part a page belongs to, or null for the framework's own pages. */
     private static CwpModule moduleOf(String pageId) {
-        if (pageId.startsWith(POCKETS) || pageId.startsWith(PORTALS) || pageId.startsWith(BUILDINGS)) return CwpModule.PORTALS;
+        if (pageId.startsWith(POCKETS) || pageId.startsWith(PORTALS) || pageId.startsWith(BUILDINGS)
+                || pageId.equals(KITS)) return CwpModule.PORTALS;
         if (pageId.startsWith(MOBFORGE)) return CwpModule.MOBFORGE;
         if (pageId.startsWith(EVENTS)) return CwpModule.RANDOM_EVENTS;
         if (pageId.startsWith(CURRENCIES)) return CwpModule.CURRENCY;
@@ -148,6 +158,7 @@ public final class CwpAdminModule {
                 CrazyWorldProgression.id("admin"), "Crazy World Progression",
                 "Framework health, pockets, MobForge, currencies, skill trees and random events.",
                 "minecraft:nether_star", OVERVIEW, CwpAdminModule::page, CwpAdminModule::action, TABS));
+        AdminPanelRegistry.registerBuilderGate(CrazyWorldProgression.id("admin"), new CwpBuilderGate());
         AdminLog.install();
     }
 
@@ -217,6 +228,7 @@ public final class CwpAdminModule {
             case POCKETS -> pocketsPage(player);
             case PORTALS -> portalsPage(player);
             case BUILDINGS -> buildingsPage(player);
+            case KITS -> kitsPage(player);
             case CURRENCIES -> currenciesPage(player);
             case SKILL_TREES -> skillTreesPage(player);
             case MOBFORGE -> mobMobsPage(player.level().getServer());
@@ -262,7 +274,8 @@ public final class CwpAdminModule {
                     actions, new AdminPanelRegistry.EntryPreview("item", "minecraft:player_head", 0))));
         }
         return new AdminPanelRegistry.AdminPage(PLAYERS, "Players", players.size() + " online", TABS, entries,
-                AdminPanelRegistry.PageLayout.EDITOR);
+                AdminPanelRegistry.PageLayout.EDITOR).withEditorTabs(
+                AdminPanelRegistry.tab("players", "Players", card("Find", 0, 0, 6, 5), card("Online", 0, 5, 6, 15)));
     }
 
     /** Recent server log lines: warnings and errors from everything, normal messages from CWP and mods built on it. */
@@ -395,17 +408,26 @@ public final class CwpAdminModule {
         AreaSelectionService.clear(player);
         PortalTemplateService.TemplateInfo existing = PortalTemplateService.template(server, requestedId);
         List<AdminPanelRegistry.AdminEntry> entries = new ArrayList<>();
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Pocket", "Identity",
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Identity", "Identity",
                 (existing == null ? "No build saved yet. " : "")
                         + PocketEditorService.autoSaveStatus(server, requestedId),
                 List.of(AdminPanelRegistry.AdminField.readOnly("template_id", "Pocket name", AdminIds.display(requestedId))),
                 List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Pocket", "Build dimension",
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Build dimension", "Build dimension",
                 "Enter this pocket to build and edit its blocks.", List.of(),
                 List.of(new AdminPanelRegistry.AdminAction("pocket.enter", "Enter", false),
                         new AdminPanelRegistry.AdminAction("pocket.leave", "Leave", false),
                         new AdminPanelRegistry.AdminAction("pocket.helpers", "Helpers", false))));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Pocket", "Build capture",
+        List<String> kitChoices = new ArrayList<>();
+        kitChoices.add(NO_KIT);
+        ekuzo.crazyworldprogression.creative.TestKits.kits(server).forEach(kit -> kitChoices.add(kitLabel(kit)));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Test run", "Test run",
+                "Plays the saved build and its scripts alone in a fresh instance, through the first portal that leads "
+                        + "into this pocket and with its rules, carrying the chosen kit (make kits under Build, Kits). "
+                        + "Your own inventory waits and comes back when you leave (/leave). The workshop is never changed.",
+                List.of(AdminPanelRegistry.AdminField.select("test_kit", "Kit", kitChoices.getFirst(), kitChoices)),
+                List.of(new AdminPanelRegistry.AdminAction("pocket.test", "Test", false))));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Spawn", "Spawn",
                 "Build and spawn changes save automatically. Entry uses a safe floor near these coordinates.",
                 List.of(textField("pocket_spawn_x", "Spawn X", Integer.toString(PocketEditorService.entry(server, requestedId).getX()), "0", 12, List.of()),
                         textField("pocket_spawn_y", "Spawn Y", Integer.toString(PocketEditorService.entry(server, requestedId).getY()), "64", 12, List.of()),
@@ -451,7 +473,7 @@ public final class CwpAdminModule {
                                     new AdminPanelRegistry.AdminAction("pocket.script.remove|" + scriptId,
                                             "Remove", true))));
         }
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Actions", "Export",
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Export", "Export",
                 "Writes this pocket, its scripts, portals, buildings, mob templates and loot pools into one file in "
                         + ekuzo.crazyworldprogression.portals.PocketTransfer.folder().getFileName()
                         + ", to import it in another world.",
@@ -460,9 +482,16 @@ public final class CwpAdminModule {
                 "Saves the settings on this page. Blocks you build in the workshop are saved when you leave it.",
                 List.of(), List.of(AdminPanelRegistry.AdminAction.wide("pocket.save|" + requestedId, "Save", false),
                         AdminPanelRegistry.AdminAction.navigate("Back to pockets", POCKETS))));
+        long exits = entries.stream().filter(entry -> entry.section().equals("Exit portals")).count() - 1;
+        long scripts = PocketEditorService.scripts(server, requestedId).size();
         return new AdminPanelRegistry.AdminPage(POCKET_EDIT + requestedId,
                 "Edit pocket", "Private build dimension",
-                TABS, entries, AdminPanelRegistry.PageLayout.EDITOR);
+                TABS, entries, AdminPanelRegistry.PageLayout.EDITOR).withEditorTabs(
+                AdminPanelRegistry.tab("general", "General", card("Identity", 0, 0, 3, 5), card("Build dimension", 3, 0, 3, 5),
+                        card("Spawn", 0, 5, 3, 5), card("Test run", 3, 5, 3, 7), card("Export", 0, 10, 3, 5),
+                        card("Danger zone", 3, 15, 3, 5)),
+                AdminPanelRegistry.tab("portals", "Exit portals (" + exits + ")", card("Exit portals", 0, 0, 6, 20)),
+                AdminPanelRegistry.tab("scripts", "Mob scripts (" + scripts + ")", card("Mob scripts", 0, 0, 6, 20)));
     }
 
     // List portal definitions independently of their placements.
@@ -505,8 +534,8 @@ public final class CwpAdminModule {
         Map<String, AdminPanelRegistry.AdminEntry> all = new java.util.LinkedHashMap<>();
         for (BuildingService.BuildingInfo building : BuildingService.buildings(player.level().getServer())) {
             all.put(building.id().toString(), (new AdminPanelRegistry.AdminEntry(AdminIds.display(building.id()),
-                    building.sizeX() + " × " + building.sizeY() + " × " + building.sizeZ()
-                            + " blocks · by " + building.author(), NORMAL, List.of(),
+                    (building.empty() ? "No blocks yet" : building.sizeX() + " × " + building.sizeY() + " × "
+                            + building.sizeZ() + " blocks") + " · by " + building.author(), NORMAL, List.of(),
                     List.of(AdminPanelRegistry.AdminAction.navigate("Edit", BUILDINGS + "/edit/" + building.id()),
                             new AdminPanelRegistry.AdminAction("building.delete|" + building.id(),
                             "Delete", true)), null)));
@@ -517,56 +546,75 @@ public final class CwpAdminModule {
                 AdminPanelRegistry.PageLayout.PREVIEW_CARDS);
     }
 
-    /** A saved building: its details, and replacing its blocks with a new selection. */
+    /** A saved building: its details, and its blocks taken from a range typed in or selected in the world. */
     private static AdminPanelRegistry.AdminPage buildingEditorPage(ServerPlayer player, Identifier id) {
-        BuildingService.BuildingInfo building = BuildingService.buildings(player.level().getServer()).stream()
-                .filter(info -> info.id().equals(id)).findFirst().orElse(null);
+        BuildingService.BuildingInfo building = BuildingService.building(player.level().getServer(), id);
         if (building == null) return buildingsPage(player);
         var selection = AreaSelectionService.selection(player).filter(value ->
                 BuildingService.SELECTION_OWNER.equals(value.owner())).orElse(null);
-        String status = selection == null ? "Select corners to choose the new blocks"
-                : selection.complete() ? selection.minimum().toShortString() + " to "
-                        + selection.maximum().toShortString() + " · " + selection.volume() + " blocks"
-                        : "Select both corners in the world";
+        BlockPos first = selection == null ? null : selection.first();
+        BlockPos second = selection == null ? null : selection.second();
+        String status = selection != null && selection.complete()
+                ? selection.sizeX() + " × " + selection.sizeY() + " × " + selection.sizeZ() + " · " + selection.volume()
+                        + " blocks selected in " + selection.dimension()
+                : "Type both corners or select them in the world, then capture the blocks.";
+        String size = building.empty() ? "No blocks saved yet"
+                : building.sizeX() + " × " + building.sizeY() + " × " + building.sizeZ() + " blocks";
         List<AdminPanelRegistry.AdminEntry> entries = List.of(
-                AdminPanelRegistry.AdminEntry.editor("Building", "Identity",
-                        building.sizeX() + " × " + building.sizeY() + " × " + building.sizeZ() + " blocks · by "
-                                + building.author(),
+                AdminPanelRegistry.AdminEntry.editor("Identity", "Identity", size + " · by " + building.author(),
                         List.of(AdminPanelRegistry.AdminField.readOnly("build_id", "Building name", AdminIds.display(id))),
                         List.of()),
-                AdminPanelRegistry.AdminEntry.editor("Replace blocks", "New block range", status,
-                        List.of(), List.of(new AdminPanelRegistry.AdminAction("building.select", "Select corners", false))),
-                AdminPanelRegistry.AdminEntry.editor("Replace blocks", "Save over this building",
-                        "Scripts using this building place the new blocks from now on.", List.of(),
-                        List.of(new AdminPanelRegistry.AdminAction("building.recapture|" + id, "Save new blocks", true))),
+                AdminPanelRegistry.AdminEntry.editor("Corners", "Corner 1", "",
+                        cornerFields("1", first), List.of()),
+                AdminPanelRegistry.AdminEntry.editor("Corners", "Corner 2", "",
+                        cornerFields("2", second), List.of()),
+                AdminPanelRegistry.AdminEntry.editor("Capture", "Select in the world", status, List.of(),
+                        List.of(new AdminPanelRegistry.AdminAction("building.select", "Select corners", false))),
+                AdminPanelRegistry.AdminEntry.editor("Capture", "Capture blocks",
+                        building.empty() ? "Saves the blocks between the corners in this world."
+                                : "Replaces the saved blocks; scripts using this building place the new ones.",
+                        List.of(), List.of(new AdminPanelRegistry.AdminAction("building.recapture|" + id,
+                                "Capture blocks", !building.empty()))),
                 AdminPanelRegistry.AdminEntry.editor("Actions", "Delete building",
                         "Only possible while no script uses it.", List.of(),
                         List.of(new AdminPanelRegistry.AdminAction("building.delete|" + id, "Delete", true),
                                 AdminPanelRegistry.AdminAction.navigate("Back to buildings", BUILDINGS))));
         return new AdminPanelRegistry.AdminPage(BUILDINGS + "/edit/" + id, "Edit building", AdminIds.display(id), TABS,
-                entries, AdminPanelRegistry.PageLayout.EDITOR);
+                entries, AdminPanelRegistry.PageLayout.EDITOR).withEditorTabs(
+                AdminPanelRegistry.tab("general", "General", card("Identity", 0, 0, 3, 5), card("Corners", 3, 0, 3, 7),
+                        card("Capture", 0, 5, 3, 6), card("Danger zone", 3, 15, 3, 5)));
     }
 
+    /** X, Y and Z of one building corner, empty when not chosen yet. */
+    private static List<AdminPanelRegistry.AdminField> cornerFields(String corner, BlockPos value) {
+        return List.of(
+                textField("building_x" + corner, "X", value == null ? "" : Integer.toString(value.getX()), "0", 12, List.of()),
+                textField("building_y" + corner, "Y", value == null ? "" : Integer.toString(value.getY()), "64", 12, List.of()),
+                textField("building_z" + corner, "Z", value == null ? "" : Integer.toString(value.getZ()), "0", 12, List.of()));
+    }
+
+    /** The typed corner, or null when any of its three fields is empty. */
+    private static BlockPos typedCorner(Map<String, String> values, String corner) {
+        String x = values.getOrDefault("building_x" + corner, "").trim();
+        String y = values.getOrDefault("building_y" + corner, "").trim();
+        String z = values.getOrDefault("building_z" + corner, "").trim();
+        if (x.isEmpty() || y.isEmpty() || z.isEmpty()) return null;
+        try {
+            return new BlockPos(Integer.parseInt(x), Integer.parseInt(y), Integer.parseInt(z));
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("Corner " + corner + " needs whole numbers");
+        }
+    }
+
+    /** Creating a building asks only for its name; its blocks are chosen in its editor. */
     private static AdminPanelRegistry.AdminPage newBuildingPage(ServerPlayer player) {
-        var selection = AreaSelectionService.selection(player).filter(value ->
-                BuildingService.SELECTION_OWNER.equals(value.owner())).orElse(null);
-        String status = selection == null ? "No active selection"
-                : selection.complete() ? selection.minimum().toShortString() + " to "
-                        + selection.maximum().toShortString() + " · " + selection.volume() + " blocks"
-                        : "Select both corners in the world";
         List<AdminPanelRegistry.AdminEntry> entries = List.of(
-                AdminPanelRegistry.AdminEntry.editor("Building", "Identity",
-                        "A permanent name for this saved copy.",
+                AdminPanelRegistry.AdminEntry.editor("Building", "Building name",
+                        "A permanent name. Blocks are chosen in its editor and can be changed any time.",
                         List.of(textField("build_id", "Building name", "", "arena_wall", 128, List.of())),
-                        List.of()),
-                AdminPanelRegistry.AdminEntry.editor("Building", "Block range", status,
-                        List.of(), List.of(new AdminPanelRegistry.AdminAction("building.select", "Select corners", false))),
-                AdminPanelRegistry.AdminEntry.editor("Actions", "Save copy",
-                        "The saved building remains available after the original blocks are removed.",
-                        List.of(), List.of(new AdminPanelRegistry.AdminAction("building.capture", "Save building", false),
+                        List.of(AdminPanelRegistry.AdminAction.wide("building.create", "Create building", false),
                                 AdminPanelRegistry.AdminAction.navigate("Cancel", BUILDINGS))));
-        return new AdminPanelRegistry.AdminPage(BUILDING_NEW, "Create building",
-                "Capture blocks from the current world", TABS, entries,
+        return new AdminPanelRegistry.AdminPage(BUILDING_NEW, "Create building", "", TABS, entries,
                 AdminPanelRegistry.PageLayout.EDITOR);
     }
 
@@ -575,7 +623,8 @@ public final class CwpAdminModule {
         MinecraftServer server = player.level().getServer();
         PortalDefinition portal = requestedId == null ? null : PortalService.portal(server, requestedId);
         if (requestedId != null && portal == null) return portalsPage(player);
-        boolean creating = portal == null;
+        if (portal == null) return newPortalPage();
+        boolean creating = false;
         String id = creating ? "" : portal.id().toString();
         String displayId = creating ? "" : AdminIds.display(portal.id());
         List<String> templates = templateSuggestions(server);
@@ -586,145 +635,106 @@ public final class CwpAdminModule {
         if (creating && currentPocket != null) template = "Exit";
         PortalDefinition.Schedule schedule = creating ? PortalDefinition.Schedule.always() : portal.schedule();
         List<AdminPanelRegistry.AdminEntry> entries = new ArrayList<>();
-        entries.add(AdminPanelRegistry.AdminEntry.editor("General", "Portal name",
-                creating ? "A permanent name, for example forgotten_vault_gate."
-                        : "Portal IDs remain fixed after creation.",
-                List.of(creating
-                        ? textField("portal_id", "Portal name", displayId, "forgotten_vault_gate", 128, List.of())
-                        : AdminPanelRegistry.AdminField.readOnly("portal_id", "Portal name", displayId)),
-                List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("General", "Identity",
-                "Choose a pocket, Exit to return to the main world, or Coordinates for direct travel in this world.",
-                List.of(textField("portal_name", "Name", creating ? "" : portal.effectiveDisplayName(),
-                                "Forgotten Vault", 96, List.of()),
-                        templateField(template, templates)), List.of()));
+        // Only settings that still change something for this kind of portal are shown (saved kind; a new portal
+        // shows the basics, its gameplay settings appear in its editor once it knows where it leads).
+        boolean coordinates = !creating && portal.isCoordinates();
+        boolean exit = !creating && portal.isExit();
+        boolean pocket = !creating && !coordinates && !exit;
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Identity", "Identity",
+                "The ID stays fixed; the display name shows in travel windows and lists.",
+                List.of(AdminPanelRegistry.AdminField.readOnly("portal_id", "ID", displayId),
+                        textField("portal_name", "Display name", portal.effectiveDisplayName(),
+                                "Forgotten Vault", 96, List.of())), List.of()));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Destination", "Links to",
+                "A pocket, Exit (back to the main world) or Coordinates (travel in this world). "
+                        + "Coordinates portals show X / Y / Z here instead.",
+                List.of(templateField(template, templates)), List.of()));
         PortalDefinition.CoordinateTarget target = creating
                 ? defaultCoordinateTarget(player.getX(), player.getY(), player.getZ(), PortalDefinition.Plane.XY)
                 : portal.coordinateTarget().orElseGet(() -> defaultCoordinateTarget(
                         portal.centerX(), portal.centerY(), portal.centerZ(), portal.plane()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("General", "Destination coordinates",
-                "Direct travel in the portal's world. Pocket editor coordinates move with the active instance.",
+        // Always sent; the panel shows it only while "Links to" is Coordinates.
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Destination", "Destination coordinates",
+                creating ? "Only for Coordinates portals: where they take you in the portal's world."
+                        : "Direct travel in the portal's world. Pocket editor coordinates move with the active instance.",
                 List.of(textField("portal_target_x", "Destination X", decimal(target.x()), "0", 24, List.of()),
                         textField("portal_target_y", "Destination Y", decimal(target.y()), "64", 24, List.of()),
                         textField("portal_target_z", "Destination Z", decimal(target.z()), "0", 24, List.of())),
                 List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("General", "Description",
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Description", "Description",
                 "Shown in the Minecraft-style travel confirmation window.",
                 List.of(textField("portal_description", "Description", creating ? "" : portal.description(),
                         "An unstable passage into a forgotten place.", 512, List.of())), List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("General", "Availability",
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Availability", "Availability",
                 "Controls whether the portal's saved locations are active.",
                 List.of(AdminPanelRegistry.AdminField.select("portal_base_active", "Saved locations active",
                         creating || portal.baseActive() ? "Yes" : "No", List.of("Yes", "No"))), List.of()));
+        int placed = PortalService.locations(server, portal.id()).size();
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Summary", "Leads to " + (exit ? "the main world"
+                : coordinates ? "coordinates in its world" : AdminIds.display(portal.templateId())), "", List.of(), List.of()));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Summary", placed + (placed == 1 ? " placed copy" : " placed copies")
+                + " · " + (portal.baseActive() ? "active" : "inactive"), "", List.of(), List.of()));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Summary", (pocket || coordinates
+                ? portal.difficulty() + (portal.difficulty() == 1 ? " skull" : " skulls") + " · " : "")
+                + (schedule.periodSeconds() == 0L && !schedule.calendarEnabled() ? "open at any time" : "time gated")
+                + (PortalService.isOpen(portal) ? " · open now" : " · closed now"), "", List.of(), List.of()));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Danger zone", "Delete portal",
+                "Removes the portal and all " + placed + " placed " + (placed == 1 ? "copy." : "copies."), List.of(),
+                List.of(new AdminPanelRegistry.AdminAction("portal.delete|" + id, "Delete portal…", true))));
         if (!creating) {
             entries.add(AdminPanelRegistry.AdminEntry.editor("Locations", "Add location",
                     "Place another copy of this portal at your current position.",
                     List.of(textField("portal_location_name", "Location ID", "", "main_gate", 48, List.of())),
                     List.of(new AdminPanelRegistry.AdminAction("portal.location.add|" + id,
                             "Add at my position", false))));
+            List<String> locationPlanes = new ArrayList<>();
+            locationPlanes.add(LIKE_PORTAL);
+            locationPlanes.addAll(PLANES);
+            // Each copy can face its own way (one gate north/south, another east/west).
             PortalService.locations(server, portal.id()).forEach((name, location) ->
                     entries.add(AdminPanelRegistry.AdminEntry.editor("Locations", name,
                             location.dimension() + " · " + decimal(location.x()) + ", "
-                                    + decimal(location.y()) + ", " + decimal(location.z()), List.of(),
-                            List.of(new AdminPanelRegistry.AdminAction("portal.location.teleport|" + id + "|" + name,
+                                    + decimal(location.y()) + ", " + decimal(location.z()),
+                            List.of(AdminPanelRegistry.AdminField.select("location_plane_" + name, "Orientation",
+                                    location.plane() == null ? LIKE_PORTAL : planeLabel(location.plane()), locationPlanes)),
+                            List.of(new AdminPanelRegistry.AdminAction("portal.location.plane|" + id + "|" + name,
+                                            "Turn", false),
+                                    new AdminPanelRegistry.AdminAction("portal.location.teleport|" + id + "|" + name,
                                             "Teleport", false),
                                     new AdminPanelRegistry.AdminAction("portal.location.remove|" + id + "|" + name,
                                             "Remove", true)))));
         }
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Style", "Shape and color",
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Shape and color", "Shape and color",
                 "The preview and in-world surface use these settings.",
                 List.of(AdminPanelRegistry.AdminField.select("portal_shape", "Shape",
                                 creating ? "Rectangle" : title(portal.shape().serializedName()), SHAPES),
                         AdminPanelRegistry.AdminField.select("portal_color", "Color",
                                 creating ? "Purple" : PortalDefinition.PortalColor.displayName(portal.colorRgb()),
                                 PORTAL_COLORS)), List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Style", "Size",
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Size", "Size",
                 "Width and height are measured in blocks.",
                 List.of(textField("portal_width", "Width", creating ? "4" : decimal(portal.width()), "4", 12,
                                 List.of()),
                         textField("portal_height", "Height", creating ? "6" : decimal(portal.height()), "6", 12,
                                 List.of())), List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Style", "Orientation",
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Orientation", "Orientation",
                 "Choose which world plane contains the two-dimensional portal.",
                 List.of(AdminPanelRegistry.AdminField.select("portal_plane", "Orientation",
                         creating ? PLANES.getFirst() : planeLabel(portal.plane()), PLANES)), List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Gameplay", "Difficulty and instance",
+        if (pocket) entries.add(AdminPanelRegistry.AdminEntry.editor("Rules", "Difficulty and lifetime",
                 "Lifetime is in minutes. Zero keeps a public instance until an admin expires it.",
-                List.of(AdminPanelRegistry.AdminField.select("portal_difficulty", "Difficulty",
-                                (creating ? 1 : portal.difficulty()) + (creating || portal.difficulty() == 1
-                                        ? " skull" : " skulls"), DIFFICULTIES),
+                List.of(difficultyField(portal),
                         textField("portal_lifetime", "Lifetime minutes (0 = permanent public)",
-                                Long.toString((creating ? 5_400L : portal.lifetimeSeconds()) / 60L), "90", 10,
+                                Long.toString(portal.lifetimeSeconds() / 60L), "90", 10,
                                 List.of())), List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Gameplay", "Entry policy",
+        if (coordinates) entries.add(AdminPanelRegistry.AdminEntry.editor("Rules", "Difficulty",
+                "Shown in the travel confirmation.", List.of(difficultyField(portal)), List.of()));
+        if (pocket || coordinates) entries.add(AdminPanelRegistry.AdminEntry.editor("Rules", "Entry policy",
                 "Choose whether a player may revisit this portal.",
                 List.of(AdminPanelRegistry.AdminField.select("portal_entry_policy", "Entry policy",
-                        creating ? "Repeatable" : entryPolicyLabel(portal.entryPolicy()), ENTRY_POLICIES)), List.of()));
-        boolean privateAccess = !creating && portal.admission().mode() == PortalDefinition.Mode.PRIVATE;
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Gameplay", "Instance access",
-                "Public uses one shared instance for everyone. Private gives each party its own instance; the party "
-                        + "limit applies only there, and entering sets the party's size limit to it.",
-                List.of(AdminPanelRegistry.AdminField.select("portal_access_mode", "Access",
-                                privateAccess ? "Private" : "Public", ACCESS_MODES),
-                        textField("portal_max_players", "Party limit (private only)",
-                                Integer.toString(creating ? 4 : portal.admission().maxPlayers()), "4", 3, List.of())),
-                List.of()));
-        List<String> instanceModes = java.util.Arrays.stream(PortalDefinition.InstanceMode.values())
-                .filter(mode -> privateAccess || !mode.privateOnly())
-                .map(PortalDefinition.InstanceMode::displayName).toList();
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Gameplay", "Instance mode",
-                "What happens when a player dies. No Revive: sent out at once. Player Revive: others have 1 minute to "
-                        + "revive. Unlimited Revive: also self-revive after 15 s. Dungeon and Raid (private only, save "
-                        + "Private first): encounters, wipes and checkpoints; Raid allows one revive each.",
-                List.of(AdminPanelRegistry.AdminField.select("portal_instance_mode", "Instance mode",
-                        creating ? PortalDefinition.InstanceMode.NO_REVIVE.displayName()
-                                : portal.instanceMode().displayName(), instanceModes)), List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Gameplay", "Building",
-                "Allow players to place and break blocks in instances opened by this portal.",
-                List.of(AdminPanelRegistry.AdminField.select("portal_allow_building", "Build in instance",
-                        creating || portal.allowBuilding() ? "Yes" : "No", List.of("Yes", "No"))), List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Gameplay", "Keep inventory",
-                "If disabled, players drop their inventory on death in this portal's instance. Entry requires two confirmations.",
-                List.of(AdminPanelRegistry.AdminField.select("portal_keep_inventory", "Keep inventory on death",
-                        creating || portal.keepInventory() ? "Yes" : "No", List.of("Yes", "No"))), List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Gameplay", "Other players in public instances",
-                "When hidden, each player can still choose to show others in their own settings (pause menu).",
-                List.of(AdminPanelRegistry.AdminField.select("portal_show_players", "Show other players",
-                        creating || portal.showOtherPlayers() ? "Yes" : "No", List.of("Yes", "No"))), List.of()));
-        PortalDefinition.Environment environment = creating
-                ? PortalDefinition.Environment.defaults() : portal.environment();
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Environment", "Day and night",
-                "Each instance has its own clock. Daytime sets the starting time; disabling the cycle freezes it.",
-                List.of(AdminPanelRegistry.AdminField.select("portal_daytime", "Daytime",
-                                title(environment.daytime().serializedName()), DAYTIMES),
-                        AdminPanelRegistry.AdminField.select("portal_day_night_cycle", "Day/night cycle",
-                                environment.dayNightCycle() ? "Yes" : "No", List.of("Yes", "No"))), List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Environment", "Weather",
-                "Weather begins at the selected state. Disabling the cycle keeps that state.",
-                List.of(AdminPanelRegistry.AdminField.select("portal_weather", "Weather",
-                                title(environment.weather().serializedName()), WEATHER_STATES),
-                        AdminPanelRegistry.AdminField.select("portal_weather_cycle", "Weather cycle",
-                                environment.weatherCycle() ? "Yes" : "No", List.of("Yes", "No"))), List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Environment", "Distances",
-                "In chunks, 2 to 32; empty uses the server's setting. View distance: how far players see (their own "
-                        + "render distance still caps it). Simulation distance: how far around players mobs move, "
-                        + "redstone runs and crops grow. Script timelines run regardless, but spawned mobs only act "
-                        + "within it.",
-                List.of(textField("portal_view_distance", "View distance",
-                                environment.viewDistance() == 0 ? "" : Integer.toString(environment.viewDistance()), "server", 2, List.of()),
-                        textField("portal_simulation_distance", "Simulation distance",
-                                environment.simulationDistance() == 0 ? "" : Integer.toString(environment.simulationDistance()),
-                                "server", 2, List.of())), List.of()));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Environment", "World behaviour",
-                "Vanilla mob spawns: natural spawning like in the main world (script mobs always spawn). Random ticks: crops growing, grass and mycelium spreading, leaves decaying, ice and snow melting, lava "
-                        + "lighting fires. Fire spread: fire spreading and burning blocks away. Turning both off saves "
-                        + "work in instances that do not need them.",
-                List.of(AdminPanelRegistry.AdminField.select("portal_random_ticks", "Random ticks",
-                                environment.randomTicks() ? "Yes" : "No", List.of("Yes", "No")),
-                        AdminPanelRegistry.AdminField.select("portal_fire_spread", "Fire spread",
-                                environment.fireSpread() ? "Yes" : "No", List.of("Yes", "No")),
-                        AdminPanelRegistry.AdminField.select("portal_mob_spawns", "Vanilla mob spawns",
-                                environment.mobSpawns() ? "Yes" : "No", List.of("Yes", "No"))), List.of()));
+                        entryPolicyLabel(portal.entryPolicy()), coordinates
+                                ? List.of("Repeatable", "Once ever") : ENTRY_POLICIES)), List.of()));
+        if (pocket) addPocketGameplay(entries, portal);
         if (!creating) addScheduleEditor(entries, schedule);
         String saveAction = creating ? "portal.create" : "";
         entries.add(AdminPanelRegistry.AdminEntry.editor("Actions",
@@ -736,12 +746,149 @@ public final class CwpAdminModule {
                                 AdminPanelRegistry.AdminAction.navigate("Cancel", PORTALS))
                         : List.of(new AdminPanelRegistry.AdminAction("portal.apply|" + id, "Save", false),
                                 AdminPanelRegistry.AdminAction.navigate("Back to portals", PORTALS))));
+        List<AdminPanelRegistry.EditorTab> tabs = new ArrayList<>();
+        tabs.add(AdminPanelRegistry.tab("general", "General",
+                card("Identity", 0, 0, 3, 5), card("Description", 0, 5, 3, 5), card("Availability", 0, 10, 3, 5),
+                card("Destination", 3, 0, 3, 9), card("Summary", 3, 9, 3, 6), card("Danger zone", 3, 15, 3, 5)));
+        tabs.add(AdminPanelRegistry.tab("locations", "Locations (" + placed + ")", card("Locations", 0, 0, 6, 20)));
+        tabs.add(AdminPanelRegistry.tab("appearance", "Appearance", card("Shape and color", 0, 0, 3, 5), card("Size", 3, 0, 3, 5),
+                card("Orientation", 0, 5, 3, 5)));
+        if (pocket || coordinates)
+            tabs.add(AdminPanelRegistry.tab("gameplay", "Gameplay", card("Rules", 0, 0, 3, 20), card("Instance", 3, 0, 3, 20)));
+        if (pocket) tabs.add(AdminPanelRegistry.tab("environment", "Environment", card("Time and weather", 0, 0, 3, 9),
+                card("Distances", 3, 0, 3, 9), card("World behaviour", 0, 9, 6, 6)));
+        tabs.add(AdminPanelRegistry.tab("schedule", "Schedule", card("Schedule", 0, 0, 6, 4), card("Repeating window", 0, 4, 6, 5),
+                card("Calendar window", 0, 9, 6, 5)));
         return new AdminPanelRegistry.AdminPage(creating ? PORTAL_NEW : PORTAL_EDIT + id,
                 creating ? "Create portal" : "Edit · " + portal.effectiveDisplayName(),
                 creating ? "General, style, gameplay, then optional time gates"
                         : portal.id() + " · linked to "
                         + (portal.isExit() ? "Exit" : portal.isCoordinates() ? "Coordinates" : portal.templateId()),
                 TABS, entries,
+                AdminPanelRegistry.PageLayout.EDITOR).withEditorTabs(tabs.toArray(AdminPanelRegistry.EditorTab[]::new));
+    }
+
+    /** Creating a portal asks only for its ID; everything else is set on its editor right after. */
+    private static AdminPanelRegistry.AdminPage newPortalPage() {
+        List<AdminPanelRegistry.AdminEntry> entries = List.of(
+                AdminPanelRegistry.AdminEntry.editor("Portal", "Portal name",
+                        "A permanent ID, for example forgotten_vault_gate. Everything else is set in its editor.",
+                        List.of(textField("portal_id", "Portal name", "", "forgotten_vault_gate", 128, List.of())),
+                        List.of(AdminPanelRegistry.AdminAction.wide("portal.create", "Create portal", false),
+                                AdminPanelRegistry.AdminAction.navigate("Cancel", PORTALS))));
+        return new AdminPanelRegistry.AdminPage(PORTAL_NEW, "Create portal", "", TABS, entries,
+                AdminPanelRegistry.PageLayout.EDITOR);
+    }
+
+    private static AdminPanelRegistry.AdminField difficultyField(PortalDefinition portal) {
+        return AdminPanelRegistry.AdminField.select("portal_difficulty", "Difficulty",
+                portal.difficulty() + (portal.difficulty() == 1 ? " skull" : " skulls"), DIFFICULTIES);
+    }
+
+    /** Instance settings: only for portals that lead into a pocket. */
+    private static void addPocketGameplay(List<AdminPanelRegistry.AdminEntry> entries, PortalDefinition portal) {
+        boolean privateAccess = portal.admission().mode() == PortalDefinition.Mode.PRIVATE;
+        List<AdminPanelRegistry.AdminField> access = new ArrayList<>();
+        access.add(AdminPanelRegistry.AdminField.select("portal_access_mode", "Access",
+                privateAccess ? "Private" : "Public", ACCESS_MODES));
+        if (privateAccess) access.add(textField("portal_max_players", "Party limit",
+                Integer.toString(portal.admission().maxPlayers()), "4", 3, List.of()));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Instance", "Instance access",
+                "Public uses one shared instance for everyone. Private gives each party its own instance; save "
+                        + "Private to set the party limit (entering sets the party's size limit to it).",
+                access, List.of()));
+        List<String> instanceModes = java.util.Arrays.stream(PortalDefinition.InstanceMode.values())
+                .filter(mode -> privateAccess || !mode.privateOnly())
+                .map(PortalDefinition.InstanceMode::displayName).toList();
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Instance", "Instance mode",
+                "What happens when a player dies. No Revive: sent out at once. Player Revive: others have 1 minute to "
+                        + "revive. Unlimited Revive: also self-revive after 15 s. Dungeon and Raid (private only, save "
+                        + "Private first): encounters, wipes and checkpoints; Raid allows one revive each.",
+                List.of(AdminPanelRegistry.AdminField.select("portal_instance_mode", "Instance mode",
+                        portal.instanceMode().displayName(), instanceModes)), List.of()));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Rules", "Building",
+                "Allow players to place and break blocks in instances opened by this portal.",
+                List.of(AdminPanelRegistry.AdminField.select("portal_allow_building", "Build in instance",
+                        portal.allowBuilding() ? "Yes" : "No", List.of("Yes", "No"))), List.of()));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Rules", "Keep inventory",
+                "If disabled, players drop their inventory on death in this portal's instance. Entry requires two confirmations.",
+                List.of(AdminPanelRegistry.AdminField.select("portal_keep_inventory", "Keep inventory on death",
+                        portal.keepInventory() ? "Yes" : "No", List.of("Yes", "No"))), List.of()));
+        if (!privateAccess) entries.add(AdminPanelRegistry.AdminEntry.editor("Instance", "Other players in public instances",
+                "When hidden, each player can still choose to show others in their own settings (pause menu).",
+                List.of(AdminPanelRegistry.AdminField.select("portal_show_players", "Show other players",
+                        portal.showOtherPlayers() ? "Yes" : "No", List.of("Yes", "No"))), List.of()));
+        PortalDefinition.Environment environment = portal.environment();
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Time and weather", "Day and night",
+                "Each instance has its own clock. Daytime sets the starting time; disabling the cycle freezes it.",
+                List.of(AdminPanelRegistry.AdminField.select("portal_daytime", "Daytime",
+                                title(environment.daytime().serializedName()), DAYTIMES),
+                        AdminPanelRegistry.AdminField.select("portal_day_night_cycle", "Day/night cycle",
+                                environment.dayNightCycle() ? "Yes" : "No", List.of("Yes", "No"))), List.of()));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Time and weather", "Weather",
+                "Weather begins at the selected state. Disabling the cycle keeps that state.",
+                List.of(AdminPanelRegistry.AdminField.select("portal_weather", "Weather",
+                                title(environment.weather().serializedName()), WEATHER_STATES),
+                        AdminPanelRegistry.AdminField.select("portal_weather_cycle", "Weather cycle",
+                                environment.weatherCycle() ? "Yes" : "No", List.of("Yes", "No"))), List.of()));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Distances", "Distances",
+                "In chunks, 2 to 32; empty uses the server's setting. View distance: how far players see (their own "
+                        + "render distance still caps it). Simulation distance: how far around players mobs move, "
+                        + "redstone runs and crops grow. Script timelines run regardless, but spawned mobs only act "
+                        + "within it.",
+                List.of(textField("portal_view_distance", "View distance",
+                                environment.viewDistance() == 0 ? "" : Integer.toString(environment.viewDistance()), "server", 2, List.of()),
+                        textField("portal_simulation_distance", "Simulation distance",
+                                environment.simulationDistance() == 0 ? "" : Integer.toString(environment.simulationDistance()),
+                                "server", 2, List.of())), List.of()));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("World behaviour", "World behaviour",
+                "Vanilla mob spawns: natural spawning like in the main world (script mobs always spawn). Random ticks: crops growing, grass and mycelium spreading, leaves decaying, ice and snow melting, lava "
+                        + "lighting fires. Fire spread: fire spreading and burning blocks away. Turning both off saves "
+                        + "work in instances that do not need them.",
+                List.of(AdminPanelRegistry.AdminField.select("portal_random_ticks", "Random ticks",
+                                environment.randomTicks() ? "Yes" : "No", List.of("Yes", "No")),
+                        AdminPanelRegistry.AdminField.select("portal_fire_spread", "Fire spread",
+                                environment.fireSpread() ? "Yes" : "No", List.of("Yes", "No")),
+                        AdminPanelRegistry.AdminField.select("portal_mob_spawns", "Vanilla mob spawns",
+                                environment.mobSpawns() ? "Yes" : "No", List.of("Yes", "No"))), List.of()));
+    }
+
+    private static final String NO_KIT = "Empty inventory";
+
+    private static String kitLabel(ekuzo.crazyworldprogression.creative.TestKits.Kit kit) {
+        return kit.displayName() + " (" + kit.id() + ")";
+    }
+
+    private static ekuzo.crazyworldprogression.creative.TestKits.Kit kitFromLabel(MinecraftServer server, String label) {
+        for (var kit : ekuzo.crazyworldprogression.creative.TestKits.kits(server))
+            if (kitLabel(kit).equals(label) || kit.id().equals(label)) return kit;
+        return null;
+    }
+
+    /** Test kits: inventories saved from the builder's own (build) inventory, carried in test runs. */
+    private static AdminPanelRegistry.AdminPage kitsPage(ServerPlayer player) {
+        MinecraftServer server = player.level().getServer();
+        List<AdminPanelRegistry.AdminEntry> entries = new ArrayList<>();
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Create", "Save my inventory as a kit",
+                "Fill your inventory (in build mode: your build inventory, with armor, offhand, accessories, buff food "
+                        + "and ammo) the way testers should start, then save it. The same ID replaces a kit.",
+                List.of(textField("kit_id", "Kit ID", "", "warrior_t1", 48, List.of()),
+                        textField("kit_name", "Name", "", "Warrior tier 1", 64, List.of())),
+                List.of(new AdminPanelRegistry.AdminAction("kit.save", "Save kit", false))));
+        var kits = ekuzo.crazyworldprogression.creative.TestKits.kits(server);
+        if (kits.isEmpty()) entries.add(AdminPanelRegistry.AdminEntry.info("No kits yet",
+                "Tests then start with an empty inventory."));
+        for (var kit : kits) {
+            long items = kit.items().inventory().stream().filter(stack -> !stack.isEmpty()).count()
+                    + kit.items().accessories().stream().filter(stack -> !stack.isEmpty()).count()
+                    + kit.items().ammo().stream().filter(stack -> !stack.isEmpty()).count()
+                    + (kit.items().food().isEmpty() ? 0 : 1);
+            List<AdminPanelRegistry.AdminAction> actions = ekuzo.crazyworldprogression.creative.TestKits.mayDelete(player, kit)
+                    ? List.of(new AdminPanelRegistry.AdminAction("kit.delete|" + kit.id(), "Delete", true)) : List.of();
+            entries.add(AdminPanelRegistry.AdminEntry.editor("Kits", kit.displayName(),
+                    kit.id() + " · " + items + " stacks", List.of(), actions));
+        }
+        return new AdminPanelRegistry.AdminPage(KITS, "Kits", "Starting inventories for test runs", TABS, entries,
                 AdminPanelRegistry.PageLayout.EDITOR);
     }
 
@@ -749,10 +896,11 @@ public final class CwpAdminModule {
     private static void addScheduleEditor(List<AdminPanelRegistry.AdminEntry> entries,
                                           PortalDefinition.Schedule schedule) {
         if (schedule.periodSeconds() == 0L && !schedule.calendarEnabled()) {
-            entries.add(AdminPanelRegistry.AdminEntry.info("No time settings",
-                    "This portal is available at any time."));
-        }
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Time settings", "Repeating window",
+            entries.add(AdminPanelRegistry.AdminEntry.editor("Schedule", "No time settings",
+                    "This portal is available at any time. Add a repeating or a calendar window below.", List.of(), List.of()));
+        } else entries.add(AdminPanelRegistry.AdminEntry.editor("Schedule", "Time gated",
+                "Entry follows the windows below.", List.of(), List.of()));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Repeating window", "Repeating window",
                 schedule.periodSeconds() == 0L ? "Not added. Add a 30-minute opening every 240 minutes."
                         : "Opens for the configured minutes in each cycle.",
                 schedule.periodSeconds() == 0L ? List.of()
@@ -763,15 +911,15 @@ public final class CwpAdminModule {
                 List.of(new AdminPanelRegistry.AdminAction(schedule.periodSeconds() == 0L
                         ? "portal.periodic.add" : "portal.periodic.clear",
                         schedule.periodSeconds() == 0L ? "Add" : "Remove", false))));
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Time settings", "Calendar window",
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Calendar window", "Calendar window",
                 schedule.calendarEnabled() ? "Entry follows these local weekdays and times."
                         : "Not added. Add a daily 09:00-17:00 UTC window, then edit it.",
                 !schedule.calendarEnabled() ? List.of()
                         : List.of(textField("calendar_zone", "Timezone", schedule.timezone().getId(),
-                                        "Europe/Berlin", 64, List.of("Europe/Berlin", "UTC")),
+                                        "Europe/Berlin", 64, TIMEZONES),
                                 textField("calendar_days", "Weekdays", schedule.weekdays().stream().sorted()
                                         .map(DayOfWeek::name).collect(Collectors.joining(",")),
-                                        "FRIDAY", 96, List.of()),
+                                        "FRIDAY", 96, java.util.Arrays.stream(DayOfWeek.values()).map(DayOfWeek::name).toList()),
                                 textField("calendar_start", "Start", schedule.start().toString(), "09:00", 8,
                                         List.of()),
                                 textField("calendar_end", "End", schedule.end().toString(), "17:00", 8,
@@ -808,7 +956,7 @@ public final class CwpAdminModule {
         List<String> players = server.getPlayerList().getPlayers().stream()
                 .map(target -> target.getName().getString()).sorted(String.CASE_INSENSITIVE_ORDER).toList();
         List<AdminPanelRegistry.AdminEntry> entries = new ArrayList<>();
-        entries.add(AdminPanelRegistry.AdminEntry.editor("Currency", "Definition",
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Definition", "Definition",
                 "Currency definitions come from content mods; this editor manages their balances.",
                 List.of(AdminPanelRegistry.AdminField.readOnly("currency_id", "ID", AdminIds.display(id)),
                         AdminPanelRegistry.AdminField.readOnly("currency_scope", "Scope", currency.scope().name()),
@@ -829,7 +977,8 @@ public final class CwpAdminModule {
         entries.add(AdminPanelRegistry.AdminEntry.editor("Navigation", "Currencies", "Return to the currency list.",
                 List.of(), List.of(AdminPanelRegistry.AdminAction.navigate("Back", CURRENCIES))));
         return new AdminPanelRegistry.AdminPage(CURRENCY_EDIT + id, currency.displayName(), id.toString(), TABS,
-                entries, AdminPanelRegistry.PageLayout.EDITOR);
+                entries, AdminPanelRegistry.PageLayout.EDITOR).withEditorTabs(
+                AdminPanelRegistry.tab("general", "General", card("Definition", 0, 0, 6, 5), card("Wallet", 0, 5, 6, 8)));
     }
 
     // Show loaded trees and offer reload and live attribute refresh operations.
@@ -966,7 +1115,8 @@ public final class CwpAdminModule {
     // Execute one native action after the networking layer has authenticated the administrator.
     private static AdminPanelRegistry.ActionResult action(ServerPlayer player, String pageId, String actionId,
                                                           Map<String, String> values) {
-        if (AdminLootPoolEditor.owns(pageId) && actionId.startsWith("loot."))
+        // Fishing pages are loot pool builders too, so their entry actions are loot actions.
+        if ((AdminLootPoolEditor.owns(pageId) || AdminFishingEditor.owns(pageId)) && actionId.startsWith("loot."))
             return AdminLootPoolEditor.action(player, actionId, values);
         if (AdminFishingEditor.owns(pageId) && actionId.startsWith("fishing."))
             return AdminFishingEditor.action(player, actionId, values);
@@ -1077,18 +1227,28 @@ public final class CwpAdminModule {
         }
         if (actionId.equals("building.select")) {
             AreaSelectionService.begin(player, BuildingService.SELECTION_OWNER);
-            return AdminPanelRegistry.ActionResult.success("Select the first and second corners in the world");
+            return AdminPanelRegistry.ActionResult.pickInWorld(
+                    "Left-click the first corner, right-click the second; the panel opens again afterwards");
         }
         if (actionId.startsWith("building.recapture|")) {
             Identifier id = Identifier.parse(actionId.substring(actionId.indexOf('|') + 1));
-            BuildingService.capture(player, id, true);
+            BlockPos first = typedCorner(values, "1"), second = typedCorner(values, "2");
+            boolean typed = first != null && second != null;
+            if (typed) AreaSelectionService.setCoordinates(player, BuildingService.SELECTION_OWNER, first, second, first);
+            try {
+                BuildingService.capture(player, id, true);
+            } catch (RuntimeException exception) {
+                // Typed corners must not leave the player in selection mode (clicks reserved) after a failure.
+                if (typed) AreaSelectionService.clear(player);
+                throw exception;
+            }
             return AdminPanelRegistry.ActionResult.success("Saved new blocks for " + id, BUILDINGS + "/edit/" + id);
         }
-        if (actionId.equals("building.capture")) {
+        if (actionId.equals("building.create")) {
             Identifier id = AdminIds.createAvailable(required(values, "build_id"),
                     BuildingService.buildings(server).stream().map(BuildingService.BuildingInfo::id).toList());
-            BuildingService.capture(player, id);
-            return AdminPanelRegistry.ActionResult.success("Saved building " + id, BUILDINGS);
+            BuildingService.create(server, id, player.getName().getString());
+            return AdminPanelRegistry.ActionResult.success("Created building " + id, BUILDINGS + "/edit/" + id);
         }
         if (actionId.equals("pocket.enter")) {
             Identifier id = pocketPageId(pageId);
@@ -1101,6 +1261,25 @@ public final class CwpAdminModule {
             return ekuzo.crazyworldprogression.portals.WorkshopHelpers.openMenu(player)
                     ? AdminPanelRegistry.ActionResult.success("Opened workshop helpers")
                     : AdminPanelRegistry.ActionResult.failure("Workshop helpers need CWP on your game");
+        }
+        if (actionId.equals("pocket.test")) {
+            Identifier id = pocketPageId(pageId);
+            if (!ekuzo.crazyworldprogression.build.BuildAccess.canEdit(player,
+                    ekuzo.crazyworldprogression.build.BuildAccess.POCKET, id.toString()))
+                return AdminPanelRegistry.ActionResult.failure("You may not edit this pocket");
+            PortalService.startTest(player, id, kitFromLabel(server, values.getOrDefault("test_kit", NO_KIT)));
+            return AdminPanelRegistry.ActionResult.success("Test run started");
+        }
+        if (actionId.equals("kit.save")) {
+            String kitId = required(values, "kit_id").trim().toLowerCase(java.util.Locale.ROOT);
+            var kit = ekuzo.crazyworldprogression.creative.TestKits.save(player, kitId, values.getOrDefault("kit_name", ""));
+            return AdminPanelRegistry.ActionResult.success("Saved kit " + kit.displayName() + " from your inventory", KITS);
+        }
+        if (actionId.startsWith("kit.delete|")) {
+            String kitId = actionId.substring("kit.delete|".length());
+            return ekuzo.crazyworldprogression.creative.TestKits.delete(player, kitId)
+                    ? AdminPanelRegistry.ActionResult.success("Deleted kit " + kitId, KITS)
+                    : AdminPanelRegistry.ActionResult.failure("Unknown kit " + kitId);
         }
         if (actionId.equals("pocket.leave")) {
             pocketPageId(pageId);
@@ -1132,7 +1311,7 @@ public final class CwpAdminModule {
             PortalDefinition portal = PortalService.portal(server, id);
             if (portal == null) return AdminPanelRegistry.ActionResult.failure("Unknown portal " + id);
             PortalService.setLocation(server, id, "original", player.level().dimension().identifier(),
-                    player.position().add(0, 0.9, 0));
+                    player.blockPosition());
             return AdminPanelRegistry.ActionResult.success("Set original location for " + id);
         }
         if (actionId.equals("portal.remove")) {
@@ -1160,6 +1339,12 @@ public final class CwpAdminModule {
                 return AdminPanelRegistry.ActionResult.failure("Could not delete building: " + exception.getMessage());
             }
         }
+        if (parts.length == 3 && parts[0].equals("portal.location.plane")) {
+            Identifier id = Identifier.parse(parts[1]);
+            String choice = values.getOrDefault("location_plane_" + parts[2], LIKE_PORTAL);
+            PortalService.setLocationPlane(server, id, parts[2], choice.equals(LIKE_PORTAL) ? null : parsePortalPlane(choice));
+            return AdminPanelRegistry.ActionResult.success("Turned location " + parts[2], PORTAL_EDIT + id);
+        }
         if (parts.length == 3 && parts[0].equals("portal.location.remove")) {
             Identifier id = Identifier.parse(parts[1]);
             return PortalService.removeLocation(server, id, parts[2])
@@ -1173,7 +1358,7 @@ public final class CwpAdminModule {
             Identifier id = Identifier.parse(parts[1]);
             String name = required(values, "portal_location_name").trim();
             PortalService.addLocation(server, id, name, player.level().dimension().identifier(),
-                    player.position().add(0, 0.9, 0));
+                    player.blockPosition());
             return AdminPanelRegistry.ActionResult.success("Added location " + name, PORTAL_EDIT + id);
         }
         if (parts.length == 2 && parts[0].equals("pocket.script.remove")) {
@@ -1252,7 +1437,7 @@ public final class CwpAdminModule {
             PortalDefinition portal = PortalService.portal(server, id);
             if (portal == null) return AdminPanelRegistry.ActionResult.failure("Unknown portal " + id);
             PortalService.setLocation(server, id, "original", player.level().dimension().identifier(),
-                    player.position().add(0, 0.9, 0));
+                    player.blockPosition());
             return AdminPanelRegistry.ActionResult.success("Set original location for " + id);
         }
         if (parts.length == 2 && parts[0].equals("portal.teleport")) {
@@ -1342,7 +1527,31 @@ public final class CwpAdminModule {
         MinecraftServer server = player.level().getServer();
         Identifier id = AdminIds.createAvailable(required(values, "portal_id"),
                 PortalService.portals(server).stream().map(PortalDefinition::id).toList());
+        // The create page asks only for the ID; every other setting starts at its default and is edited next.
+        values = new java.util.HashMap<>(values);
+        if (!values.containsKey("portal_template")) {
+            List<String> templates = templateSuggestions(server);
+            String template = templates.stream().filter(value -> !value.equals("Exit") && !value.equals("Coordinates"))
+                    .findFirst().orElse("Exit");
+            if (PocketEditorService.pocketForDimension(server, player.level().dimension().identifier()) != null)
+                template = "Exit";
+            values.put("portal_template", template);
+        }
+        values.putIfAbsent("portal_name", AdminIds.display(id));
+        values.putIfAbsent("portal_shape", "Rectangle");
+        values.putIfAbsent("portal_plane", PLANES.getFirst());
+        values.putIfAbsent("portal_width", "4");
+        values.putIfAbsent("portal_height", "6");
+        values.putIfAbsent("portal_color", "Purple");
+        values.putIfAbsent("portal_base_active", "Yes");
         Identifier template = portalLink(server, values);
+        values.putIfAbsent("portal_access_mode", "Public");
+        values.putIfAbsent("portal_lifetime", "90");
+        values.putIfAbsent("portal_difficulty", "1 skull");
+        values.putIfAbsent("portal_entry_policy", "Repeatable");
+        values.putIfAbsent("portal_allow_building", "Yes");
+        values.putIfAbsent("portal_keep_inventory", "Yes");
+        values.putIfAbsent("portal_instance_mode", PortalDefinition.InstanceMode.NO_REVIVE.displayName());
         PortalDefinition.Mode access = PortalDefinition.Mode.parse(required(values, "portal_access_mode"));
         PortalDefinition portal = new PortalDefinition(id, player.level().dimension().identifier(),
                 PortalDefinition.Shape.parse(required(values, "portal_shape")),
@@ -1360,7 +1569,8 @@ public final class CwpAdminModule {
                 access, access == PortalDefinition.Mode.PRIVATE
                         ? boundedGroupSize(values, "portal_max_players") : 4,
                 parseYesNo(required(values, "portal_allow_building")), PortalDefinition.Destination.POCKET));
-        portal = portal.withEnvironment(portalEnvironment(values));
+        portal = portal.withEnvironment(values.containsKey("portal_daytime")
+                ? portalEnvironment(values) : PortalDefinition.Environment.defaults());
         portal = portal.withBaseActive(parseYesNo(required(values, "portal_base_active")));
         portal = portal.withInstanceMode(instanceMode(values, PortalDefinition.InstanceMode.NO_REVIVE, access));
         portal = portal.withKeepInventory(portal.isExit() || portal.isCoordinates()
@@ -1368,7 +1578,7 @@ public final class CwpAdminModule {
         portal = portal.withShowOtherPlayers(parseYesNo(values.getOrDefault("portal_show_players", "Yes")));
         if (portal.isCoordinates()) portal = portal.withCoordinateTarget(coordinateTarget(values));
         PortalService.createUnplaced(server, portal);
-        return AdminPanelRegistry.ActionResult.success("Created portal " + id, PORTALS);
+        return AdminPanelRegistry.ActionResult.success("Created portal " + id, PORTAL_EDIT + id);
     }
 
     // Apply all portal editor fields to one fixed portal identifier while preserving its schedule and dimension.

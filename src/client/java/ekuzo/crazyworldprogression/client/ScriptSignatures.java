@@ -165,7 +165,7 @@ final class ScriptSignatures {
     private static final Pattern TAG = Pattern.compile("\\btag\\s*=\\s*\"([a-z0-9_]+)\"");
     private static final Pattern BOX = Pattern.compile("\\b(?:eventbox|redstone_sensor)\\([^)\\n]*?\\bname\\s*=\\s*\"([a-z0-9_]+)\"");
     private static final Pattern VARIABLE = Pattern.compile(
-            "\\b(?:variable\\(\\s*name|player_variable|count_variable|variable)\\s*=\\s*\"([a-z0-9_]+)\"");
+            "\\b(?:variable\\(\\s*name|players\\(\\s*list|player_variable|count_variable|variable|answer)\\s*=\\s*\"([a-z0-9_]+)\"");
 
     /** Tags, event box names or variable names the script already defines. */
     static List<String> scriptValues(String list, String source) {
@@ -430,11 +430,59 @@ final class ScriptSignatures {
                 "sound_stop(sound_id=\"minecraft:music_disc.pigstep\")");
         command("trigger", "Emits a script event.", List.of(text("event", "Event ID, e.g. cwp:plate_ready")),
                 List.of(), "trigger(event=\"cwp:plate_ready\")");
-        command("variable", "Sets or increments a run variable.",
+        command("variable", "Sets, increments or randomizes a run variable.",
                 List.of(text("name", "Variable name").values("script_var")),
-                List.of(value("operation", "\"set\"", "set or increment (default set)"),
-                        value("value", "\"0\"", "Quoted whole number or \"true\"/\"false\" (default 0)")),
+                List.of(value("operation", "\"set\"", "set, increment, random, or copy (value names another variable)"),
+                        value("value", "\"0\"", "Quoted whole number or \"true\"/\"false\" (default 0)"),
+                        value("min", "1", "With random: lowest value (default 1)"),
+                        value("max", "3", "With random: highest value")),
                 "variable(name=\"charge\", operation=\"increment\", value=\"1\")");
+        command("players", "Changes a player list: set, add, remove, keep (only those also in from), take (random players) or clear.",
+                List.of(text("list", "Player list to change").values("script_var")),
+                List.of(value("action", "\"set\"", "set, add, remove, keep, take or clear (default set)"),
+                        text("from", "Other player list; omit for everyone in the world").values("script_var"),
+                        value("count", "1", "With take: how many random players")),
+                "players(list=\"hell\", action=\"take\", from=\"pool\", count=1)");
+        command("teleport", "Moves the players of a list; someone riding takes the vehicle and its riders along.",
+                List.of(position("location", "Destination")),
+                List.of(text("player", "Player list variable or UUID; omit for everyone").values("script_var"),
+                        value("yaw", "0", "Facing: 0 south, 90 west, 180 north, -90 east"),
+                        value("pitch", "0", "Looking up (-90) or down (90)")),
+                "teleport(player=\"hell\", location={\"x\":0,\"y\":64,\"z\":0}, yaw=90)");
+        command("set_block", "Places a block; minecraft:air removes one.",
+                List.of(text("block", "Block ID").values("block"), position("location", "Block position")),
+                List.of(), "set_block(block=\"minecraft:sculk\", location={\"x\":0,\"y\":64,\"z\":0})");
+        command("kill", "Kills the players of a list (in raids and dungeons they go down).",
+                List.of(text("player", "Player list variable or UUID").values("script_var")), List.of(),
+                "kill(player=\"hell\")");
+        command("boat", "Spawns a boat with the list's players on it (the first steers), or removes it.",
+                List.of(text("player", "Player list variable or UUID").values("script_var")),
+                List.of(position("location", "Where the boat appears; needed to add"),
+                        value("yaw", "0", "Facing of the boat"),
+                        text("type", "Vehicle entity ID (default minecraft:oak_boat)").values("entity"),
+                        value("locked", "true", "Puts riders back on when they get off"),
+                        value("action", "\"remove\"", "add (default) or remove")),
+                "boat(player=\"team_a\", location={\"x\":0,\"y\":64,\"z\":0}, locked=true)");
+        command("run_script", "Starts another script here, sharing this run's variables and player lists.",
+                List.of(text("script", "Script ID")),
+                List.of(value("wait", "true", "Continue only once it has finished")),
+                "run_script(script=\"ice_hell_1\")");
+        command("stop_script", "Stops every run of a script in this world.",
+                List.of(text("script", "Script ID")), List.of(), "stop_script(script=\"ice_hell_1\")");
+        command("revive_point", "In raids and dungeons the list's players go down here instead of where they fell.",
+                List.of(text("player", "Player list variable or UUID").values("script_var")),
+                List.of(position("location", "Revive point; needed unless clearing"),
+                        value("action", "\"clear\"", "set (default) or clear")),
+                "revive_point(player=\"riders\", location={\"x\":0,\"y\":64,\"z\":0})");
+        command("shuffle", "Sets name_1 to name_<count> to the numbers 1 to count in random order.",
+                List.of(text("name", "Variable name prefix").values("script_var"), value("count", "3", "How many")),
+                List.of(), "shuffle(name=\"route\", count=3)");
+        command("sequence", "Sets name_1 to name_<length> so the answer's number is the first to appear hits times.",
+                List.of(text("name", "Variable name prefix").values("script_var"), value("length", "8", "How many values"),
+                        text("answer", "Variable holding the number that must win").values("script_var")),
+                List.of(value("options", "3", "Numbers 1 to options (default 3)"),
+                        value("hits", "3", "Appearances that decide it (default 3)")),
+                "sequence(name=\"hell_gate\", length=8, options=3, answer=\"hell_answer\", hits=3)");
         command("wait", "Pauses for a duration, or until a condition is true.",
                 List.of(text("duration", "40t, 5s, 500ms or 2m").oneOf("wait"),
                         text("condition", "Waits until it is true").oneOf("wait")),
@@ -462,6 +510,12 @@ final class ScriptSignatures {
         condition("powered", "Redstone power at block coordinates.",
                 List.of(value("x", "0", "Block X"), value("y", "64", "Block Y"), value("z", "0", "Block Z")),
                 "powered(10, 64, 5)");
+        condition("count", "How many players a player list holds.",
+                List.of(text("list", "Player list").values("script_var")), "count(\"hell\") >= 1");
+        condition("standing", "How many players of a list are here, alive and not down.",
+                List.of(text("list", "Player list").values("script_var")), "standing(\"riders\") >= 1");
+        condition("running", "True while a run of the script is active in this world.",
+                List.of(text("script", "Script ID")), "running(\"ice_hell_1\")");
         condition("var", "A run variable; unset reads as zero.",
                 List.of(text("name", "Variable name").values("script_var")), "var(\"charge\") >= 3");
     }

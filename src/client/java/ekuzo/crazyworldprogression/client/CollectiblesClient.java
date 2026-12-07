@@ -21,6 +21,8 @@ public final class CollectiblesClient {
         MountJumpClient.initialize();
         // Content mods register their mini pets in their main initializer, which has run by now.
         MiniPetRenderer.registerAll();
+        ClientPlayNetworking.registerGlobalReceiver(Collectibles.UnlockedPayload.TYPE, (payload, context) ->
+                context.client().execute(() -> context.client().gui.setScreen(new CollectibleUnlockedScreen(payload))));
         mountKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.crazy-world-progression.mount",
                 InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, CATEGORY));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {

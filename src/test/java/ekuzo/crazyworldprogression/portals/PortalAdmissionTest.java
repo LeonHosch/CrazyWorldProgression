@@ -132,9 +132,9 @@ class PortalAdmissionTest {
         PortalData data = new PortalData();
         data.putPortal(portal);
         data.putLocation(portal.id(), "north", new PortalData.PortalLocation(
-                Identifier.parse("minecraft:overworld"), 12, 70, 24));
+                Identifier.parse("minecraft:overworld"), 12, 70, 24, ""));
         data.putLocation(portal.id(), "south", new PortalData.PortalLocation(
-                Identifier.parse("minecraft:the_nether"), -8, 80, 3));
+                Identifier.parse("minecraft:the_nether"), -8, 80, 3, ""));
         JsonObject saved = PortalData.CODEC.encodeStart(JsonOps.INSTANCE, data).getOrThrow().getAsJsonObject();
         PortalData restored = PortalData.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
         assertEquals(2, restored.locations(portal.id()).size());
@@ -144,8 +144,7 @@ class PortalAdmissionTest {
 
         saved.remove("locations");
         PortalData legacy = PortalData.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
-        assertEquals(new PortalData.PortalLocation(portal.dimension(), portal.centerX(),
-                portal.centerY(), portal.centerZ()), legacy.locations(portal.id()).get("original"));
+        assertEquals(new PortalData.PortalLocation(portal.dimension(), portal.anchor(), ""), legacy.locations(portal.id()).get("original"));
     }
 
     @Test void legacyDestinationBecomesExitLink() {
@@ -253,10 +252,11 @@ class PortalAdmissionTest {
 
     @Test void groupMembersMustBeNearFinitePortalSurface() {
         PortalDefinition portal = definition();
-        assertTrue(portal.isNear(new Vec3(22, 64, 0), 20));
-        assertFalse(portal.isNear(new Vec3(22.1, 64, 0), 20));
-        assertFalse(portal.isNear(new Vec3(17, 81, 0), 20));
-        assertTrue(portal.isNear(new Vec3(0, 64, 19.9), 20));
-        assertFalse(portal.isNear(new Vec3(0, 64, 20.1), 20));
+        // The center snaps onto the block grid: (0, 64, 0) becomes the middle of block 0/61/0, so (0.5, 64, 0.5).
+        assertTrue(portal.isNear(new Vec3(22.5, 64, 0.5), 20));
+        assertFalse(portal.isNear(new Vec3(22.6, 64, 0.5), 20));
+        assertFalse(portal.isNear(new Vec3(17.5, 81, 0.5), 20));
+        assertTrue(portal.isNear(new Vec3(0.5, 64, 20.4), 20));
+        assertFalse(portal.isNear(new Vec3(0.5, 64, 20.6), 20));
     }
 }

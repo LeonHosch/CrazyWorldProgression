@@ -63,10 +63,13 @@ public final class PortalPreviewNetworking {
                         || !placement.action().equals("add")) continue;
                 PortalDefinition preset = PortalService.portal(server, placement.portalId());
                 if (preset == null) continue;
+                // Same block-grid placement the live portal gets.
+                var center = PortalDefinition.snapCenter(preset.plane(), preset.height(),
+                        placement.position().x(), placement.position().y(), placement.position().z());
                 result.add(new PortalNetworking.PortalSnapshot(
                         placement.portalId() + "/" + placement.locationId(), dimension.toString(),
                         preset.shape().serializedName(), preset.plane().serializedName(),
-                        placement.position().x(), placement.position().y(), placement.position().z(),
+                        center.x, center.y, center.z,
                         preset.width(), preset.height(), 0xB455F5, true, preset.effectiveDisplayName(), "preview"));
             }
         }

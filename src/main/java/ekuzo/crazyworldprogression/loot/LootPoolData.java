@@ -65,8 +65,29 @@ public final class LootPoolData extends SavedData {
         public Pool { entries = List.copyOf(entries); }
     }
 
+    /**
+     * One reward. {@code liquid}, {@code time} and {@code weather} are fishing conditions ("any" everywhere else):
+     * liquid any or lava; time any, day or night; weather any, clear or rain
+     * (also in thunderstorms).
+     */
     public record Entry(String kind, Identifier target, int chance, int weight, int min, int max,
-                        boolean showInChat, int xpPerItem, int level) {
+                        boolean showInChat, int xpPerItem, int level, String liquid, String time, String weather) {
+        public static final String ANY = "any";
+        public static final List<String> LIQUIDS = List.of(ANY, "lava");
+        public static final List<String> TIMES = List.of(ANY, "day", "night");
+        public static final List<String> WEATHERS = List.of(ANY, "clear", "rain");
+
+        public Entry {
+            if (liquid == null || liquid.isBlank()) liquid = ANY;
+            // Water conditions were dropped (everything is water unless lava is set); older data meant any.
+            else if (liquid.equals("water") || liquid.equals("still_water") || liquid.equals("flowing_water"))
+                liquid = ANY;
+            if (time == null || time.isBlank()) time = ANY;
+            if (weather == null || weather.isBlank()) weather = ANY;
+            // Thunder was dropped as a condition; older data meant rain (which also holds in thunderstorms).
+            else if (weather.equals("thunder")) weather = "rain";
+        }
+
         public static final Codec<Entry> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 Codec.STRING.fieldOf("kind").forGetter(Entry::kind),
                 Identifier.CODEC.fieldOf("target").forGetter(Entry::target),
@@ -76,8 +97,40 @@ public final class LootPoolData extends SavedData {
                 Codec.INT.optionalFieldOf("max", 1).forGetter(Entry::max),
                 Codec.BOOL.optionalFieldOf("show_in_chat", false).forGetter(Entry::showInChat),
                 Codec.INT.optionalFieldOf("xp_per_item", 0).forGetter(Entry::xpPerItem),
-                Codec.INT.optionalFieldOf("level", 0).forGetter(Entry::level)
+                Codec.INT.optionalFieldOf("level", 0).forGetter(Entry::level),
+                Codec.STRING.optionalFieldOf("liquid", ANY).forGetter(Entry::liquid),
+                Codec.STRING.optionalFieldOf("time", ANY).forGetter(Entry::time),
+                Codec.STRING.optionalFieldOf("weather", ANY).forGetter(Entry::weather)
         ).apply(instance, Entry::new));
+
+        public Entry(String kind, Identifier target, int chance, int weight, int min, int max,
+                     boolean showInChat, int xpPerItem, int level) {
+            this(kind, target, chance, weight, min, max, showInChat, xpPerItem, level, ANY, ANY, ANY);
+        }
+
+        /** This entry with other fishing conditions. */
+        public Entry when(String liquid, String time, String weather) {
+            return new Entry(kind, target, chance, weight, min, max, showInChat, xpPerItem, level, liquid, time, weather);
+        }
+
+        /** This entry with another chance (or weight, in a pick-one pool), keeping everything else. */
+        public Entry withChance(int chance) {
+            return new Entry(kind, target, chance, weight, min, max, showInChat, xpPerItem, level, liquid, time, weather);
+        }
+
+        /** The fishing conditions that are set, as {kind, value} pairs (kind: liquid, time or weather). */
+        public List<String[]> conditions() {
+            List<String[]> result = new java.util.ArrayList<>();
+            if (!liquid.equals(ANY)) result.add(new String[] {"liquid", liquid});
+            if (!time.equals(ANY)) result.add(new String[] {"time", time});
+            if (!weather.equals(ANY)) result.add(new String[] {"weather", weather});
+            return result;
+        }
+
+        /** True when the entry has no fishing condition. */
+        public boolean always() {
+            return liquid.equals(ANY) && time.equals(ANY) && weather.equals(ANY);
+        }
 
         public Entry(String kind, Identifier target, int chance, int weight, int min, int max,
                      boolean showInChat, int xpPerItem) {

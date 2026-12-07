@@ -71,7 +71,7 @@ public final class MobScriptYaml {
 		if (step.containsKey("sound_stop")) return soundStop(step.get("sound_stop"), field + ".sound_stop");
 		if (step.containsKey("effect")) return effect(map(step.get("effect"), field + ".effect"), field);
 		if (step.containsKey("finish_instance")) return finishInstance(step.get("finish_instance"), field + ".finish_instance");
-		if (step.containsKey("encounter_start")) return new MobScript.EncounterStartStep();
+		if (step.containsKey("encounter_start")) return encounterStart(step.get("encounter_start"), field + ".encounter_start");
 		if (step.containsKey("wipe")) return new MobScript.WipeStep();
 		if (step.containsKey("encounter_end")) return encounterEnd(step.get("encounter_end"), field + ".encounter_end");
 		// "area" and "message" are also argument names, so the short form only counts when it is the step's only key.
@@ -80,6 +80,18 @@ public final class MobScriptYaml {
 		if (step.size() == 1 && step.containsKey("aura")) return aura(map(step.get("aura"), field + ".aura"), field);
 		if (step.size() == 1 && step.containsKey("message")) return message(map(step.get("message"), field + ".message"), field);
 		if (step.containsKey("mob_despawn")) return new MobScript.DespawnStep(name(map(step.get("mob_despawn"), field + ".mob_despawn").get("mob"), field + ".mob_despawn.mob"));
+		if (step.size() == 1 && step.containsKey("players")) return players(map(step.get("players"), field + ".players"), field + ".players");
+		if (step.size() == 1 && step.containsKey("teleport")) return teleport(map(step.get("teleport"), field + ".teleport"), field + ".teleport");
+		if (step.size() == 1 && step.containsKey("set_block")) return setBlock(map(step.get("set_block"), field + ".set_block"), field + ".set_block");
+		if (step.size() == 1 && step.containsKey("kill")) return kill(map(step.get("kill"), field + ".kill"), field + ".kill");
+		if (step.size() == 1 && step.containsKey("boat")) return boat(map(step.get("boat"), field + ".boat"), field + ".boat");
+		if (step.size() == 1 && step.containsKey("run_script")) return runScript(map(step.get("run_script"), field + ".run_script"), field + ".run_script");
+		if (step.size() == 1 && step.containsKey("revive_point")) return revivePoint(map(step.get("revive_point"), field + ".revive_point"), field + ".revive_point");
+		if (step.size() == 1 && step.containsKey("shuffle")) return shuffle(map(step.get("shuffle"), field + ".shuffle"), field + ".shuffle");
+		if (step.size() == 1 && step.containsKey("sequence")) return sequence(map(step.get("sequence"), field + ".sequence"), field + ".sequence");
+		if (step.size() == 1 && step.containsKey("stop_script")) return stopScript(map(step.get("stop_script"), field + ".stop_script"), field + ".stop_script");
+		if (!step.containsKey("type") && step.size() == 1)
+			throw new IllegalArgumentException(field + ": unknown command " + step.keySet().iterator().next());
 		String type = string(step.get("type"), field + ".type");
 		return switch (type) {
 			case "mob_spawn" -> mobSpawn(step, field);
@@ -114,7 +126,7 @@ public final class MobScriptYaml {
 			case "sound_stop" -> soundStop(step, field);
 			case "effect" -> effect(step, field);
 			case "finish_instance" -> finishInstance(step, field);
-			case "encounter_start" -> new MobScript.EncounterStartStep();
+			case "encounter_start" -> encounterStart(step, field);
 			case "wipe" -> new MobScript.WipeStep();
 			case "encounter_end" -> encounterEnd(step, field);
 			case "area" -> area(step, field);
@@ -122,6 +134,16 @@ public final class MobScriptYaml {
 			case "aura" -> aura(step, field);
 			case "message" -> message(step, field);
 			case "mob_despawn" -> new MobScript.DespawnStep(name(step.get("mob"), field + ".mob"));
+			case "players" -> players(step, field);
+			case "teleport" -> teleport(step, field);
+			case "set_block" -> setBlock(step, field);
+			case "kill" -> kill(step, field);
+			case "boat" -> boat(step, field);
+			case "run_script" -> runScript(step, field);
+			case "stop_script" -> stopScript(step, field);
+			case "shuffle" -> shuffle(step, field);
+			case "revive_point" -> revivePoint(step, field);
+			case "sequence" -> sequence(step, field);
 			default -> throw new IllegalArgumentException(field + ".type is unknown: " + type);
 		};
 	}
@@ -133,6 +155,17 @@ public final class MobScriptYaml {
 	private MobScript.Step variable(Map<String, Object> value, String field) {
 		String name = string(value.get("name"), field + ".name");
 		String operation = string(value.getOrDefault("operation", "set"), field + ".operation");
+		if (operation.equals("copy")) {
+			if (!name.matches("[a-z][a-z0-9_]*")) throw new IllegalArgumentException("Variable name must use lowercase letters, digits, or _");
+			return new MobScript.VariableStep(name, operation, name(value.get("value"), field + ".value"));
+		}
+		if (operation.equals("random")) {
+			if (!name.matches("[a-z][a-z0-9_]*")) throw new IllegalArgumentException("Variable name must use lowercase letters, digits, or _");
+			long[] range = randomRange(value.containsKey("min") || value.containsKey("max")
+					? integer(value.getOrDefault("min", 1), field + ".min") + ".." + integer(value.get("max"), field + ".max")
+					: string(value.get("value"), field + ".max"));
+			return new MobScript.VariableStep(name, operation, range[0] + ".." + range[1]);
+		}
 		String amount = string(value.getOrDefault("value", "0"), field + ".value");
 		validateVariable(name, operation, amount);
 		return new MobScript.VariableStep(name, operation, amount);
@@ -144,6 +177,84 @@ public final class MobScriptYaml {
 		String amount = string(value.getOrDefault("value", "1"), field + ".value");
 		validateVariable(variable, operation, amount);
 		return new MobScript.EventStep(expression, variable, operation, amount);
+	}
+	/** The bounds of a random variable value written as "min..max" (both included). */
+	public static long[] randomRange(String value) {
+		Matcher matcher = Pattern.compile("(-?[0-9]+)\\.\\.(-?[0-9]+)").matcher(value.trim());
+		if (!matcher.matches()) throw new IllegalArgumentException("A random variable needs whole numbers min and max");
+		long min = Long.parseLong(matcher.group(1)), max = Long.parseLong(matcher.group(2));
+		if (max < min) throw new IllegalArgumentException("Random max must not be below min");
+		return new long[] { min, max };
+	}
+	private MobScript.Step players(Map<String, Object> value, String field) {
+		String list = name(value.get("list"), field + ".list");
+		String action = String.valueOf(value.getOrDefault("action", "set"));
+		if (!List.of("set", "add", "remove", "keep", "take", "clear").contains(action))
+			throw new IllegalArgumentException(field + ".action must be set, add, remove, keep, take or clear");
+		String from = optionalName(value.get("from"), field + ".from");
+		if ((action.equals("remove") || action.equals("keep")) && from.isEmpty())
+			throw new IllegalArgumentException(field + ".from names the players to remove");
+		if (from.equals(list)) throw new IllegalArgumentException(field + ".from must name another list");
+		int count = integer(value.getOrDefault("count", 1), field + ".count");
+		if (count < 1) throw new IllegalArgumentException(field + ".count must be at least 1");
+		return new MobScript.PlayersStep(list, action, action.equals("clear") ? "" : from, count);
+	}
+	private MobScript.Step teleport(Map<String, Object> value, String field) {
+		Double yaw = value.containsKey("yaw") ? Double.valueOf(number(value.get("yaw"), field + ".yaw")) : null;
+		Double pitch = value.containsKey("pitch") ? Double.valueOf(number(value.get("pitch"), field + ".pitch")) : null;
+		return new MobScript.TeleportStep(String.valueOf(value.getOrDefault("player", "")),
+				position(map(value.get("location"), field + ".location"), field + ".location"), yaw, pitch);
+	}
+	private MobScript.Step setBlock(Map<String, Object> value, String field) {
+		return new MobScript.SetBlockStep(namespaced(value.get("block"), field + ".block"),
+				position(map(value.get("location"), field + ".location"), field + ".location"));
+	}
+	private MobScript.Step kill(Map<String, Object> value, String field) {
+		return new MobScript.KillStep(string(value.get("player"), field + ".player"));
+	}
+	private MobScript.Step boat(Map<String, Object> value, String field) {
+		String player = string(value.get("player"), field + ".player");
+		String action = String.valueOf(value.getOrDefault("action", "add"));
+		if (action.equals("remove")) return new MobScript.BoatStep(player, "remove", null, MobScript.BoatStep.DEFAULT_TYPE, null, false);
+		if (!action.equals("add")) throw new IllegalArgumentException(field + ".action must be add or remove");
+		Identifier type = value.containsKey("type") ? namespaced(value.get("type"), field + ".type") : MobScript.BoatStep.DEFAULT_TYPE;
+		Double yaw = value.containsKey("yaw") ? Double.valueOf(number(value.get("yaw"), field + ".yaw")) : null;
+		return new MobScript.BoatStep(player, "add", position(map(value.get("location"), field + ".location"), field + ".location"),
+				type, yaw, bool(value.get("locked"), false, field + ".locked"));
+	}
+	private static String scriptId(Object value, String field) {
+		String id = string(value, field);
+		if (!id.matches("[a-z0-9_-]+")) throw new IllegalArgumentException(field + " must be a script ID (lowercase letters, numbers, _ or -)");
+		return id;
+	}
+	private MobScript.Step runScript(Map<String, Object> value, String field) {
+		return new MobScript.RunScriptStep(scriptId(value.get("script"), field + ".script"),
+				bool(value.get("wait"), false, field + ".wait"));
+	}
+	private MobScript.Step stopScript(Map<String, Object> value, String field) {
+		return new MobScript.StopScriptStep(scriptId(value.get("script"), field + ".script"));
+	}
+	private MobScript.Step revivePoint(Map<String, Object> value, String field) {
+		String player = string(value.get("player"), field + ".player");
+		String action = String.valueOf(value.getOrDefault("action", "set"));
+		if (action.equals("clear")) return new MobScript.RevivePointStep(player, null);
+		if (!action.equals("set")) throw new IllegalArgumentException(field + ".action must be set or clear");
+		return new MobScript.RevivePointStep(player, position(map(value.get("location"), field + ".location"), field + ".location"));
+	}
+	private MobScript.Step shuffle(Map<String, Object> value, String field) {
+		int count = integer(value.get("count"), field + ".count");
+		if (count < 2 || count > 64) throw new IllegalArgumentException(field + ".count must be between 2 and 64");
+		return new MobScript.ShuffleStep(name(value.get("name"), field + ".name"), count);
+	}
+	private MobScript.Step sequence(Map<String, Object> value, String field) {
+		int length = integer(value.get("length"), field + ".length");
+		int options = integer(value.getOrDefault("options", 3), field + ".options");
+		int hits = integer(value.getOrDefault("hits", 3), field + ".hits");
+		if (length < 1 || length > 64) throw new IllegalArgumentException(field + ".length must be between 1 and 64");
+		if (options < 2 || options > 64) throw new IllegalArgumentException(field + ".options must be between 2 and 64");
+		if (hits < 1 || hits > length) throw new IllegalArgumentException(field + ".hits must be between 1 and length");
+		return new MobScript.SequenceStep(name(value.get("name"), field + ".name"), length, options,
+				name(value.get("answer"), field + ".answer"), hits);
 	}
 	private static void validateVariable(String name, String operation, String value) {
 		if (!name.matches("[a-z][a-z0-9_]*")) throw new IllegalArgumentException("Variable name must use lowercase letters, digits, or _");
@@ -250,6 +361,13 @@ public final class MobScriptYaml {
 		if (!(value instanceof Map<?, ?> body) || !body.containsKey("spawn")) return new MobScript.EncounterEndStep();
 		Map<String, Object> fields = map(value, field);
 		return new MobScript.EncounterEndStep(position(map(fields.get("spawn"), field + ".spawn"), field + ".spawn"));
+	}
+	private MobScript.Step encounterStart(Object value, String field) {
+		if (!(value instanceof Map<?, ?> body) || body.get("name") == null) return new MobScript.EncounterStartStep();
+		String name = String.valueOf(body.get("name")).trim();
+		if (name.length() > 48 || name.equals("-") || name.matches(".*[,;].*"))
+			throw new IllegalArgumentException(field + ".name must be at most 48 characters, without , or ;");
+		return new MobScript.EncounterStartStep(name);
 	}
 	private MobScript.Step finishInstance(Object value, String field) {
 		if (!(value instanceof Map<?, ?> body) || !body.containsKey("spawn")) return new MobScript.FinishInstanceStep();
@@ -590,6 +708,13 @@ public final class MobScriptYaml {
 			else if (step instanceof MobScript.LootPoolStep loot) steps.add(Map.of("loot", Map.of("lootpool_id", loot.lootPoolId().toString(), "player", loot.playerId())));
 			else if (step instanceof MobScript.SkillXpStep xp) steps.add(Map.of("skill_xp", Map.of("skill", xp.skill(), "amount", xp.amount(), "player", xp.playerId())));
 			else if (step instanceof MobScript.AchievementStep achievement) steps.add(Map.of("achievement", Map.of("achievement_id", achievement.achievementId().toString(), "player", achievement.playerId())));
+			else if (step instanceof MobScript.VariableStep variable && variable.operation().equals("random")) {
+				long[] range = randomRange(variable.value());
+				Map<String, Object> body = new LinkedHashMap<>();
+				body.put("name", variable.name()); body.put("operation", "random");
+				body.put("min", range[0]); body.put("max", range[1]);
+				steps.add(Map.of("variable", body));
+			}
 			else if (step instanceof MobScript.VariableStep variable) steps.add(Map.of("variable", Map.of("name", variable.name(), "operation", variable.operation(), "value", variable.value())));
 			else if (step instanceof MobScript.EventStep event) steps.add(Map.of("event", Map.of("condition", event.condition(), "variable", event.variable(), "operation", event.operation(), "value", event.value())));
 			else if (step instanceof MobScript.EventBoxStep box) {
@@ -679,10 +804,71 @@ public final class MobScriptYaml {
 							"action", effect.action(), "amplifier", effect.amplifier())));
 			else if (step instanceof MobScript.FinishInstanceStep finish) steps.add(Map.of("finish_instance",
 					finish.spawn() == null ? true : Map.of("spawn", position(finish.spawn().x(), finish.spawn().y(), finish.spawn().z()))));
-			else if (step instanceof MobScript.EncounterStartStep) steps.add(Map.of("encounter_start", true));
+			else if (step instanceof MobScript.EncounterStartStep start) steps.add(Map.of("encounter_start",
+					start.name().isEmpty() ? true : Map.of("name", start.name())));
 			else if (step instanceof MobScript.WipeStep) steps.add(Map.of("wipe", true));
 			else if (step instanceof MobScript.EncounterEndStep end) steps.add(Map.of("encounter_end", end.spawn() == null ? true
 					: Map.of("spawn", position(end.spawn().x(), end.spawn().y(), end.spawn().z()))));
+			else if (step instanceof MobScript.PlayersStep players) {
+				Map<String, Object> body = new LinkedHashMap<>();
+				body.put("list", players.list()); body.put("action", players.action());
+				if (!players.from().isEmpty()) body.put("from", players.from());
+				if (players.action().equals("take")) body.put("count", players.count());
+				steps.add(Map.of("players", body));
+			}
+			else if (step instanceof MobScript.TeleportStep teleport) {
+				Map<String, Object> body = new LinkedHashMap<>();
+				if (!teleport.playerId().isEmpty()) body.put("player", teleport.playerId());
+				body.put("location", position(teleport.location().x(), teleport.location().y(), teleport.location().z()));
+				if (teleport.yaw() != null) body.put("yaw", teleport.yaw());
+				if (teleport.pitch() != null) body.put("pitch", teleport.pitch());
+				steps.add(Map.of("teleport", body));
+			}
+			else if (step instanceof MobScript.SetBlockStep set) {
+				Map<String, Object> body = new LinkedHashMap<>();
+				body.put("block", set.block().toString());
+				body.put("location", position(set.location().x(), set.location().y(), set.location().z()));
+				steps.add(Map.of("set_block", body));
+			}
+			else if (step instanceof MobScript.KillStep kill) steps.add(Map.of("kill", Map.of("player", kill.playerId())));
+			else if (step instanceof MobScript.BoatStep boat) {
+				Map<String, Object> body = new LinkedHashMap<>();
+				body.put("player", boat.playerId());
+				if (boat.action().equals("remove")) body.put("action", "remove");
+				else {
+					body.put("location", position(boat.location().x(), boat.location().y(), boat.location().z()));
+					if (boat.yaw() != null) body.put("yaw", boat.yaw());
+					if (!boat.type().equals(MobScript.BoatStep.DEFAULT_TYPE)) body.put("type", boat.type().toString());
+					if (boat.locked()) body.put("locked", true);
+				}
+				steps.add(Map.of("boat", body));
+			}
+			else if (step instanceof MobScript.RunScriptStep runScript) {
+				Map<String, Object> body = new LinkedHashMap<>();
+				body.put("script", runScript.script());
+				if (runScript.waitForEnd()) body.put("wait", true);
+				steps.add(Map.of("run_script", body));
+			}
+			else if (step instanceof MobScript.StopScriptStep stop) steps.add(Map.of("stop_script", Map.of("script", stop.script())));
+			else if (step instanceof MobScript.RevivePointStep revive) {
+				Map<String, Object> body = new LinkedHashMap<>();
+				body.put("player", revive.playerId());
+				if (revive.location() == null) body.put("action", "clear");
+				else body.put("location", position(revive.location().x(), revive.location().y(), revive.location().z()));
+				steps.add(Map.of("revive_point", body));
+			}
+			else if (step instanceof MobScript.ShuffleStep shuffle) {
+				Map<String, Object> body = new LinkedHashMap<>();
+				body.put("name", shuffle.name()); body.put("count", shuffle.count());
+				steps.add(Map.of("shuffle", body));
+			}
+			else if (step instanceof MobScript.SequenceStep sequence) {
+				Map<String, Object> body = new LinkedHashMap<>();
+				body.put("name", sequence.name()); body.put("length", sequence.length());
+				body.put("options", sequence.options()); body.put("answer", sequence.answer());
+				body.put("hits", sequence.hits());
+				steps.add(Map.of("sequence", body));
+			}
 		}
 		root.put("steps", steps); return dumper.dumpToString(root);
 	}

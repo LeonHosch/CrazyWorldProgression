@@ -37,8 +37,9 @@ class RaidDownsTest {
         Vec3 inside = new Vec3(3, 66, 4);
         assertSame(inside, RaidDowns.leash(point, inside, 10.0));
         Vec3 clamped = RaidDowns.leash(point, new Vec3(0, 64, 30), 10.0);
-        assertEquals(10.0, clamped.distanceTo(point), 1e-9);
-        assertEquals(new Vec3(0, 64, 10), clamped);
+        assertEquals(8.5, clamped.distanceTo(point), 1e-9);
+        assertEquals(new Vec3(0, 64, 8.5), clamped);
+        assertSame(clamped, RaidDowns.leash(point, clamped, 10.0), "pulled back inside, so no teleport next tick");
     }
 
     @Test void onlyRaidsAndDungeonsWithoutKeepInventoryHaveStrictEncounters() {

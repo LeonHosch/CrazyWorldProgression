@@ -247,11 +247,20 @@ public final class RestrictionService {
     }
 
     // Reject block use, breaking, and ordinary adjacent placement within one block of a solid restriction box.
+    // Build mode may edit protected areas (BuildMode's own rules still decide where a builder may build).
     public static boolean protectsInteraction(ServerPlayer player, BlockPos position) {
+        if (ekuzo.crazyworldprogression.build.BuildMode.active(player)) return false;
         MinecraftServer server = player.level().getServer();
         RuntimeState runtime = runtime(server);
         Identifier dimension = player.level().dimension().identifier();
-        return RestrictionCollision.protectsBlock(dimension, position, runtime.interactionIndex());
+        return RestrictionCollision.protectsBlock(dimension, position, runtime.interactionIndex())
+                || AreaProtection.guarded(player.level(), position);
+    }
+
+    // The same block protection without a player, for explosions and fire.
+    public static boolean protectsBlock(net.minecraft.server.level.ServerLevel level, BlockPos position) {
+        RuntimeState runtime = runtime(level.getServer());
+        return RestrictionCollision.protectsBlock(level.dimension().identifier(), position, runtime.interactionIndex());
     }
 
     // Enforce both one-way boundary modes and retain the latest valid position on the permitted side.

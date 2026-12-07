@@ -25,7 +25,7 @@ public final class WorkshopHelperScreen extends Screen {
         List<String> categories = WorkshopHelperClient.categories();
         int rows = (categories.size() + 1) / 2;
         int left = width / 2 - COLUMN - 2;
-        int top = Math.max(28, height / 2 - (rows + 5) * ROW / 2);
+        int top = Math.max(28, height / 2 - (rows + 6) * ROW / 2);
         for (int index = 0; index < categories.size(); index++) {
             String category = categories.get(index);
             int x = left + index % 2 * (COLUMN + 4), y = top + index / 2 * ROW;
@@ -50,6 +50,15 @@ public final class WorkshopHelperScreen extends Screen {
         }).bounds(left + 2 * (third + 4), y, third, 20).build());
         y += ROW;
         int half = (COLUMN * 2 + 4 - 4) / 2;
+        for (String kind : List.of("scripts", "encounters")) {
+            Button filter = Button.builder(filterLabel(kind), ignored ->
+                    minecraft.gui.setScreen(new WorkshopHelperFilterScreen(this, kind)))
+                    .bounds(kind.equals("scripts") ? left : left + half + 4, y, half, 20).build();
+            filter.setTooltip(Tooltip.create(Component.translatable(KEY + "filter." + kind + ".tooltip")));
+            filter.active = !(kind.equals("scripts") ? WorkshopHelperClient.scripts() : WorkshopHelperClient.encounters()).isEmpty();
+            addRenderableWidget(filter);
+        }
+        y += ROW;
         Button move = Button.builder(moveLabel(), button -> {
             WorkshopHelperClient.setMoveMode(!WorkshopHelperClient.moveMode());
             rebuildWidgets();
@@ -87,6 +96,12 @@ public final class WorkshopHelperScreen extends Screen {
                 .append(Component.translatable(shown ? "options.on" : "options.off"));
     }
 
+    private static Component filterLabel(String kind) {
+        List<String> values = kind.equals("scripts") ? WorkshopHelperClient.scripts() : WorkshopHelperClient.encounters();
+        long shown = values.stream().filter(value -> WorkshopHelperClient.filterShown(kind, value)).count();
+        return Component.translatable(KEY + "filter." + kind).append(" (" + shown + "/" + values.size() + ")");
+    }
+
     private static Component moveLabel() {
         return Component.translatable(KEY + "move").append(": ")
                 .append(Component.translatable(WorkshopHelperClient.moveMode() ? "options.on" : "options.off"));
@@ -101,7 +116,7 @@ public final class WorkshopHelperScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         int rows = (WorkshopHelperClient.categories().size() + 1) / 2;
-        int top = Math.max(28, height / 2 - (rows + 5) * ROW / 2);
+        int top = Math.max(28, height / 2 - (rows + 6) * ROW / 2);
         graphics.centeredText(font, title, width / 2, top - 22, 0xFFFFFFFF);
         graphics.centeredText(font, Component.translatable(KEY + "hint", WorkshopHelperClient.helpers().size()),
                 width / 2, top - 11, 0xFFA8B0C0);

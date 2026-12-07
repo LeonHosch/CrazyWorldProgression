@@ -59,13 +59,26 @@ public final class AdminPanelRegistry {
 
     /** Complete generic page rendered by CWP, including navigation, information, and controls. */
     public record AdminPage(String id, String title, String subtitle, List<AdminTab> tabs,
-                            List<AdminEntry> entries, PageLayout layout, String autoAction) {
+                            List<AdminEntry> entries, PageLayout layout, String autoAction,
+                            List<EditorTab> editorTabs) {
         // Freeze extension-owned collections before they cross the network boundary.
         public AdminPage {
             tabs = List.copyOf(tabs);
             entries = List.copyOf(entries);
             if (layout == null) layout = PageLayout.STANDARD;
             if (autoAction == null) autoAction = "";
+            editorTabs = editorTabs == null ? List.of() : List.copyOf(editorTabs);
+        }
+
+        // Pages without a hand-placed editor layout (see EditorTab).
+        public AdminPage(String id, String title, String subtitle, List<AdminTab> tabs, List<AdminEntry> entries,
+                         PageLayout layout, String autoAction) {
+            this(id, title, subtitle, tabs, entries, layout, autoAction, List.of());
+        }
+
+        /** This page with a hand-placed editor layout: tabs whose cards sit on the editor grid. */
+        public AdminPage withEditorTabs(EditorTab... editorTabs) {
+            return new AdminPage(id, title, subtitle, tabs, entries, layout, autoAction, List.of(editorTabs));
         }
 
         // Preserve the original page constructor for existing admin-module integrations.
@@ -78,6 +91,53 @@ public final class AdminPanelRegistry {
                          PageLayout layout) {
             this(id, title, subtitle, tabs, entries, layout, "");
         }
+    }
+
+    /**
+     * One tab of an EDITOR page. Its cards are placed by hand on the editor grid: {@link #EDITOR_COLUMNS} equal
+     * columns across the content area and {@link #EDITOR_ROWS} rows of {@link #EDITOR_ROW_UNIT} design units
+     * (the whole grid fits the panel without scrolling). The label may carry a count, such as "Locations (3)".
+     */
+    public record EditorTab(String id, String label, List<EditorCard> cards) {
+        public EditorTab {
+            if (id == null || id.isBlank() || label == null) throw new IllegalArgumentException("Invalid editor tab");
+            cards = cards == null ? List.of() : List.copyOf(cards);
+        }
+
+        public static EditorTab of(String id, String label, EditorCard... cards) {
+            return new EditorTab(id, label, List.of(cards));
+        }
+    }
+
+    public static final int EDITOR_COLUMNS = 6;
+    public static final int EDITOR_ROWS = 20;
+    /** Height of one grid row in design units; a card's height is rowSpan rows minus the gap between cards. */
+    public static final int EDITOR_ROW_UNIT = 20;
+
+    /**
+     * A card on the editor grid. It shows every entry of the page whose section equals {@code section}, top to
+     * bottom; content that doesn't fit scrolls inside the card.
+     */
+    public record EditorCard(String section, int column, int row, int columnSpan, int rowSpan) {
+        public EditorCard {
+            if (section == null || column < 0 || row < 0 || columnSpan < 1 || rowSpan < 1
+                    || column + columnSpan > EDITOR_COLUMNS || row + rowSpan > EDITOR_ROWS)
+                throw new IllegalArgumentException("Editor card outside the grid: " + section);
+        }
+
+        public static EditorCard at(String section, int column, int row, int columnSpan, int rowSpan) {
+            return new EditorCard(section, column, row, columnSpan, rowSpan);
+        }
+    }
+
+    /** Shorthand for {@link EditorTab#of}. */
+    public static EditorTab tab(String id, String label, EditorCard... cards) {
+        return EditorTab.of(id, label, cards);
+    }
+
+    /** Shorthand for {@link EditorCard#at}: the card of {@code section} at column, row, width and height in cells. */
+    public static EditorCard card(String section, int column, int row, int columnSpan, int rowSpan) {
+        return EditorCard.at(section, column, row, columnSpan, rowSpan);
     }
 
     /** Optional layout hints interpreted by CWP without coupling extensions to client classes. */
@@ -93,8 +153,11 @@ public final class AdminPanelRegistry {
     public static final String BUILD = "build";
     public static final String LOGS = "logs";
 
-    /** One page in the panel's navigation; workspace is MODERATE, BUILD or LOGS. */
-    public record AdminTab(String id, String label, String workspace) {
+    /**
+     * One page in the panel's navigation; workspace is MODERATE, BUILD or LOGS. group is the heading the page is
+     * listed under in the sidebar (blank: the module's name).
+     */
+    public record AdminTab(String id, String label, String workspace, String group) {
         /**
          * Labels looked up each time the panel is built, by tab ID. Kept outside the record because tabs are sent
          * to the client as JSON, which cannot carry a Supplier.
@@ -104,17 +167,29 @@ public final class AdminPanelRegistry {
 
         public AdminTab {
             if (workspace == null || workspace.isBlank()) workspace = BUILD;
+            if (group == null) group = "";
+        }
+
+        // Tabs registered without a sidebar group are listed under their module's name.
+        public AdminTab(String id, String label, String workspace) {
+            this(id, label, workspace, "");
         }
 
         // Tabs registered without a workspace go to Build.
         public AdminTab(String id, String label) {
-            this(id, label, BUILD);
+            this(id, label, BUILD, "");
         }
 
         /** A tab whose label is looked up each time the panel is built, for names a content mod can change. */
         public static AdminTab dynamic(String id, java.util.function.Supplier<String> label, String workspace) {
+            return dynamic(id, label, workspace, "");
+        }
+
+        /** A dynamic tab listed under the given sidebar group. */
+        public static AdminTab dynamic(String id, java.util.function.Supplier<String> label, String workspace,
+                                       String group) {
             DYNAMIC_LABELS.put(id, label);
-            return new AdminTab(id, label.get(), workspace);
+            return new AdminTab(id, label.get(), workspace, group);
         }
 
         @Override
@@ -266,6 +341,17 @@ public final class AdminPanelRegistry {
             return new ActionResult(message, false, targetPage, true);
         }
 
+        /** The page this result sends the player to while they pick something in the world (see pickInWorld). */
+        public static final String IN_WORLD = "@world";
+
+        /**
+         * Closes the panel so the player can select an area in the world; once the selection is complete the panel
+         * reopens on the same page.
+         */
+        public static ActionResult pickInWorld(String message) {
+            return new ActionResult(message, false, IN_WORLD, true);
+        }
+
         // Acknowledge a high-frequency automatic field patch without rebuilding the client's open form.
         public static ActionResult silentSuccess() {
             return new ActionResult("", false, "", false);
@@ -290,6 +376,33 @@ public final class AdminPanelRegistry {
     public interface PageProvider {
         // Build the requested page, falling back to the module default when appropriate.
         AdminPage create(ServerPlayer player, String pageId);
+    }
+
+    private static final Map<Identifier, BuilderGate> BUILDER_GATES = new LinkedHashMap<>();
+
+    /**
+     * Lets builders who aren't admins use this module's Build pages. Modules without a gate stay admin-only. The
+     * gate decides per page and per action; the panel hides tabs, buttons and cards a builder may not use.
+     */
+    public static synchronized void registerBuilderGate(Identifier moduleId, BuilderGate gate) {
+        if (moduleId == null || gate == null || BUILDER_GATES.putIfAbsent(moduleId, gate) != null)
+            throw new IllegalArgumentException("Invalid or duplicate builder gate for " + moduleId);
+    }
+
+    public static synchronized BuilderGate builderGate(Identifier moduleId) {
+        return BUILDER_GATES.get(moduleId);
+    }
+
+    /** What builders who aren't admins may do in one module. Every method returns null to allow, or the reason. */
+    public interface BuilderGate {
+        /** Whether the builder may open this page. */
+        String page(ServerPlayer player, String pageId);
+
+        /** Whether the builder may run this action on this page (values are empty when the panel only asks). */
+        String action(ServerPlayer player, String pageId, String actionId, Map<String, String> values);
+
+        /** Called before every action of anyone (admins too); the returned task runs after it, e.g. to note creators. */
+        default Runnable around(ServerPlayer player, String pageId, String actionId) { return () -> { }; }
     }
 
     /** Executes an opaque action owned by the module that published it. */

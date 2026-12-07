@@ -15,6 +15,8 @@ import java.util.Map;
 
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.GOOD;
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.NORMAL;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.card;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.tab;
 
 /**
  * Cooking recipes in the Moderate workspace: the recipes of both stations, a create page, and one page per recipe
@@ -82,9 +84,11 @@ final class AdminCookingEditor {
         String base = recipe.id().toString();
         rows.add(new AdminPanelRegistry.AdminEntry(recipe.count() + "× " + itemName(recipe.output()),
                 recipe.station().label() + (recipe.station() == CookingData.Station.STEW ? " · uses a bowl" : " · uses coal"),
-                NORMAL, List.of(), List.of(AdminPanelRegistry.AdminAction.navigate("Back", ROOT)), "Recipe",
+                NORMAL, List.of(), List.of(), "Recipe",
                 new AdminPanelRegistry.EntryPreview("item", recipe.output().toString(), 0)));
-        rows.add(AdminPanelRegistry.AdminEntry.editor("Settings", "Dish and level",
+        rows.add(AdminPanelRegistry.AdminEntry.editor("Actions", "Back", "", List.of(),
+                List.of(AdminPanelRegistry.AdminAction.navigate("Back", ROOT))));
+        rows.add(AdminPanelRegistry.AdminEntry.editor("Dish and level", "Dish and level",
                 "Players below the cooking level cannot cook this.",
                 List.of(field("station", "Station", "stew", recipe.station().key(), STATIONS),
                         field("output", "Dish (type to search)", "", recipe.output().toString(), itemIds()),
@@ -106,7 +110,9 @@ final class AdminCookingEditor {
                 List.of(new AdminPanelRegistry.AdminAction("cooking.ingredient_add|" + base, "Add", false))));
         return new AdminPanelRegistry.AdminPage(RECIPE + base, itemName(recipe.output()),
                 recipe.id() + " · " + recipe.station().label() + " · cooking " + ekuzo.crazyworldprogression.skills.Proficiency.name(recipe.level()), tabs, rows,
-                AdminPanelRegistry.PageLayout.EDITOR);
+                AdminPanelRegistry.PageLayout.EDITOR).withEditorTabs(
+                tab("general", "General", card("Recipe", 0, 0, 2, 5), card("Dish and level", 2, 0, 4, 5),
+                        card(section, 0, 5, 6, 12)));
     }
 
     static AdminPanelRegistry.ActionResult action(ServerPlayer player, String actionId, Map<String, String> values) {

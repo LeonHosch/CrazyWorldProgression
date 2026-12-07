@@ -101,7 +101,9 @@ public class CrazyWorldProgression implements ModInitializer {
 			ekuzo.crazyworldprogression.smithing.ChestQuality.initialize();
 			ekuzo.crazyworldprogression.storage.StorageNetworking.initialize();
 		}
-		ekuzo.crazyworldprogression.creative.CreativeAccess.initialize();
+		ekuzo.crazyworldprogression.build.BuildMode.initialize();
+		ekuzo.crazyworldprogression.creative.TestKits.initialize();
+		ekuzo.crazyworldprogression.currency.SandboxWallets.initialize();
 		if (CwpModule.FLETCHING.enabled()) ekuzo.crazyworldprogression.fletching.Fletching.initialize();
 		if (CwpModule.AMMO.enabled()) ekuzo.crazyworldprogression.ammo.AmmoPouch.initialize();
 		if (CwpModule.SOCIAL.enabled()) ekuzo.crazyworldprogression.social.Social.initialize();
@@ -154,6 +156,7 @@ public class CrazyWorldProgression implements ModInitializer {
 			if (CwpModule.SKILL_TREES.enabled()) SkillTreeCommands.register(dispatcher);
 			if (CwpModule.PORTALS.enabled()) {
 				PortalCommands.registerPlayer(dispatcher);
+				ekuzo.crazyworldprogression.build.BuildCommands.register(dispatcher);
 				ekuzo.crazyworldprogression.command.PartyCommands.register(dispatcher);
 			}
 			if (CwpModule.POSTMASTER.enabled()) PostmasterCommands.register(dispatcher);

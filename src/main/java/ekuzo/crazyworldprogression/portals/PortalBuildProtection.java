@@ -77,13 +77,15 @@ public final class PortalBuildProtection {
     }
 
     /**
-     * Spawn eggs (also on spawners) only work for administrators in creative mode, everywhere. Dispensers are not
-     * affected.
+     * Spawn eggs (also on spawners) only work for administrators in creative mode, everywhere, and for builders in
+     * build mode where they may build. Dispensers are not affected.
      */
     static boolean spawnEggBlocked(ServerPlayer player, Item item) {
         if (!(item instanceof net.minecraft.world.item.SpawnEggItem)) return false;
         if (player.isCreative() && player.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN))
             return false;
+        if (ekuzo.crazyworldprogression.build.BuildMode.active(player)
+                && ekuzo.crazyworldprogression.build.BuildAccess.canEditHere(player)) return false;
         player.sendOverlayMessage(net.minecraft.network.chat.Component.literal("Spawn eggs are disabled."));
         return true;
     }

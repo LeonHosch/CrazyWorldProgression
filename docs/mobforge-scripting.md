@@ -48,6 +48,9 @@ Use conditions in `if`, `while`, `wait`, and `event`. Combine them with `and`, `
 | `blocks(box, block)` | `blocks("core", "minecraft:ancient_debris") > 0` | How many blocks of that type are in an event box (at most 65,536 blocks big). |
 | `elapsed()` | `elapsed() < 1800` | Seconds since this script run started. |
 | `alive(tag)` | `alive("guards") < 14` | How many mobs with this tag are alive (mobs in unloaded chunks count as alive). |
+| `count(list)` | `count("hell") >= 1` | How many players a player list holds. |
+| `standing(list)` | `standing("riders") >= 1` | How many players of a list are in this world, alive and not down (spectating). |
+| `running(script)` | `running("ice_hell_1")` | True while a run of that script is active in this world (see `run_script`). |
 
 `players_in(name)` also works for an `area`: it counts the players inside it right now.
 
@@ -79,7 +82,7 @@ All IDs that refer to registered content use their full namespace, such as `cwp:
 | `sound` | `sound(sound_id="minecraft:entity.experience_orb.pickup", location={"x":0,"y":65,"z":0})` | Play a sound effect at the location. Leave out `location` to play it to every player in the script's world at full volume, following them as they move, for example encounter music: `sound(sound_id="minecraft:music_disc.pigstep")`. The sound ID must be registered by the game or a mod. |
 | `sound_stop` | `sound_stop(sound_id="minecraft:music_disc.pigstep")` | Stop a sound that scripts played in this world, for every player in it. `sound_stop()` stops all of them. Wipes, `encounter_end()` and the end of a raid instance also stop every script sound. |
 | `effect` | `effect(effect_id="minecraft:speed", player_id="entered", action="apply", amplifier=0)` | Apply an infinite effect to every player ID stored in `entered`. Omit `player_id` to target every player in the instance. Amplifier 0 is level I; the effect ID names the effect, not its level. Use `action="remove"` to remove that effect from the same targets. A literal player UUID also works. |
-| `encounter_start` | `encounter_start()` | Begin raid encounter restrictions; each player has one revive to use. First clears everything the script manages (see below). |
+| `encounter_start` | `encounter_start(name="crystal")` | Begin raid encounter restrictions; each player has one revive to use. First clears everything the script manages (see below). The optional `name` (up to 48 characters, no `,` or `;`) groups the encounter's steps in the workshop helper filters. |
 | `encounter_end` | `encounter_end(spawn={"x":-15,"y":64,"z":-10})` | Finish the raid encounter, reset revive and once-per-attempt entry state, and save a checkpoint for everyone inside. First clears everything the script manages (see below). The optional `spawn` becomes the rally, respawn and rejoin point, and is where a run resumed from this checkpoint starts. Outside an encounter, ordinary respawning is available. |
 | `wipe` | `wipe()` | Fail the encounter, for example on an enrage timer. Everyone still standing is downed in place as a spectator (they do not die, so nothing drops) and an "Encounter failed" banner shows. After 5 seconds the encounter resets like a normal wipe. If `encounter_end()` runs within those 5 seconds, the reset is cancelled, everyone is brought back at the new spawn, and a "Cleared in the clutch!" banner shows. Operators can test it with `/cwp wipe` inside a raid. |
 | `redstone_sensor` | `redstone_sensor(name="lever", position={"x":10,"y":64,"z":5})` | Legacy named redstone check; existing scripts still load. Use `powered(x, y, z)` for new scripts. |
@@ -95,6 +98,18 @@ All IDs that refer to registered content use their full namespace, such as `cwp:
 | `aura` | `aura(name="heat", effect_id="echelon-core:unbearable_heat", center={"x":0,"y":64,"z":0}, radius=9, interval="2s", max_stacks=5, duration="3s")` | A stacking effect: every `interval`, players within `radius` get one level more (up to `max_stacks`), each level lasting `duration`. It runs until `aura(name="heat", action="remove")` or the end of the run. Creative and spectator players are left out. |
 | `message` | `message(text="Get away from the star!", player="present", style="title", color="dark_purple")` | Show text as `chat`, `actionbar` or `title` to a player list, or everyone in the world. `color` is a Minecraft colour name. |
 | `mob_despawn` | `mob_despawn(mob="guards")` | Remove every living mob with this tag, with a puff of smoke. |
+| `variable` (random) | `variable(name="pick", operation="random", min=1, max=3)` | Set the variable to a random whole number from `min` (default 1) to `max`, both included. |
+| `variable` (copy) | `variable(name="next", operation="copy", value="route_2")` | Set the variable to the current value of another variable. |
+| `players` | `players(list="hell", action="take", from="pool", count=1)` | Change a player list. `action="set"` (default) makes it a copy of `from`; `add` adds `from`'s players; `remove` takes `from`'s players off it; `keep` keeps only the players also in `from`; `take` moves `count` (default 1) random players from `from` that are not on it yet, off `from` when it is a list; `clear` empties it. Without `from`, the source is everyone in the script's world who is not a spectator. Any command with `player=` can use the list. |
+| `teleport` | `teleport(player="hell", location={"x":0,"y":64,"z":0}, yaw=90)` | Move the players of a list (everyone in the world without `player`; spectators stay). A player riding a boat or other vehicle takes it, and everyone on it, along. `yaw` (0 south, 90 west, 180 north, -90 east) and `pitch` are optional. |
+| `set_block` | `set_block(block="minecraft:sculk", location={"x":0,"y":64,"z":0})` | Place one block (its default state). `minecraft:air` removes the block there. |
+| `kill` | `kill(player="hell")` | Kill the players of a list. In raids and dungeons they go down instead (see below). Creative and spectator players are left alone. |
+| `boat` | `boat(player="team_a", location={"x":0,"y":64,"z":0}, yaw=90, locked=true)` | Spawn a boat at the location and seat the list's players on it, the first one steering (a boat seats two). `type` takes another vehicle entity ID (default `minecraft:oak_boat`). With `locked=true` a rider who gets off within 8 blocks is put back on. A new `boat` for a player replaces their old one; `boat(player="team_a", action="remove")` removes it. A boat is removed once none of its riders is on it, online, or standing any more, and with everything else the script manages at `encounter_start()`, `encounter_end()` and wipes. |
+| `run_script` | `run_script(script="ice_hell_1", wait=true)` | Start another script in the same world or pocket instance, moved like this one. It runs at the same time and **shares this run's variables and player lists**, so it can read the plan and report back. With `wait=true` this script continues once it has finished. Do not use `encounter_start()`, `encounter_end()` or `finish_instance()` in started scripts; leave encounter boundaries to the pocket's own script. Started scripts stop on a wipe like the rest, and are not started by themselves when the pocket opens (do not also attach them to the pocket). |
+| `stop_script` | `stop_script(script="ice_hell_1")` | Stop every run of that script in this world. |
+| `revive_point` | `revive_point(player="riders", location={"x":0,"y":64,"z":0})` | In raids and dungeons, the list's players go down at this point (where teammates can revive them) instead of where they fell. `revive_point(player="riders", action="clear")` returns to the normal rules; `encounter_start()`, `encounter_end()` and wipes clear it too. Going down again within 5 seconds of a revive still uses the checkpoint spawn. |
+| `shuffle` | `shuffle(name="route", count=3)` | Set `route_1` to `route_3` to the numbers 1 to 3 in random order. |
+| `sequence` | `sequence(name="gate", length=8, options=3, answer="answer", hits=3)` | Set `gate_1` to `gate_8` to numbers from 1 to `options` (default 3) so that the number held by variable `answer` is the first to appear `hits` (default 3) times; before that, every other number appears fewer times. Values after the deciding one are random. Use it for callouts that are decided in advance. |
 
 `mob_spawn` with `mob_id=` also takes:
 
@@ -107,6 +122,25 @@ All IDs that refer to registered content use their full namespace, such as `cwp:
 Scripts can also run outside pocket instances, for example placed in the overworld by a content mod's event (Echelon's Fallen Star). There, `loot()` needs `player=` (an area's player list).
 
 The keys inside `ai={...}` use the existing MobForge AI fields: `mode`, `combat`, `target` (a position), `arrival_radius`, `player`, `range`, and any template-specific AI settings. `template_default` means omit `ai` entirely.
+
+## Scripts running side by side
+
+One script runs one step after another. When several things must happen at the same time, for example three players each riding their own course, let the pocket's script decide everything up front and start one small script per course with `run_script`. They share the variables and player lists of the script that started them, so the course scripts read their plan (who rides, which exit is right) and report back (for example `variable(name="hell_done", value="1")`), and the main script waits with `wait(condition="var(\"hell_done\") == 1 or not running(\"ice_hell_1\")", timeout="10m")`. Choose distinct variable names for each course. Because only the main script picks destinations, two course scripts cannot send players to the same place.
+
+```python
+script crystal_round
+
+players(list="pool", action="set")
+players(list="rider_a", action="take", from="pool")
+players(list="rider_b", action="take", from="pool")
+shuffle(name="start", count=3)             # start_1..start_3: each rider's first dimension
+variable(name="answer_a", operation="random", min=1, max=3)
+sequence(name="gate_a", length=8, answer="answer_a")
+if var("start_1") == 1:
+    teleport(player="rider_a", location={"x":100,"y":64,"z":0})
+    boat(player="rider_a", location={"x":100,"y":64,"z":0}, locked=true)
+    run_script(script="ice_hell_1")
+```
 
 ## Raid example
 
@@ -167,6 +201,22 @@ Existing `.yml` and `.yaml` scripts still load. Saving one from the in-game edit
 ## In-game editor
 
 The in-game MobForge script editor shows the script's `.mfs` text in a multiline editor. Tab completes a command or condition together with its required inputs and selects the first one, so typing replaces it. Inside a call, Tab selects the next input (or the next coordinate inside a position), typing the start of an input name and pressing Tab adds that input, and Tab on an empty input adds the next missing required one. Otherwise Tab inserts four spaces. While Tab would insert something, the insertion shows as faded text after the cursor. Inside a quoted ID such as `sound_id`, `effect_id`, `particle_id`, `item`, `template`, `mob_id`, `ability`, `lootpool_id`, `build_id`, `portal`, `currency`, `achievement_id` or `loot_table`, a list of matching IDs opens as you type; it also finds near matches, so `explosion` finds `entity.generic.explode`. Tag, event box and variable inputs suggest the names the script already uses. Up and Down pick, Tab or Enter accepts, Escape closes the list. The panel right of the editor shows the inputs of the command or condition at the cursor: required ones (marked when missing; alternatives such as `template` or `mob_id` are grouped as "one of these"), optional ones, and an example. Saving preserves comments and formatting. To save a copy, change the ID in the first line before saving; the original stays as it is. The server checks administrator permission, the script ID, and every step before writing. The in-game editor accepts up to 65,536 characters; larger files can still be edited directly on the server.
+
+Line numbers left of the editor are the file's line numbers, so they match the line in a load error. A block line that ends in `:` (`if`, `else:`, `while`) shows an arrow next to its number: click it to fold the block's indented body, and click again to unfold it. A folded header shows how many lines it hides. Folding only changes what you see: saving always writes the whole script, folded lines included. Deleting a folded header line deletes its hidden body too. Folds are kept while you stay in the editor and reset when you open a script again.
+
+The editor colors the source: commands, conditions, input names, strings, numbers, comments and keywords (`if`, `while`, `else`, `and`, `or`, `not`, `true`, `false`) each have their own color, and thin guides mark each indentation level. The client checks the script a moment after you stop typing, the same way the server loads it. A problem shows in red above the editor, with a red line number and an underline on its line (or on the folded block that hides it). IDs such as sounds or templates are still only checked by the server when you save.
+
+| Keys | What they do |
+| --- | --- |
+| Enter | New line with the same indentation, one level deeper after a line ending in `:` |
+| Tab / Shift+Tab | Tab completes as described above. With several lines selected it indents them; Shift+Tab removes one level from the current or selected lines |
+| Ctrl+K, then C | Comment out the current or selected lines (`# ` at their smallest indentation) |
+| Ctrl+K, then U | Uncomment the current or selected lines |
+| Ctrl+K, then 0 / J | Fold all outermost blocks / unfold everything |
+| Ctrl+F | Find. Matches are highlighted; Enter jumps to the next, Shift+Enter to the previous, Escape closes. Text inside folded blocks is found by unfolding them |
+| Ctrl+G | Go to a file line number, unfolding the block it is in |
+| Ctrl+P | Insert the position of the block you look at (up to 64 blocks away) as `{"x":..,"y":..,"z":..}`. Inside an existing position it replaces it. Ctrl+Shift+P uses the block you stand in |
+| Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | Undo / redo. Typing is grouped into steps; undo history is kept while the admin panel stays open |
 
 ## Renamed steps
 

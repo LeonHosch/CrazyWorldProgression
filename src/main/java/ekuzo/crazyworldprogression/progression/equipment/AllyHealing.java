@@ -39,13 +39,15 @@ public final class AllyHealing {
                         healer.getAttackStrengthScale(0.5F) > CHARGED));
             return InteractionResult.PASS;
         });
-        // Party PvP off: members cannot hurt each other, but hits from members who heal allies still land.
+        // Party PvP off: members cannot hurt each other, but hits from members who heal allies still land. Only
+        // melee and projectile hits are turned into heals (see apply), so only those may pass: TNT and other
+        // damage the healer merely caused would otherwise go through unchanged and could kill party members.
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             if (!(entity instanceof ServerPlayer target) || !(source.getEntity() instanceof ServerPlayer attacker)
                     || attacker == target) return true;
             PartyBook.Party party = Parties.book(target.level().getServer()).partyOf(attacker.getUUID());
             if (party == null || party.pvp() || !party.members().contains(target.getUUID())) return true;
-            return SkillStatRegistry.getTotal(attacker, STAT) > 0;
+            return SkillStatRegistry.getTotal(attacker, STAT) > 0 && healsAs(attacker, source);
         });
     }
 
@@ -76,6 +78,11 @@ public final class AllyHealing {
                     target.getZ(), Math.max(1, Math.round(heal / 2)), 0.3, 0.2, 0.3, 0);
         }
         return 0;
+    }
+
+    /** Whether {@code source} is a hit that {@link #apply} turns into a heal: the healer's own melee or a projectile. */
+    private static boolean healsAs(ServerPlayer healer, DamageSource source) {
+        return source.getDirectEntity() == healer || source.getDirectEntity() instanceof Projectile;
     }
 
     static boolean allies(ServerPlayer first, ServerPlayer second) {

@@ -8,7 +8,7 @@ import java.util.List;
 public record MobScript(String id, List<Step> steps) {
 	public MobScript { steps = steps == null ? List.of() : List.copyOf(steps); }
 
-	public sealed interface Step permits SpawnStep, SpawnMobsStep, WaitDurationStep, SpawnEntityStep, WaitUntilStep, MobCastStep, SetPhaseStep, TriggerStep, RewardCurrencyStep, RewardItemStep, RewardLootStep, LootPoolStep, SkillXpStep, AchievementStep, VariableStep, EventStep, EventBoxStep, RedstoneStep, IfStep, ElseStep, EndIfStep, LoopStep, EndLoopStep, PortalLocationStep, BuildingStep, ParticleStep, ExplosionStep, SoundStep, StopSoundStep, DistancesStep, EffectStep, EncounterStartStep, EncounterEndStep, FinishInstanceStep, WipeStep, AreaStep, ReplaceBlocksStep, AuraStep, MessageStep, DespawnStep, MobHideStep { }
+	public sealed interface Step permits SpawnStep, SpawnMobsStep, WaitDurationStep, SpawnEntityStep, WaitUntilStep, MobCastStep, SetPhaseStep, TriggerStep, RewardCurrencyStep, RewardItemStep, RewardLootStep, LootPoolStep, SkillXpStep, AchievementStep, VariableStep, EventStep, EventBoxStep, RedstoneStep, IfStep, ElseStep, EndIfStep, LoopStep, EndLoopStep, PortalLocationStep, BuildingStep, ParticleStep, ExplosionStep, SoundStep, StopSoundStep, DistancesStep, EffectStep, EncounterStartStep, EncounterEndStep, FinishInstanceStep, WipeStep, AreaStep, ReplaceBlocksStep, AuraStep, MessageStep, DespawnStep, MobHideStep, PlayersStep, TeleportStep, SetBlockStep, KillStep, BoatStep, RunScriptStep, StopScriptStep, ShuffleStep, SequenceStep, RevivePointStep { }
 	public record Position(double x, double y, double z) { }
 	public record Offset(double x, double y, double z) {
 		public static final Offset NONE = new Offset(0, 0, 0);
@@ -143,7 +143,11 @@ public record MobScript(String id, List<Step> steps) {
 	public record FinishInstanceStep(Position spawn) implements Step {
 		public FinishInstanceStep() { this(null); }
 	}
-	public record EncounterStartStep() implements Step { }
+	/** Begins an encounter; the optional name groups its steps (for example in the workshop helper filters). */
+	public record EncounterStartStep(String name) implements Step {
+		public EncounterStartStep { if (name == null) name = ""; }
+		public EncounterStartStep() { this(""); }
+	}
 	/** Fail the encounter: everyone is downed, and after 5 seconds the encounter resets unless it ends first. */
 	public record WipeStep() implements Step { }
 	/**
@@ -215,4 +219,49 @@ public record MobScript(String id, List<Step> steps) {
 	 * with the health it had.
 	 */
 	public record MobHideStep(String tag, boolean hidden, Position location) implements Step { }
+	/**
+	 * Player list operations (script step "players"). {@code from} names another list; blank means every player in
+	 * the script's world who is not a spectator. Actions: "set" replaces the list with {@code from}, "add" adds them,
+	 * "remove" takes {@code from}'s players off the list, "take" moves {@code count} random players from
+	 * {@code from} into the list (off {@code from} when it is a list), "clear" empties it.
+	 */
+	public record PlayersStep(String list, String action, String from, int count) implements Step { }
+	/**
+	 * Moves the players of a list to {@code location}. A player riding a vehicle takes it (and everyone on it) along.
+	 * {@code yaw} and {@code pitch} null keep where the player looks.
+	 */
+	public record TeleportStep(String playerId, Position location, Double yaw, Double pitch) implements Step { }
+	/** Places one block (its default state) at {@code location}; minecraft:air removes what is there. */
+	public record SetBlockStep(Identifier block, Position location) implements Step { }
+	/** Kills the players of a list (in raids and dungeons they go down instead of dying). */
+	public record KillStep(String playerId) implements Step { }
+	/**
+	 * Action "add" spawns a vehicle of {@code type} at {@code location} and seats the list's players on it (the first
+	 * steers; a boat seats two). {@code locked} puts a rider who gets off back on while the vehicle exists. Action
+	 * "remove" removes the vehicles this run made for the list's players.
+	 */
+	public record BoatStep(String playerId, String action, Position location, Identifier type, Double yaw,
+	                       boolean locked) implements Step {
+		public static final Identifier DEFAULT_TYPE = Identifier.parse("minecraft:oak_boat");
+	}
+	/**
+	 * Starts another script in the same world (and pocket instance, moved the same way). It shares this run's
+	 * variables and player lists. With {@code waitForEnd} this run continues once it has finished.
+	 */
+	public record RunScriptStep(String script, boolean waitForEnd) implements Step { }
+	/** Stops every run of the script in this run's world. */
+	public record StopScriptStep(String script) implements Step { }
+	/** Sets variables {@code name_1} to {@code name_<count>} to the numbers 1 to count in random order. */
+	public record ShuffleStep(String name, int count) implements Step { }
+	/**
+	 * Sets variables {@code name_1} to {@code name_<length>} to numbers from 1 to {@code options} such that the
+	 * number held by variable {@code answer} is the first to appear {@code hits} times; before that every other
+	 * number appears fewer than {@code hits} times. After it the values are random.
+	 */
+	/**
+	 * In raids and dungeons the list's players go down at {@code location} (where teammates can revive them) instead
+	 * of where they fell, until cleared ({@code location} null) or the encounter starts, ends or wipes.
+	 */
+	public record RevivePointStep(String playerId, Position location) implements Step { }
+	public record SequenceStep(String name, int length, int options, String answer, int hits) implements Step { }
 }

@@ -24,6 +24,13 @@ public final class ScriptCondition {
     private static final Pattern BLOCKS = Pattern.compile("blocks\\(\\s*['\"]([a-z][a-z0-9_]*)['\"]\\s*,\\s*['\"]([a-z0-9_.-]+:[a-z0-9_./-]+)['\"]\\s*\\)(?:\\s*(<=|>=|==|!=|<|>)\\s*(-?[0-9]+))?");
     /** elapsed() is the number of seconds since the script run started. */
     private static final Pattern ELAPSED = Pattern.compile("elapsed\\(\\s*\\)\\s*(<=|>=|==|!=|<|>)\\s*([0-9]+)");
+    /**
+     * count("hell") is how many players a player list holds; standing("hell") how many of them are in this world,
+     * alive and not down or spectating.
+     */
+    private static final Pattern COUNT = Pattern.compile("(count|standing)\\(\\s*['\"]([a-z][a-z0-9_]*)['\"]\\s*\\)(?:\\s*(<=|>=|==|!=|<|>)\\s*(-?[0-9]+))?");
+    /** running("ice_hell_1") is true while a run of that script is active in this world. */
+    private static final Pattern RUNNING = Pattern.compile("running\\(\\s*['\"]([a-z0-9_-]+)['\"]\\s*\\)(?:\\s*(==|!=)\\s*(true|false))?");
     private static final Pattern POWER_POSITION = Pattern.compile("powered\\(\\s*(-?[0-9]+)\\s*,\\s*(-?[0-9]+)\\s*,\\s*(-?[0-9]+)\\s*\\)(?:\\s*(==|!=)\\s*(true|false))?");
     private ScriptCondition() { }
     /** A mob tag (or legacy handle), written as boss or ${boss}. */
@@ -45,7 +52,8 @@ public final class ScriptCondition {
         int and = operator(atom, " and ");
         if (and >= 0) { validate(atom.substring(0, and)); validate(atom.substring(and + 5)); return; }
         if (atom.startsWith("not ")) { validate(atom.substring(4)); return; }
-        if (POWER_POSITION.matcher(atom).matches() || BLOCKS.matcher(atom).matches() || ELAPSED.matcher(atom).matches()) return;
+        if (POWER_POSITION.matcher(atom).matches() || BLOCKS.matcher(atom).matches() || ELAPSED.matcher(atom).matches()
+                || COUNT.matcher(atom).matches() || RUNNING.matcher(atom).matches()) return;
         atom = normalize(atom);
         if (SENSOR.matcher(atom).matches()) return;
         parse(atom);
@@ -81,7 +89,17 @@ public final class ScriptCondition {
     public record Context(ServerLevel level, Map<String, Long> variables, Map<String, Box> boxes,
                           Map<String, BlockPos> redstone, Map<String, Long> kills,
                           Map<Identifier, Long> portalUses, Map<String, Long> boxTriggers,
-                          Map<String, MobScript.AreaStep> areas, long elapsedTicks) {
+                          Map<String, MobScript.AreaStep> areas, long elapsedTicks,
+                          java.util.function.ToLongFunction<String> listSize,
+                          java.util.function.Predicate<String> running,
+                          java.util.function.ToLongFunction<String> standing) {
+        public Context(ServerLevel level, Map<String, Long> variables, Map<String, Box> boxes,
+                       Map<String, BlockPos> redstone, Map<String, Long> kills,
+                       Map<Identifier, Long> portalUses, Map<String, Long> boxTriggers,
+                       Map<String, MobScript.AreaStep> areas, long elapsedTicks) {
+            this(level, variables, boxes, redstone, kills, portalUses, boxTriggers, areas, elapsedTicks,
+                    list -> 0L, script -> false, list -> 0L);
+        }
         public Context(ServerLevel level, Map<String, Long> variables, Map<String, Box> boxes,
                        Map<String, BlockPos> redstone, Map<String, Long> kills,
                        Map<Identifier, Long> portalUses, Map<String, Long> boxTriggers) {
@@ -123,6 +141,16 @@ public final class ScriptCondition {
         if (blocks.matches()) {
             long count = countBlocks(context, blocks.group(1), Identifier.parse(blocks.group(2)));
             return blocks.group(3) == null ? count > 0 : compare(count, blocks.group(3), Long.parseLong(blocks.group(4)));
+        }
+        var count = COUNT.matcher(atom);
+        if (count.matches()) {
+            long size = (count.group(1).equals("count") ? context.listSize() : context.standing()).applyAsLong(count.group(2));
+            return count.group(3) == null ? size > 0 : compare(size, count.group(3), Long.parseLong(count.group(4)));
+        }
+        var running = RUNNING.matcher(atom);
+        if (running.matches()) {
+            boolean active = context.running().test(running.group(1));
+            return running.group(2) == null ? active : running.group(2).equals("==") == (active == Boolean.parseBoolean(running.group(3)));
         }
         var elapsed = ELAPSED.matcher(atom);
         if (elapsed.matches()) return compare(context.elapsedTicks() / 20, elapsed.group(1), Long.parseLong(elapsed.group(2)));

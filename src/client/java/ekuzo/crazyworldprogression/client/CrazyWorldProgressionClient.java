@@ -39,6 +39,7 @@ public class CrazyWorldProgressionClient implements ClientModInitializer {
 		if (CwpModule.SKILL_TREES.enabled()) SkillTreeClient.initialize();
 		if (CwpModule.CHARACTER_SHEET.enabled()) CharacterSheetClient.initialize();
 		if (CwpModule.PORTALS.enabled()) {
+			RaidLeashClient.initialize();
 			EncounterBannerClient.initialize();
 			PortalClientRenderer.initialize();
 			WaypointClient.initialize();

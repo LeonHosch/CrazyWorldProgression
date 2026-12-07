@@ -34,7 +34,10 @@ public final class BuildingService {
     private static final Map<MinecraftServer, Map<Identifier, ScheduledClear>> SCHEDULED_CLEARS = new WeakHashMap<>();
     private BuildingService() { }
 
-    public record BuildingInfo(Identifier id, int sizeX, int sizeY, int sizeZ, String author) { }
+    public record BuildingInfo(Identifier id, int sizeX, int sizeY, int sizeZ, String author) {
+        /** Created by name, no blocks saved yet: placing it changes nothing. */
+        public boolean empty() { return sizeX == 0 && sizeY == 0 && sizeZ == 0; }
+    }
 
     public static List<BuildingInfo> buildings(MinecraftServer server) {
         return BuildingData.get(server).values().values().stream()
@@ -51,6 +54,14 @@ public final class BuildingService {
     public static void register(MinecraftServer server, Identifier id, int sizeX, int sizeY, int sizeZ, String author) {
         if (building(server, id) != null) throw new IllegalArgumentException("Building already exists: " + id);
         BuildingData.get(server).put(new BuildingData.Building(id, sizeX, sizeY, sizeZ, author));
+    }
+
+    /** A new building with only its name; its blocks are saved later from its editor. */
+    public static BuildingInfo create(MinecraftServer server, Identifier id, String author) {
+        if (building(server, id) != null) throw new IllegalArgumentException("Building already exists: " + id);
+        BuildingData.Building value = new BuildingData.Building(id, 0, 0, 0, author);
+        BuildingData.get(server).put(value);
+        return view(value);
     }
 
     public static BuildingInfo capture(ServerPlayer player, Identifier id) {
@@ -136,6 +147,7 @@ public final class BuildingService {
     public static long spawnBatch(ServerLevel level, Identifier id, BlockPos origin, long start, boolean replace) {
         BuildingInfo info = building(level.getServer(), id);
         if (info == null) throw new IllegalArgumentException("Unknown building " + id);
+        if (info.empty()) return -1L;
         List<StructureTemplate.StructureBlockInfo> blocks = savedBlocks(level.getServer(), id);
         if (blocks == null) throw new IllegalStateException("Missing saved blocks for building " + id);
         int index = (int) start;
@@ -163,6 +175,7 @@ public final class BuildingService {
     public static void spawn(ServerLevel level, Identifier id, BlockPos origin, boolean replace) {
         BuildingInfo info = building(level.getServer(), id);
         if (info == null) throw new IllegalArgumentException("Unknown building " + id);
+        if (info.empty()) return;
         StructureTemplate template = level.getServer().getStructureManager().get(structureId(id))
                 .orElseThrow(() -> new IllegalStateException("Missing saved blocks for building " + id));
         if (template.getSize().getX() != info.sizeX() || template.getSize().getY() != info.sizeY()
@@ -191,6 +204,7 @@ public final class BuildingService {
     public static long clearBatch(ServerLevel level, Identifier id, BlockPos origin, long start, boolean replace) {
         BuildingInfo info = building(level.getServer(), id);
         if (info == null) throw new IllegalArgumentException("Unknown building " + id);
+        if (info.empty()) return -1L;
         boolean wholeBox = BuildingData.get(level.getServer()).placements(level.dimension().identifier()).stream()
                 .filter(placement -> placement.origin() == origin.asLong()).findFirst()
                 .map(BuildingData.Placement::replace).orElse(replace);
@@ -228,6 +242,47 @@ public final class BuildingService {
             return data.placements(level.dimension().identifier()).isEmpty() ? -1L : 0L;
         }
         return -1L;
+    }
+
+    /** Drops the building and script-edit records of a world whose blocks are gone (a reset instance slot). */
+    public static void forgetDimension(MinecraftServer server, Identifier dimension) {
+        BuildingData.get(server).forget(dimension);
+    }
+
+    private static final Identifier SCRIPT_EDIT = ekuzo.crazyworldprogression.CrazyWorldProgression.id("script_edit");
+
+    /**
+     * Remembers a box a script changed blocks in (replace_blocks, set_block), when it is in an instance slot. The
+     * instance's own cleanup only empties the pocket's captured size, so blocks a script put outside it would stay
+     * in the slot for every later instance; closing the instance empties these boxes too.
+     */
+    public static void recordScriptEdit(ServerLevel level, BlockPos min, BlockPos max) {
+        if (!PortalRegistry.instanceSlots().contains(level.dimension().identifier())) return;
+        BuildingData.get(level.getServer()).addScriptEdit(level.dimension().identifier(), new BuildingData.Placement(
+                SCRIPT_EDIT, min.asLong(), max.getX() - min.getX() + 1, max.getY() - min.getY() + 1,
+                max.getZ() - min.getZ() + 1, true));
+    }
+
+    /**
+     * Instance teardown: clears every recorded building, then every box a script changed blocks in. Returns where
+     * to continue, or minus one when both are done. Wipe resets use {@link #clearInstanceBatch} instead, because
+     * emptying a script box there could cut into the pocket's own blocks, which a wipe does not rebuild.
+     */
+    public static long clearTeardownBatch(ServerLevel level, long start, ekuzo.crazyworldprogression.cleanup.TickBudget.Priority priority) {
+        BuildingData data = BuildingData.get(level.getServer());
+        Identifier dimension = level.dimension().identifier();
+        if (!data.placements(dimension).isEmpty()) {
+            long next = clearInstanceBatch(level, start, priority);
+            return next >= 0 ? next : data.scriptEdits(dimension).isEmpty() ? -1L : 0L;
+        }
+        List<BuildingData.Placement> edits = data.scriptEdits(dimension);
+        if (edits.isEmpty()) return -1L;
+        BuildingData.Placement edit = edits.getFirst();
+        long next = clearRangeBatch(level, BlockPos.of(edit.origin()), edit.sizeX(), edit.sizeY(), edit.sizeZ(),
+                start, priority);
+        if (next >= 0) return next;
+        data.removeFirstScriptEdit(dimension);
+        return data.scriptEdits(dimension).isEmpty() ? -1L : 0L;
     }
 
     /** Queue cleanup and run the continuation only after every recorded building is gone. */

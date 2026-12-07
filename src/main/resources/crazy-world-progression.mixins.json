@@ -4,7 +4,8 @@
   "package": "ekuzo.crazyworldprogression.mixin",
   "mixins": [
     "PackRepositoryWorldsMixin",
-    "ServerPlayerGameModeMixin",
+    "BuildModeDropMixin",
+    "BuildModePickupMixin",
     "LivingEntityNoLootDropMixin",
     "FishingHookLevelMixin",
     "EntityMountCooldownMixin",
@@ -57,6 +58,7 @@
     "PocketWeatherMixin",
     "PlayerInventoryRuleMixin",
     "ServerPlayerMixin",
+    "WorkshopTeleportMixin",
     "StructureTemplateAccessor",
     "StructureTemplateManagerAccessor",
     "StructureTemplatePaletteInvoker",
@@ -65,7 +67,10 @@
     "BonusAreaSpawnRulesMixin",
     "BonusAreaPatrolMixin",
     "BonusAreaPhantomMixin",
-    "BonusAreaCreeperMixin"
+    "BonusAreaCreeperMixin",
+    "ProtectedAreaExplosionMixin",
+    "ProtectedAreaFireMixin",
+    "ProtectedAreaSpawnMixin"
   ],
   "client": [
     "client.AbstractContainerScreenBoundsMixin",
@@ -93,6 +98,8 @@
     "client.RenderPipelinesAccessor",
     "client.RenderTypeAccessor",
     "client.WorkshopMoveClickMixin",
+    "client.DownedSpectatorCollisionMixin",
+    "client.DownedSpectatorLeashMixin",
     "client.CreativeInventorySlotsMixin"
   ],
   "injectors": {

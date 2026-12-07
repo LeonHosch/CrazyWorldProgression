@@ -19,6 +19,8 @@ import java.util.Map;
 
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.GOOD;
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.NORMAL;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.card;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.tab;
 
 /**
  * Loot pool editor following the Pockets/Portals pattern: a card list, a separate create page, then an editor.
@@ -43,7 +45,7 @@ final class AdminLootPoolEditor {
         if (pageId.equals(MOBS)) return mobs(server, tabs);
         if (pageId.startsWith(EDIT)) {
             Identifier id = Identifier.tryParse(pageId.substring(EDIT.length()));
-            if (id != null && LootPoolService.get(server, id) != null) return edit(server, id, tabs);
+            if (id != null && LootPoolService.get(server, id) != null) return edit(player, server, id, tabs);
         }
         if (pageId.startsWith(ENTRY)) {
             String suffix = pageId.substring(ENTRY.length());
@@ -51,8 +53,8 @@ final class AdminLootPoolEditor {
             Identifier id = separator < 0 ? null : Identifier.tryParse(suffix.substring(0, separator));
             LootPoolData.Pool pool = id == null ? null : LootPoolService.get(server, id);
             Integer index = separator < 0 ? null : parseIndex(suffix.substring(separator + 1));
-            if (pool != null && index != null && index < pool.entries().size()) return entry(server, pool, index, tabs);
-            if (pool != null) return edit(server, id, tabs);
+            if (pool != null && index != null && index < pool.entries().size()) return entry(server, pool, index, tabs, ENTRY);
+            if (pool != null) return edit(player, server, id, tabs);
         }
         return list(server, tabs);
     }
@@ -64,7 +66,8 @@ final class AdminLootPoolEditor {
                 "Create a pool first, then add items and nested pools in its editor.", GOOD, List.of(),
                 List.of(AdminPanelRegistry.AdminAction.navigate("Create", NEW)), null)));
         List<LootPoolData.Pool> topLevel = pools.values().stream()
-                .filter(pool -> !LootPoolService.nested(pools, pool.id()) && !ekuzo.crazyworldprogression.loot.MobLoot.isMobPool(pool.id()))
+                .filter(pool -> !LootPoolService.nested(pools, pool.id()) && !ekuzo.crazyworldprogression.loot.MobLoot.isMobPool(pool.id())
+                        && !ekuzo.crazyworldprogression.loot.FishingLootService.isFishingPool(server, pool.id()))
                 .sorted(Comparator.comparing(pool -> pool.id().toString())).toList();
         Map<String, AdminPanelRegistry.AdminEntry> all = new java.util.LinkedHashMap<>();
         for (LootPoolData.Pool pool : topLevel) {
@@ -129,73 +132,193 @@ final class AdminLootPoolEditor {
                 AdminPanelRegistry.PageLayout.EDITOR);
     }
 
-    private static AdminPanelRegistry.AdminPage edit(MinecraftServer server, Identifier id,
+    /**
+     * Where a pool tree is shown: the page that shows it, the prefix of its entries' editor pages, and whether it
+     * is a fishing pool (one catch by weight, with conditions and ranks on its entries).
+     */
+    record Tree(String page, String entryPage, boolean fishing, boolean hideLava) {
+        Tree(String page, String entryPage, boolean fishing) { this(page, entryPage, fishing, false); }
+    }
+
+    /** The entry that makes a location's lava tab: kept out of the water list and its odds. */
+    private static boolean lavaTab(LootPoolData.Entry entry) {
+        return entry.kind().equals("pool") && entry.liquid().equals("lava");
+    }
+
+    /** Nested pools each player has opened (▾) in a pool tree. Server-side, so every tree page can use it. */
+    private static final Map<java.util.UUID, java.util.Set<String>> EXPANDED = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static boolean expanded(ServerPlayer player, Identifier pool) {
+        return EXPANDED.getOrDefault(player.getUUID(), java.util.Set.of()).contains(pool.toString());
+    }
+
+    private static void setExpanded(ServerPlayer player, Identifier pool, boolean open) {
+        java.util.Set<String> set = EXPANDED.computeIfAbsent(player.getUUID(),
+                ignored -> java.util.concurrent.ConcurrentHashMap.newKeySet());
+        if (open) set.add(pool.toString());
+        else set.remove(pool.toString());
+    }
+
+    private static AdminPanelRegistry.AdminPage edit(ServerPlayer player, MinecraftServer server, Identifier id,
                                                       List<AdminPanelRegistry.AdminTab> tabs) {
         Map<String, LootPoolData.Pool> pools = LootPoolService.all(server);
         LootPoolData.Pool pool = pools.get(id.toString());
         boolean pickOne = pool.mode().equals("one");
-        int total = pool.entries().stream().mapToInt(LootPoolData.Entry::chance).sum();
         List<AdminPanelRegistry.AdminEntry> rows = new ArrayList<>();
         rows.add(AdminPanelRegistry.AdminEntry.editor("Pool", "Name", pool.id().toString(),
                 List.of(field("name", "Display name", "", pool.name(), List.of())),
                 List.of(new AdminPanelRegistry.AdminAction("loot.save|" + id, "Save", false),
                         AdminPanelRegistry.AdminAction.navigate("Back", backPage(pools, id)))));
-        if (pickOne) rows.add(AdminPanelRegistry.AdminEntry.editor("How it rolls", "Picks exactly one entry",
-                "Each chance is that entry's share of the pick. Total: " + percent(total)
-                        + (pool.entries().isEmpty() || total == 10000 ? "" : " (odds are scaled to 100%)"),
+        rows.add(AdminPanelRegistry.AdminEntry.editor("Rolls", pickOne ? "Picks exactly one entry" : "Every entry rolls on its own",
+                pickOne ? "Odds: an entry's weight divided by the sum of all weights."
+                        : "A 25% entry drops in about 1 of 4 rolls. A nested pool rolls its chance, then picks one of its entries.",
                 List.of(), List.of()));
-        else rows.add(AdminPanelRegistry.AdminEntry.editor("How it rolls", "Every entry rolls on its own",
-                "A 25% entry drops in about 1 of 4 rolls. A nested pool rolls its chance, then picks one of its entries.",
-                List.of(), List.of()));
-        String entriesSection = "Entries (" + pool.entries().size() + ")";
-        if (pool.entries().isEmpty()) rows.add(AdminPanelRegistry.AdminEntry.editor(entriesSection, "No entries yet",
-                "Add an item or a nested pool below.", List.of(), List.of()));
-        for (int index = 0; index < pool.entries().size(); index++)
-            rows.add(entryRow(pools, pool, index, total, entriesSection));
-        rows.add(AdminPanelRegistry.AdminEntry.editor("Add item", "Item and roll", "Start typing to search items",
-                List.of(field("add_item", "Item (type to search)", "diamond_sword", "", itemIds()),
-                        field("add_chance", pickOne ? "Share %" : "Chance %", "100", "", List.of()),
-                        field("add_amount", "Amount", "1 or 1-3", "", List.of())), List.of()));
-        rows.add(AdminPanelRegistry.AdminEntry.editor("Add item", "Optional proficiency rank",
-                "Fishing pools: the fishing proficiency needed to catch it (1 Novice to 5 Master). Fishing XP comes "
-                        + "from this rank and the catch's quality.",
-                List.of(AdminPanelRegistry.AdminField.select("add_level", "Rank", ekuzo.crazyworldprogression.skills.Proficiency.name(ekuzo.crazyworldprogression.skills.Proficiency.NOVICE), ekuzo.crazyworldprogression.skills.Proficiency.names())),
-                List.of(new AdminPanelRegistry.AdminAction("loot.add_item|" + id, "Add item", false))));
-        rows.add(AdminPanelRegistry.AdminEntry.editor("Add", "Nested pool",
-                "Rolls its chance, then picks one of its own entries",
-                List.of(field("nested_chance", pickOne ? "Nested pool share %" : "Nested pool chance %", "25", "",
-                        List.of())),
-                List.of(new AdminPanelRegistry.AdminAction("loot.add_nested|" + id, "Add nested pool", false))));
-        rows.add(AdminPanelRegistry.AdminEntry.editor("Add", "Vanilla drops",
-                "A mob's vanilla loot table, rolled with the real kill (Looting, fire, wool color, ...) and given to the killer",
-                List.of(field("vanilla_mob", "Mob", "minecraft:zombie", "", mobIds()),
-                        field("vanilla_chance", pickOne ? "Share %" : "Chance %", "100", "", List.of())),
-                List.of(new AdminPanelRegistry.AdminAction("loot.add_vanilla|" + id, "Add vanilla drops", false))));
-        List<String> currencies = playerCurrencies();
-        if (!currencies.isEmpty()) rows.add(AdminPanelRegistry.AdminEntry.editor("Add", "Currency",
-                "Credits a player currency",
-                List.of(field("add_currency", "Currency", currencies.getFirst(), "", currencies),
-                        field("currency_chance", pickOne ? "Share %" : "Chance %", "100", "", List.of()),
-                        field("currency_amount", "Amount", "1 or 5-10", "", List.of())),
-                List.of(new AdminPanelRegistry.AdminAction("loot.add_currency|" + id, "Add currency", false))));
-        List<String> collectibles = collectibleIds();
-        if (!collectibles.isEmpty()) rows.add(AdminPanelRegistry.AdminEntry.editor("Add", "Mount or pet",
-                "Unlocks a mount or pet for the player (they never drop as items)",
-                List.of(field("add_collectible", "Mount or pet", collectibles.getFirst(), "", collectibles),
-                        field("collectible_chance", pickOne ? "Share %" : "Chance %", "1", "", List.of())),
-                List.of(new AdminPanelRegistry.AdminAction("loot.add_collectible|" + id, "Add mount or pet", false))));
-        String subtitle = AdminIds.display(pool.id()) + " · "
-                + (pickOne ? "nested pool, picks one entry" : "every entry rolls on its own");
-        return new AdminPanelRegistry.AdminPage(EDIT + id, pool.name(), subtitle, tabs, rows,
-                AdminPanelRegistry.PageLayout.EDITOR);
+        rows.addAll(treeRows(player, pools, pool, new Tree(EDIT + id, ENTRY, false), "Entries"));
+        return new AdminPanelRegistry.AdminPage(EDIT + id, pool.name(), AdminIds.display(pool.id()), tabs, rows,
+                AdminPanelRegistry.PageLayout.EDITOR).withEditorTabs(
+                tab("general", "General", card("Pool", 0, 0, 3, 5), card("Rolls", 3, 0, 3, 5),
+                        card("Entries", 0, 5, 6, 15)));
     }
 
-    private static AdminPanelRegistry.AdminEntry entryRow(Map<String, LootPoolData.Pool> pools, LootPoolData.Pool pool,
-                                                          int index, int total, String section) {
+    /**
+     * A pool's entries as a list: nested pools open and close in place (▸/▾) and show their entries indented, and
+     * the pool and every open nested pool end with a row to add an entry directly.
+     */
+    static List<AdminPanelRegistry.AdminEntry> treeRows(ServerPlayer player, Map<String, LootPoolData.Pool> pools,
+                                                         LootPoolData.Pool root, Tree tree, String section) {
+        List<AdminPanelRegistry.AdminEntry> rows = new ArrayList<>();
+        addTree(player, pools, root, tree, section, 0, rows, new java.util.HashSet<>());
+        return rows;
+    }
+
+    private static void addTree(ServerPlayer player, Map<String, LootPoolData.Pool> pools, LootPoolData.Pool pool,
+                                Tree tree, String section, int depth, List<AdminPanelRegistry.AdminEntry> rows,
+                                java.util.Set<String> seen) {
+        if (!seen.add(pool.id().toString()) || depth > LootPoolService.MAX_DEPTH) return;
+        boolean hide = tree.hideLava() && depth == 0;
+        long total = pool.entries().stream().filter(entry -> !hide || !lavaTab(entry))
+                .mapToLong(LootPoolData.Entry::chance).sum();
+        if (pool.entries().stream().allMatch(entry -> hide && lavaTab(entry))) rows.add(AdminPanelRegistry.AdminEntry.editor(section,
+                indent(depth) + (depth == 0 ? "No entries yet" : "Empty"),
+                tree.fishing() && depth == 0 ? "Add the first catch below." : "Add an entry below.", List.of(), List.of()));
+        for (int index = 0; index < pool.entries().size(); index++) {
+            LootPoolData.Entry entry = pool.entries().get(index);
+            if (hide && lavaTab(entry)) continue;
+            rows.add(entryRow(player, pools, pool, index, total, tree, section, depth));
+            if (entry.kind().equals("pool") && expanded(player, entry.target())) {
+                LootPoolData.Pool nested = pools.get(entry.target().toString());
+                if (nested != null) addTree(player, pools, nested, tree, section, depth + 1, rows, seen);
+            }
+        }
+        addRows(pool, tree, section, depth, rows);
+        seen.remove(pool.id().toString());
+    }
+
+    private static String indent(int depth) {
+        return "    ".repeat(depth) + (depth > 0 ? "↳ " : "");
+    }
+
+    /** The row(s) that add an entry to {@code pool}: what, weight or chance, amount (fishing: conditions, rank). */
+    private static void addRows(LootPoolData.Pool pool, Tree tree, String section, int depth,
+                                List<AdminPanelRegistry.AdminEntry> rows) {
+        boolean pickOne = pool.mode().equals("one");
+        String key = "@" + pool.id();
+        List<AdminPanelRegistry.AdminAction> actions = List.of(
+                new AdminPanelRegistry.AdminAction("loot.quick|" + pool.id(), "Add", false),
+                new AdminPanelRegistry.AdminAction("loot.quick_nested|" + pool.id(), "+ Nested pool", false));
+        String title = indent(depth) + (depth == 0 ? (tree.fishing() ? "Add a catch" : "Add an entry")
+                : "Add to " + pool.name());
+        List<AdminPanelRegistry.AdminField> fields = List.of(
+                field("what" + key, "Item, currency:…, mount:…, pet:…", tree.fishing() ? "cod" : "diamond", "",
+                        whatSuggestions(!tree.fishing())),
+                field("roll" + key, rollLabel(pickOne), rollPlaceholder(pickOne), "", List.of()),
+                field("amount" + key, "Amount", "1 or 1-3", "", List.of()));
+        if (!tree.fishing()) {
+            rows.add(AdminPanelRegistry.AdminEntry.editor(section, title, "", fields, actions));
+            return;
+        }
+        rows.add(AdminPanelRegistry.AdminEntry.editor(section, title, "", fields, List.of()));
+        List<AdminPanelRegistry.AdminField> options = new ArrayList<>();
+        // Fishing conditions belong to nested pools only, one each: it applies to a "+ Nested pool" added here.
+        options.add(AdminPanelRegistry.AdminField.select("condition" + key, "Nested pool bites when",
+                CONDITION_LABELS.getFirst(), CONDITION_LABELS));
+        options.add(AdminPanelRegistry.AdminField.select("rank" + key, "Rank (items)",
+                ekuzo.crazyworldprogression.skills.Proficiency.name(ekuzo.crazyworldprogression.skills.Proficiency.NOVICE),
+                ekuzo.crazyworldprogression.skills.Proficiency.names()));
+        rows.add(AdminPanelRegistry.AdminEntry.editor(section, indent(depth) + "Condition · rank",
+                "", options, actions));
+    }
+
+    /** Labels of the fishing condition dropdowns, in the order of LootPoolData.Entry's option lists. */
+    static final List<String> LIQUID_LABELS = List.of("Any liquid", "Lava");
+    static final List<String> TIME_LABELS = List.of("Any time", "Day", "Night");
+    static final List<String> WEATHER_LABELS = List.of("Any weather", "Clear", "Rain");
+
+    /** The one condition a nested pool can carry; more are made by nesting a pool in a pool. */
+    static final List<String> CONDITION_LABELS = conditionLabels();
+
+    private static List<String> conditionLabels() {
+        List<String> labels = new ArrayList<>(List.of("No condition"));
+        labels.addAll(TIME_LABELS.subList(1, TIME_LABELS.size()));
+        labels.addAll(WEATHER_LABELS.subList(1, WEATHER_LABELS.size()));
+        return List.copyOf(labels);
+    }
+
+    private static String conditionLabel(LootPoolData.Entry entry) {
+        if (!entry.liquid().equals(LootPoolData.Entry.ANY)) return label(LIQUID_LABELS, LootPoolData.Entry.LIQUIDS, entry.liquid());
+        if (!entry.time().equals(LootPoolData.Entry.ANY)) return label(TIME_LABELS, LootPoolData.Entry.TIMES, entry.time());
+        if (!entry.weather().equals(LootPoolData.Entry.ANY)) return label(WEATHER_LABELS, LootPoolData.Entry.WEATHERS, entry.weather());
+        return CONDITION_LABELS.getFirst();
+    }
+
+    /** The entry with the condition the label names (no label or "No condition": none). */
+    private static LootPoolData.Entry withCondition(LootPoolData.Entry entry, String label) {
+        String liquid = LootPoolData.Entry.ANY, time = LootPoolData.Entry.ANY, weather = LootPoolData.Entry.ANY;
+        int index = label == null ? -1 : LIQUID_LABELS.indexOf(label);
+        if (index > 0) liquid = LootPoolData.Entry.LIQUIDS.get(index);
+        index = label == null ? -1 : TIME_LABELS.indexOf(label);
+        if (index > 0) time = LootPoolData.Entry.TIMES.get(index);
+        index = label == null ? -1 : WEATHER_LABELS.indexOf(label);
+        if (index > 0) weather = LootPoolData.Entry.WEATHERS.get(index);
+        return entry.when(liquid, time, weather);
+    }
+
+    private static String option(List<String> labels, List<String> values, String label) {
+        int index = labels.indexOf(label);
+        return index < 0 ? LootPoolData.Entry.ANY : values.get(index);
+    }
+
+    private static String label(List<String> labels, List<String> values, String value) {
+        int index = values.indexOf(value);
+        return labels.get(Math.max(0, index));
+    }
+
+    /** "lava · night · rain" for a fishing entry; empty without conditions. */
+    static String conditions(LootPoolData.Entry entry) {
+        List<String> parts = new ArrayList<>();
+        if (!entry.liquid().equals(LootPoolData.Entry.ANY))
+            parts.add(label(LIQUID_LABELS, LootPoolData.Entry.LIQUIDS, entry.liquid()).toLowerCase(java.util.Locale.ROOT));
+        if (!entry.time().equals(LootPoolData.Entry.ANY)) parts.add(entry.time());
+        if (!entry.weather().equals(LootPoolData.Entry.ANY)) parts.add(entry.weather());
+        return String.join(" · ", parts);
+    }
+
+    private static List<String> whatSuggestions(boolean vanilla) {
+        List<String> values = new ArrayList<>(itemIds());
+        playerCurrencies().forEach(currency -> values.add("currency:" + currency));
+        values.addAll(collectibleIds());
+        if (vanilla) mobIds().forEach(mob -> values.add("vanilla:" + mob));
+        return values;
+    }
+
+    private static AdminPanelRegistry.AdminEntry entryRow(ServerPlayer player, Map<String, LootPoolData.Pool> pools,
+                                                          LootPoolData.Pool pool, int index, long total, Tree tree,
+                                                          String section, int depth) {
         LootPoolData.Entry entry = pool.entries().get(index);
         boolean pickOne = pool.mode().equals("one");
-        String odds = pickOne ? percent(entry.chance()) + " share" + (total == 10000 || total == 0 ? ""
-                : " (" + percent(scaledShare(entry.chance(), total)) + " real)") : percent(entry.chance()) + " chance";
+        String odds = pickOne ? "weight " + percentValue(entry.chance()) + " · "
+                + (total == 0 ? "0%" : percent(scaledShare(entry.chance(), total)))
+                : percent(entry.chance()) + " chance";
         String title;
         String detail;
         List<AdminPanelRegistry.AdminAction> actions = new ArrayList<>();
@@ -203,9 +326,11 @@ final class AdminLootPoolEditor {
         switch (entry.kind()) {
             case "pool" -> {
                 LootPoolData.Pool nested = pools.get(entry.target().toString());
-                title = "Nested: " + (nested == null ? entry.target().toString() : nested.name());
+                boolean open = expanded(player, entry.target());
+                title = (open ? "▾ " : "▸ ") + (nested == null ? entry.target().toString() : nested.name());
                 detail = odds + " · picks 1 of " + (nested == null ? 0 : nested.entries().size());
-                actions.add(AdminPanelRegistry.AdminAction.navigate("Open", EDIT + entry.target()));
+                actions.add(new AdminPanelRegistry.AdminAction("loot.toggle|" + entry.target(),
+                        open ? "Close" : "Open", false));
             }
             case "currency" -> {
                 title = "Currency " + AdminIds.display(entry.target());
@@ -217,7 +342,7 @@ final class AdminLootPoolEditor {
             }
             case ekuzo.crazyworldprogression.loot.MobLoot.VANILLA -> {
                 title = "Vanilla drops: " + entry.target();
-                detail = odds + " · rolls the vanilla loot table with the kill (Looting, fire, ...)";
+                detail = odds + " · the mob's loot table, rolled with the kill";
             }
             default -> {
                 title = entry.target().toString();
@@ -225,23 +350,45 @@ final class AdminLootPoolEditor {
                         + (entry.level() > ekuzo.crazyworldprogression.skills.Proficiency.NOVICE ? " · " + ekuzo.crazyworldprogression.skills.Proficiency.name(entry.level()) : "");
             }
         }
-        if (entry.kind().equals("item"))
-            actions.add(new AdminPanelRegistry.AdminAction("loot.chat|" + base,
-                    entry.showInChat() ? "Chat: on" : "Chat: off", false));
-        actions.add(AdminPanelRegistry.AdminAction.navigate("Edit", ENTRY + pool.id() + "/" + index));
+        if (tree.fishing() && entry.kind().equals("pool")) {
+            String when = conditions(entry);
+            detail += when.isEmpty() ? " · no condition" : " · only " + when;
+        }
+        actions.add(AdminPanelRegistry.AdminAction.navigate("Edit", tree.entryPage() + pool.id() + "/" + index));
         actions.add(new AdminPanelRegistry.AdminAction("loot.up|" + base, "↑", false));
         actions.add(new AdminPanelRegistry.AdminAction("loot.down|" + base, "↓", false));
         actions.add(new AdminPanelRegistry.AdminAction("loot.remove|" + base, "Remove", true));
-        return new AdminPanelRegistry.AdminEntry(title, detail, NORMAL, List.of(), actions, section,
+        return new AdminPanelRegistry.AdminEntry(indent(depth) + title, detail, NORMAL, List.of(), actions, section,
                 entry.kind().equals("item") ? new AdminPanelRegistry.EntryPreview("item", entry.target().toString(), 0)
                         : entry.kind().equals("pool") ? new AdminPanelRegistry.EntryPreview("item", "minecraft:chest", 0)
                         : null);
     }
 
-    private static AdminPanelRegistry.AdminPage entry(MinecraftServer server, LootPoolData.Pool pool, int index,
-                                                       List<AdminPanelRegistry.AdminTab> tabs) {
+    /** The page a pool's tree is shown on: the fishing location of its fishing pool, or its top pool's editor. */
+    static String home(MinecraftServer server, Identifier id) {
+        Map<String, LootPoolData.Pool> pools = LootPoolService.all(server);
+        Identifier current = id;
+        for (int depth = 0; depth <= LootPoolService.MAX_DEPTH; depth++) {
+            String fishing = AdminFishingEditor.pageOfPool(server, current);
+            if (fishing != null) return fishing;
+            var parent = LootPoolService.parents(pools, current).stream().findFirst();
+            if (parent.isEmpty()) break;
+            current = parent.get().id();
+        }
+        return EDIT + current;
+    }
+
+    /** True when the pool is a fishing pool or nested inside one. */
+    static boolean inFishing(MinecraftServer server, Identifier id) {
+        return home(server, id).startsWith(AdminFishingEditor.ROOT);
+    }
+
+    static AdminPanelRegistry.AdminPage entry(MinecraftServer server, LootPoolData.Pool pool, int index,
+                                              List<AdminPanelRegistry.AdminTab> tabs, String pagePrefix) {
         LootPoolData.Entry reward = pool.entries().get(index);
         boolean pickOne = pool.mode().equals("one");
+        boolean fishing = inFishing(server, pool.id());
+        Map<String, LootPoolData.Pool> pools = LootPoolService.all(server);
         List<AdminPanelRegistry.AdminEntry> rows = new ArrayList<>();
         if (reward.kind().equals("item")) rows.add(new AdminPanelRegistry.AdminEntry("Item preview",
                 reward.target().toString(), NORMAL, List.of(), List.of(), "Entry",
@@ -252,19 +399,34 @@ final class AdminLootPoolEditor {
         if (reward.kind().equals("currency")) rows.add(AdminPanelRegistry.AdminEntry.editor("Entry", "Currency",
                 "Player currency", List.of(field("target", "Currency", "name or mod:name",
                         AdminIds.display(reward.target()), playerCurrencies())), List.of()));
-        rows.add(AdminPanelRegistry.AdminEntry.editor("Roll", pickOne ? "Share" : "Chance",
-                pickOne ? "This entry's share when the nested pool picks one entry."
+        if (reward.kind().equals("pool")) {
+            LootPoolData.Pool nested = pools.get(reward.target().toString());
+            if (nested != null) rows.add(AdminPanelRegistry.AdminEntry.editor("Entry", "Nested pool",
+                    "Picks one of its own entries. Open it in the list to add entries.",
+                    List.of(field("nested_name", "Name", "Rare fish", nested.name(), List.of())), List.of()));
+        }
+        boolean topPool = fishing && AdminFishingEditor.pageOfPool(server, pool.id()) != null;
+        long total = pool.entries().stream().filter(entry -> !topPool || !lavaTab(entry))
+                .mapToLong(LootPoolData.Entry::chance).sum();
+        rows.add(AdminPanelRegistry.AdminEntry.editor("Roll", pickOne ? "Weight" : "Chance",
+                pickOne ? "Odds: weight ÷ total weight (" + percentValue((int) Math.min(Integer.MAX_VALUE, total))
+                        + "), now " + (total == 0 ? "0%" : percent(scaledShare(reward.chance(), total))) + "."
                         : "100% always drops. Each entry rolls on its own.",
-                List.of(field("chance", pickOne ? "Share %" : "Chance %", "25", percentValue(reward.chance()),
+                List.of(field("chance", rollLabel(pickOne), pickOne ? "1" : "25", percentValue(reward.chance()),
                         List.of())), List.of()));
+        if (fishing && reward.kind().equals("pool")) rows.add(AdminPanelRegistry.AdminEntry.editor("Bites when",
+                "Condition", "This nested pool and everything in it only bites when this is true. For a second "
+                + "condition, nest another pool inside it.",
+                List.of(AdminPanelRegistry.AdminField.select("condition", "Bites when",
+                        conditionLabel(reward), CONDITION_LABELS)), List.of()));
         if (!reward.kind().equals("pool") && !reward.kind().equals("mount") && !reward.kind().equals("pet")
                 && !reward.kind().equals(ekuzo.crazyworldprogression.loot.MobLoot.VANILLA))
             rows.add(AdminPanelRegistry.AdminEntry.editor("Amount", "Amount",
                 "A whole number between Min and Max, both included.",
                 List.of(field("min", "Min", "1", Integer.toString(reward.min()), List.of()),
                         field("max", "Max", "1", Integer.toString(reward.max()), List.of())), List.of()));
-        if (reward.kind().equals("item")) rows.add(AdminPanelRegistry.AdminEntry.editor("Proficiency",
-                "Rank", "Fishing pools: the fishing proficiency needed to catch it (1 Novice to 5 Master); it also sets the fishing XP.",
+        if (reward.kind().equals("item") && fishing) rows.add(AdminPanelRegistry.AdminEntry.editor("Proficiency",
+                "Rank", "The fishing proficiency needed to catch it (1 Novice to 5 Master); it also sets the fishing XP.",
                 List.of(AdminPanelRegistry.AdminField.select("level", "Rank", ekuzo.crazyworldprogression.skills.Proficiency.name(reward.level()), ekuzo.crazyworldprogression.skills.Proficiency.names())),
                 List.of()));
         if (reward.kind().equals("item")) rows.add(AdminPanelRegistry.AdminEntry.editor("Announcement",
@@ -274,11 +436,87 @@ final class AdminLootPoolEditor {
         rows.add(AdminPanelRegistry.AdminEntry.editor("Actions", "Save entry", "Changes are saved to this world.",
                 List.of(), List.of(new AdminPanelRegistry.AdminAction("loot.entry.save|" + pool.id() + "|" + index,
                                 "Save", false),
-                        AdminPanelRegistry.AdminAction.navigate("Back", EDIT + pool.id()))));
+                        AdminPanelRegistry.AdminAction.navigate("Back", home(server, pool.id())))));
         String name = reward.kind().equals("pool") ? "nested pool"
                 : reward.kind().equals(ekuzo.crazyworldprogression.loot.MobLoot.VANILLA) ? "vanilla drops" : reward.kind();
-        return new AdminPanelRegistry.AdminPage(ENTRY + pool.id() + "/" + index, "Edit " + name,
-                pool.name() + " · entry " + (index + 1), tabs, rows, AdminPanelRegistry.PageLayout.EDITOR);
+        return new AdminPanelRegistry.AdminPage(pagePrefix + pool.id() + "/" + index, "Edit " + name,
+                pool.name() + " · entry " + (index + 1), tabs, rows, AdminPanelRegistry.PageLayout.EDITOR).withEditorTabs(
+                tab("general", "General", card("Entry", 0, 0, 3, 7), card("Roll", 3, 0, 3, 5),
+                        card("Amount", 3, 5, 3, 5), card("Bites when", 0, 10, 6, 5), card("Proficiency", 0, 15, 3, 5),
+                        card("Announcement", 3, 15, 3, 5)));
+    }
+
+    /** Parses an add row's "what": an item, currency:<id>, mount:<id>, pet:<id> or vanilla:<mob>. */
+    private static LootPoolData.Entry parseWhat(String raw, int roll, String amountText, int rank, boolean fishing) {
+        String value = raw == null ? "" : raw.trim();
+        if (value.isEmpty()) throw new IllegalArgumentException("Enter what to add, such as diamond");
+        String lower = value.toLowerCase(java.util.Locale.ROOT);
+        int colon = lower.indexOf(':');
+        String prefix = colon < 0 ? "" : lower.substring(0, colon);
+        String rest = colon < 0 ? "" : value.substring(colon + 1).trim();
+        switch (prefix) {
+            case "currency" -> {
+                int[] amount = amount(amountText);
+                return new LootPoolData.Entry("currency", AdminIds.reference(rest, playerCurrencyIds()), roll, 1,
+                        amount[0], amount[1]);
+            }
+            case "mount", "pet" -> {
+                Identifier target = Identifier.tryParse(rest.toLowerCase(java.util.Locale.ROOT));
+                if (target == null || !ekuzo.crazyworldprogression.collectibles.Collectibles.exists(prefix, target))
+                    throw new IllegalArgumentException("Unknown " + prefix + ": " + rest);
+                return new LootPoolData.Entry(prefix, target, roll, 1, 1, 1);
+            }
+            case "vanilla", "mob" -> {
+                if (fishing) throw new IllegalArgumentException("Vanilla mob drops can't be caught by fishing");
+                Identifier mob = Identifier.tryParse(rest.toLowerCase(java.util.Locale.ROOT));
+                if (mob == null || BuiltInRegistries.ENTITY_TYPE.getOptional(mob).isEmpty())
+                    throw new IllegalArgumentException("Unknown mob: " + rest);
+                return new LootPoolData.Entry(ekuzo.crazyworldprogression.loot.MobLoot.VANILLA,
+                        ekuzo.crazyworldprogression.loot.MobLoot.lootTable(mob), roll, 1, 1, 1);
+            }
+            default -> {
+                Identifier item = itemId(value);
+                int[] amount = amount(amountText);
+                return new LootPoolData.Entry("item", item, roll, 1, amount[0], amount[1], false, 0,
+                        fishing ? rank : 0);
+            }
+        }
+    }
+
+    /** The new-entry actions of a tree's add rows; they refresh the page they came from. */
+    private static AdminPanelRegistry.ActionResult quickAction(ServerPlayer player, String action, Identifier id,
+                                                               Map<String, String> values) {
+        MinecraftServer server = player.level().getServer();
+        LootPoolData.Pool pool = require(server, id);
+        List<LootPoolData.Entry> entries = new ArrayList<>(pool.entries());
+        requireRoom(entries);
+        String key = "@" + id;
+        boolean fishing = inFishing(server, id);
+        int roll = roll(values.get("roll" + key), pool);
+        if (action.equals("loot.quick_nested")) {
+            Map<String, LootPoolData.Pool> pools = LootPoolService.all(server);
+            if (depth(pools, id) >= LootPoolService.MAX_DEPTH)
+                throw new IllegalArgumentException("Pools can nest at most " + LootPoolService.MAX_DEPTH + " levels");
+            Identifier nestedId = LootPoolService.nestedId(pools, id);
+            LootPoolService.save(server, new LootPoolData.Pool(nestedId,
+                    "Nested pool " + nestedId.getPath().substring(nestedId.getPath().lastIndexOf('_') + 1), "one",
+                    List.of()));
+            entries.add(fishing ? withCondition(new LootPoolData.Entry("pool", nestedId, roll, 1, 1, 1),
+                    values.get("condition" + key)) : new LootPoolData.Entry("pool", nestedId, roll, 1, 1, 1));
+            try {
+                saveEntries(server, pool, entries);
+            } catch (IllegalArgumentException exception) {
+                LootPoolService.deleteIfUnused(server, nestedId);
+                throw exception;
+            }
+            setExpanded(player, nestedId, true);
+            return AdminPanelRegistry.ActionResult.success("Added a nested pool; add its entries in its row");
+        }
+        int rank = fishing && values.containsKey("rank" + key) ? level(values.get("rank" + key)) : 0;
+        LootPoolData.Entry entry = parseWhat(values.get("what" + key), roll, values.get("amount" + key), rank, fishing);
+        entries.add(entry);
+        saveEntries(server, pool, entries);
+        return AdminPanelRegistry.ActionResult.success("Added " + entry.target());
     }
 
     static AdminPanelRegistry.ActionResult action(ServerPlayer player, String actionId, Map<String, String> values) {
@@ -309,6 +547,12 @@ final class AdminLootPoolEditor {
         String[] parts = actionId.split("\\|");
         if (parts.length < 2) throw new IllegalArgumentException("Unknown loot action");
         Identifier id = parse(parts[1]);
+        if (parts[0].equals("loot.toggle")) {
+            setExpanded(player, id, !expanded(player, id));
+            return new AdminPanelRegistry.ActionResult("", false, "", true);
+        }
+        if (parts[0].equals("loot.quick") || parts[0].equals("loot.quick_nested"))
+            return quickAction(player, parts[0], id, values);
         LootPoolData.Pool pool = require(server, id);
         List<LootPoolData.Entry> entries = new ArrayList<>(pool.entries());
         switch (parts[0]) {
@@ -324,7 +568,7 @@ final class AdminLootPoolEditor {
             case "loot.add_item" -> {
                 Identifier item = itemId(values.get("add_item"));
                 int[] amount = amount(values.get("add_amount"));
-                entries.add(new LootPoolData.Entry("item", item, chance(values.get("add_chance")), 1,
+                entries.add(new LootPoolData.Entry("item", item, roll(values.get("add_chance"), pool), 1,
                         amount[0], amount[1], false, 0, level(values.get("add_level"))));
                 saveEntries(server, pool, entries);
                 return AdminPanelRegistry.ActionResult.success("Added " + item, EDIT + id);
@@ -336,7 +580,7 @@ final class AdminLootPoolEditor {
                 Identifier target = colon < 0 ? null : Identifier.tryParse(value.substring(colon + 1));
                 if (target == null || !ekuzo.crazyworldprogression.collectibles.Collectibles.exists(kind, target))
                     throw new IllegalArgumentException("Pick a mount or pet, such as " + collectibleIds().getFirst());
-                entries.add(new LootPoolData.Entry(kind, target, chance(values.get("collectible_chance")), 1, 1, 1));
+                entries.add(new LootPoolData.Entry(kind, target, roll(values.get("collectible_chance"), pool), 1, 1, 1));
                 saveEntries(server, pool, entries);
                 return AdminPanelRegistry.ActionResult.success("Added " + kind + " " + target, EDIT + id);
             }
@@ -347,14 +591,14 @@ final class AdminLootPoolEditor {
                     throw new IllegalArgumentException("Enter a mob, such as minecraft:zombie");
                 Identifier table = ekuzo.crazyworldprogression.loot.MobLoot.lootTable(mob);
                 entries.add(new LootPoolData.Entry(ekuzo.crazyworldprogression.loot.MobLoot.VANILLA, table,
-                        chance(values.get("vanilla_chance")), 1, 1, 1));
+                        roll(values.get("vanilla_chance"), pool), 1, 1, 1));
                 saveEntries(server, pool, entries);
                 return AdminPanelRegistry.ActionResult.success("Added the vanilla drops of " + mob, EDIT + id);
             }
             case "loot.add_currency" -> {
                 Identifier currency = AdminIds.reference(values.get("add_currency"), playerCurrencyIds());
                 int[] amount = amount(values.get("currency_amount"));
-                entries.add(new LootPoolData.Entry("currency", currency, chance(values.get("currency_chance")), 1,
+                entries.add(new LootPoolData.Entry("currency", currency, roll(values.get("currency_chance"), pool), 1,
                         amount[0], amount[1]));
                 saveEntries(server, pool, entries);
                 return AdminPanelRegistry.ActionResult.success("Added currency " + currency, EDIT + id);
@@ -365,7 +609,7 @@ final class AdminLootPoolEditor {
                 if (depth(pools, id) >= LootPoolService.MAX_DEPTH)
                     throw new IllegalArgumentException("Pools can nest at most " + LootPoolService.MAX_DEPTH + " levels");
                 Identifier nestedId = LootPoolService.nestedId(pools, id);
-                int chance = chance(values.get("nested_chance"));
+                int chance = roll(values.get("nested_chance"), pool);
                 LootPoolService.save(server, new LootPoolData.Pool(nestedId,
                         "Nested pool " + nestedId.getPath().substring(nestedId.getPath().lastIndexOf('_') + 1), "one",
                         List.of()));
@@ -391,15 +635,16 @@ final class AdminLootPoolEditor {
                 entries.remove(index);
                 saveEntries(server, pool, entries);
                 if (old.kind().equals("pool")) LootPoolService.deleteIfUnused(server, old.target());
-                return AdminPanelRegistry.ActionResult.success("Removed entry", EDIT + id);
+                return AdminPanelRegistry.ActionResult.success("Removed entry");
             }
             case "loot.chat" -> {
                 if (!old.kind().equals("item")) throw new IllegalArgumentException("Only items can be announced in chat");
                 entries.set(index, new LootPoolData.Entry(old.kind(), old.target(), old.chance(), old.weight(),
-                        old.min(), old.max(), !old.showInChat(), old.xpPerItem(), old.level()));
+                        old.min(), old.max(), !old.showInChat(), old.xpPerItem(), old.level())
+                        .when(old.liquid(), old.time(), old.weather()));
                 saveEntries(server, pool, entries);
                 return AdminPanelRegistry.ActionResult.success(old.showInChat()
-                        ? "Chat announcement off for " + old.target() : "Chat announcement on for " + old.target(), EDIT + id);
+                        ? "Chat announcement off for " + old.target() : "Chat announcement on for " + old.target());
             }
             case "loot.up" -> { if (index > 0) Collections.swap(entries, index, index - 1); }
             case "loot.down" -> { if (index < entries.size() - 1) Collections.swap(entries, index, index + 1); }
@@ -410,7 +655,7 @@ final class AdminLootPoolEditor {
                             playerCurrencyIds());
                     default -> old.target();
                 };
-                int chance = values.containsKey("chance") ? chance(values.get("chance")) : old.chance();
+                int chance = values.containsKey("chance") ? roll(values.get("chance"), pool) : old.chance();
                 int min = values.containsKey("min") ? number(values.get("min"), "Min") : old.min();
                 int max = values.containsKey("max") ? number(values.get("max"), "Max") : old.max();
                 boolean showInChat = values.containsKey("show_in_chat")
@@ -419,14 +664,22 @@ final class AdminLootPoolEditor {
                 int level = old.kind().equals("item") && values.containsKey("level")
                         ? level(values.get("level")) : old.level();
                 entries.set(index, new LootPoolData.Entry(old.kind(), target, chance, old.weight(), min, max,
-                        showInChat, xp, level));
+                        showInChat, xp, level).when(old.liquid(), old.time(), old.weather()));
+                if (old.kind().equals("pool") && values.containsKey("condition"))
+                    entries.set(index, withCondition(entries.get(index), values.get("condition")));
                 saveEntries(server, pool, entries);
-                return AdminPanelRegistry.ActionResult.success("Saved entry", EDIT + id);
+                if (old.kind().equals("pool") && values.containsKey("nested_name")) {
+                    LootPoolData.Pool nested = LootPoolService.get(server, old.target());
+                    String name = values.get("nested_name").trim();
+                    if (nested != null && !name.isEmpty() && !name.equals(nested.name()))
+                        LootPoolService.save(server, new LootPoolData.Pool(nested.id(), name, nested.mode(), nested.entries()));
+                }
+                return AdminPanelRegistry.ActionResult.success("Saved entry", home(server, id));
             }
             default -> throw new IllegalArgumentException("Unknown loot action");
         }
         saveEntries(server, pool, entries);
-        return AdminPanelRegistry.ActionResult.success("Moved entry", EDIT + id);
+        return AdminPanelRegistry.ActionResult.success("Moved entry");
     }
 
     private static void saveEntries(MinecraftServer server, LootPoolData.Pool pool, List<LootPoolData.Entry> entries) {
@@ -527,6 +780,34 @@ final class AdminLootPoolEditor {
     /** A rank picked in the dropdown (Novice to Master). */
     private static int level(String value) { return ekuzo.crazyworldprogression.skills.Proficiency.parse(value); }
 
+    /**
+     * The roll value of a new or edited entry: a chance in an every-entry pool, a weight in a pick-one (nested) pool.
+     * Both are stored in the entry's chance in hundredths, so existing pools keep their odds.
+     */
+    static int roll(String value, LootPoolData.Pool pool) {
+        return pool.mode().equals("one") ? weight(value) : chance(value);
+    }
+
+    /** Blank means 1. A weight from 0 to 10000 with up to two decimals, stored in hundredths. */
+    static int weight(String value) {
+        if (value == null || value.isBlank()) return 100;
+        try {
+            int weight = new BigDecimal(value.trim().replace(',', '.')).movePointRight(2).intValueExact();
+            if (weight < 0 || weight > LootPoolService.MAX_WEIGHT) throw new ArithmeticException();
+            return weight;
+        } catch (RuntimeException exception) {
+            throw new IllegalArgumentException("Weight must be a number from 0 to 10000, like 1, 5 or 2.5");
+        }
+    }
+
+    private static String rollLabel(boolean pickOne) {
+        return pickOne ? "Weight" : "Chance %";
+    }
+
+    private static String rollPlaceholder(boolean pickOne) {
+        return pickOne ? "1" : "100";
+    }
+
     /** Blank means 100%. Accepts up to two decimals and an optional % sign. */
     static int chance(String value) {
         if (value == null || value.isBlank()) return 10000;
@@ -540,7 +821,7 @@ final class AdminLootPoolEditor {
         }
     }
 
-    private static int scaledShare(int chance, int total) {
+    private static int scaledShare(int chance, long total) {
         return (int) Math.round(chance * 10000.0 / total);
     }
 

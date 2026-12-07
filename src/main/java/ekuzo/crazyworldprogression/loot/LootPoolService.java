@@ -31,6 +31,8 @@ import java.util.Set;
  */
 public final class LootPoolService {
     public static final int MAX_DEPTH = 16;
+    /** Highest weight of a pick-one pool entry, in hundredths (weight 10000). */
+    public static final int MAX_WEIGHT = 1_000_000;
     private LootPoolService() { }
 
     /** Random source used by rolling; a parameter so tests can roll deterministically. */
@@ -118,6 +120,54 @@ public final class LootPoolService {
         }
     }
 
+    /**
+     * Moves fishing conditions to where they belong: items lose theirs, and a nested pool keeps only one. Each
+     * extra condition becomes a nested pool of its own, so the odds stay the same. Returns every pool that changed
+     * or is new, ready to be stored.
+     */
+    static List<LootPoolData.Pool> splitConditions(Map<String, LootPoolData.Pool> pools) {
+        Map<String, LootPoolData.Pool> result = new java.util.LinkedHashMap<>();
+        Set<String> taken = new HashSet<>(pools.keySet());
+        for (LootPoolData.Pool pool : pools.values()) {
+            List<LootPoolData.Entry> entries = new java.util.ArrayList<>();
+            boolean changed = false;
+            for (LootPoolData.Entry entry : pool.entries()) {
+                List<String[]> conditions = entry.conditions();
+                if (conditions.isEmpty() || entry.kind().equals("pool") && conditions.size() == 1) {
+                    entries.add(entry);
+                    continue;
+                }
+                changed = true;
+                LootPoolData.Entry current = entry.when(LootPoolData.Entry.ANY, LootPoolData.Entry.ANY,
+                        LootPoolData.Entry.ANY).withChance(10000);
+                for (int index = conditions.size() - 1; index >= 0; index--) {
+                    String[] condition = conditions.get(index);
+                    Identifier id = freeId(pool.id(), taken);
+                    String name = pool.name() + " · " + condition[1];
+                    result.put(id.toString(), new LootPoolData.Pool(id, name.length() > 80 ? name.substring(0, 80) : name,
+                            "one", List.of(current)));
+                    LootPoolData.Entry reference = new LootPoolData.Entry("pool", id,
+                            index == 0 ? entry.chance() : 10000, 1, 1, 1);
+                    current = switch (condition[0]) {
+                        case "liquid" -> reference.when(condition[1], LootPoolData.Entry.ANY, LootPoolData.Entry.ANY);
+                        case "time" -> reference.when(LootPoolData.Entry.ANY, condition[1], LootPoolData.Entry.ANY);
+                        default -> reference.when(LootPoolData.Entry.ANY, LootPoolData.Entry.ANY, condition[1]);
+                    };
+                }
+                entries.add(current);
+            }
+            if (changed) result.put(pool.id().toString(), new LootPoolData.Pool(pool.id(), pool.name(), pool.mode(), entries));
+        }
+        return List.copyOf(result.values());
+    }
+
+    private static Identifier freeId(Identifier base, Set<String> taken) {
+        for (int index = 1; ; index++) {
+            Identifier id = Identifier.parse(base.getNamespace() + ":" + base.getPath() + "/c" + index);
+            if (taken.add(id.toString())) return id;
+        }
+    }
+
     private static void requireUnusedByScripts(Identifier id) {
         for (MobScript script : MobForge.SCRIPTS.all()) {
             if (script.steps().stream().anyMatch(step -> step instanceof MobScript.LootPoolStep loot
@@ -144,8 +194,19 @@ public final class LootPoolService {
                 throw new IllegalArgumentException("Item level must be between 0 and 1000000");
             if (entry.showInChat() && !entry.kind().equals("item"))
                 throw new IllegalArgumentException("Chat announcements are available for item rewards only");
-            if (entry.chance() < 0 || entry.chance() > 10000 || entry.weight() < 1 || entry.weight() > 10000)
-                throw new IllegalArgumentException("Chance must be between 0% and 100%");
+            // Pick-one pools keep a weight (hundredths, up to 10000) in chance; other pools a chance up to 100%.
+            int maxChance = pool.mode().equals("one") ? MAX_WEIGHT : 10000;
+            if (entry.chance() < 0 || entry.chance() > maxChance || entry.weight() < 1 || entry.weight() > 10000)
+                throw new IllegalArgumentException(pool.mode().equals("one") ? "Weight must be between 0 and 10000"
+                        : "Chance must be between 0% and 100%");
+            if (!LootPoolData.Entry.LIQUIDS.contains(entry.liquid()) || !LootPoolData.Entry.TIMES.contains(entry.time())
+                    || !LootPoolData.Entry.WEATHERS.contains(entry.weather()))
+                throw new IllegalArgumentException("Unknown fishing condition on " + entry.target());
+            // Fishing conditions live on nested pools only, one each; more are made by nesting a pool in a pool.
+            if (!entry.kind().equals("pool") && !entry.always())
+                throw new IllegalArgumentException("Only nested pools can have a fishing condition: " + entry.target());
+            if (entry.conditions().size() > 1)
+                throw new IllegalArgumentException("A nested pool takes one condition; nest another pool inside it for more");
             if (entry.min() < 1 || entry.max() < entry.min() || entry.max() > 2304)
                 throw new IllegalArgumentException("Reward amount must be between 1 and 2304");
             switch (entry.kind()) {
@@ -257,7 +318,7 @@ public final class LootPoolService {
         LootPoolData.Pool pool = pools.get(id.toString());
         if (pool == null || pool.entries().isEmpty() || depth > MAX_DEPTH) return;
         List<LootPoolData.Entry> entries = pool.entries().stream()
-                .filter(entry -> entry.kind().equals("pool") || allowed.test(entry)).toList();
+                .filter(allowed).toList();
         if (pool.mode().equals("one")) {
             int total = entries.stream().mapToInt(LootPoolData.Entry::chance).sum();
             if (total <= 0) return;

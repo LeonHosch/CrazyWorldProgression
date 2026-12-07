@@ -82,7 +82,22 @@ CWP is in beta (0.x). Expect changes before 1.0.
 
 ---
 
-## 2. Version 0.6.1 changelog
+## 2. Version 0.6.2 changelog
+
+```markdown
+- Admin panel: flat new look without the module column; F6 opens it everywhere (inside a workshop: the workshop's pocket editor)
+- Creating a pocket, portal, building, mob or loot pool asks only for the ID and opens the editor right away
+- Buildings can start empty; set their area by typing the corners or by selecting them in the world (the panel closes for that and reopens afterwards)
+- Category tabs above every list (All, each category, Uncategorized) with a "+" to create a new entry; Save and Discard only where something can be saved
+- Input fields suggest values as soon as they are focused (worlds, players, enchantments, time zones, weekdays and more)
+- Pick-one loot pools use weights; the editor shows each entry's resulting chance
+- Portal locations snap to whole blocks
+- Builder role and build mode (`/build`, `/cwp builder`), with per-builder ownership and `/build trust`
+- The Loot Journal (Esc menu) replaces the Fishing Journal item
+- Scripts: player lists, `teleport`, `boat`, `set_block`, `kill`, `revive_point`, random values, `shuffle`, `sequence`, and `run_script`/`stop_script`/`running()` to run scripts side by side
+```
+
+## Version 0.6.1 changelog
 
 ```markdown
 - Charging platforms for scripts: event boxes can give per-player stacks (shown on the left as Charge), turn full stacks into a timed effect (Overcharge, always fatal when it runs out), allow a limited number of charges per platform, let stacks fade off the platform, and wipe the encounter when an activated platform stays empty
@@ -97,8 +112,8 @@ CWP is in beta (0.x). Expect changes before 1.0.
 - Workshop helpers: inside a workshop, builders see event boxes, areas, mob, portal, building and player spawns, sensors and more, with labels and facing arrows; a menu (F8) switches categories, teleports between helpers and lists them
 - Move mode (F9): select helpers with left click and move them with the arrow keys (Shift: 5 blocks, Alt: up/down); scripts keep their comments
 - F6/F7 open the workshop's pocket editor and script
-- In creative, builders can also show and move portals, anomalies and bonus areas outside workshops (never in instances)
-- Builders (operator level 2+, configurable) are the only players allowed in creative or spectator; creative has its own inventory
+- In creative, admins can also show and move portals, anomalies and bonus areas outside workshops (never in instances)
+- Builder role with build mode (`/build`): its own inventory, creative and spectator, back to where you started when you leave; builders edit only their own pockets, portals, mobs, scripts and loot pools, and those of builders who trust them
 - Accessory, buff food and ammo slots in the creative inventory
 - Buildings placed by scripts skip air by default and remove only their own blocks; `mode="replace"` or `buildings.placement_mode: replace` keeps the old behaviour
 ```
@@ -137,9 +152,9 @@ First public beta.
 
 | Field | Value |
 |---|---|
-| File | `crazy-world-progression-0.6.1.jar` (not the `-sources` jar) |
-| Version number | `0.6.1` |
-| Version title | `0.6.1` |
+| File | `crazy-world-progression-0.6.2.jar` (not the `-sources` jar) |
+| Version number | `0.6.2` |
+| Version title | `0.6.2` |
 | Release channel | **Beta** |
 | Loaders | Fabric |
 | Game versions | 26.2 |

@@ -83,6 +83,11 @@ public final class Collectibles {
     /** Unlocks a mount or pet and tells the player; false when they already had it. */
     public static boolean unlock(ServerPlayer player, String kind, Identifier id) {
         if (!exists(kind, id) || unlocked(player, kind, id)) return false;
+        if (ekuzo.crazyworldprogression.creative.TestKits.testing(player)) {
+            player.sendSystemMessage(net.minecraft.network.chat.Component.literal("Test run: " + kind + " " + id
+                    + " would be unlocked now."));
+            return false;
+        }
         List<String> all = new ArrayList<>(player.getAttachedOrCreate(UNLOCKED));
         all.add(kind + ":" + id);
         player.setAttached(UNLOCKED, List.copyOf(all));
@@ -92,6 +97,10 @@ public final class Collectibles {
                 .append(Component.literal(name + " (" + rarity.label() + ")").withStyle(rarity.color()))
                 .append(Component.literal(". Select it in your Loot Journal.").withStyle(ChatFormatting.GRAY)));
         player.level().playSound(null, player.blockPosition(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.PLAYERS, 0.7F, 1.0F);
+        // A window the player has to click away, so a one-of-a-kind catch is not missed in the chat.
+        ekuzo.crazyworldprogression.CwpPayloads.send(player, new UnlockedPayload(kind, name, rarity.label(), rarity.rgb(),
+                net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(
+                        kind.equals(MOUNT) ? mount(id).type() : pet(id).type()).toString()));
         return true;
     }
 
@@ -117,6 +126,7 @@ public final class Collectibles {
 
     public static void initialize() {
         PayloadTypeRegistry.serverboundPlay().register(ActionPayload.TYPE, ActionPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(UnlockedPayload.TYPE, UnlockedPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(ActionPayload.TYPE, (payload, context) -> context.server().execute(() -> {
             ServerPlayer player = context.player();
             switch (payload.action()) {
@@ -164,6 +174,16 @@ public final class Collectibles {
                                             + kind + " " + id + (grant ? " to " : " from ") + player.getGameProfile().name()), true);
                                     return Command.SINGLE_SUCCESS;
                                 }))));
+    }
+
+    /** A mount or pet was just unlocked: the client shows a window with it (name, rarity colour 0xRRGGBB, entity type to draw). */
+    public record UnlockedPayload(String kind, String name, String rarity, int rgb, String entity) implements CustomPacketPayload {
+        public static final Type<UnlockedPayload> TYPE = new Type<>(CrazyWorldProgression.id("collectible_unlocked"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, UnlockedPayload> CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(32), UnlockedPayload::kind, ByteBufCodecs.stringUtf8(128), UnlockedPayload::name,
+                ByteBufCodecs.stringUtf8(32), UnlockedPayload::rarity, ByteBufCodecs.VAR_INT, UnlockedPayload::rgb,
+                ByteBufCodecs.stringUtf8(128), UnlockedPayload::entity, UnlockedPayload::new);
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
     /** action: "summon", "select_mount" or "select_pet" (id, or empty to clear). */

@@ -23,27 +23,30 @@ public final class AdminPanelClient {
     // Register the one snapshot receiver used by CWP and every dependent admin module.
     public static void initialize() {
         openKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-                "key.crazy-world-progression.open_admin", InputConstants.Type.KEYSYM,
-                GLFW.GLFW_KEY_A, CATEGORY));
+                // One key for the panel: inside a workshop it opens the workshop's page. New name, so older saved
+                // bindings (Ctrl+Shift+A, F8) don't carry over.
+                "key.crazy-world-progression.admin_panel", InputConstants.Type.KEYSYM,
+                GLFW.GLFW_KEY_F6, CATEGORY));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (openKey.consumeClick()) {
-                if (client.player != null && client.gui.screen() == null
-                        && modifiersDown(client)) {
-                    ekuzo.crazyworldprogression.client.CwpClientPayloads.send(new AdminPanelNetworking.RequestPanelPayload("@last", ""));
+                // The server decides: the workshop's pocket editor inside a workshop, else the last page.
+                if (client.player != null && client.gui.screen() == null) {
+                    ekuzo.crazyworldprogression.client.CwpClientPayloads.send(new AdminPanelNetworking.RequestPanelPayload("@workshop", ""));
                 }
             }
         });
         ClientPlayNetworking.registerGlobalReceiver(AdminPanelNetworking.PanelSnapshotPayload.TYPE,
                 (payload, context) -> show(context.client(), AdminPanelNetworking.decodeSnapshot(payload.json())));
-    }
-
-    private static boolean modifiersDown(Minecraft client) {
-        long window = client.getWindow().handle();
-        boolean control = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_CONTROL) == GLFW.GLFW_PRESS
-                || GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_CONTROL) == GLFW.GLFW_PRESS;
-        boolean shift = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS
-                || GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
-        return control && shift;
+        ClientPlayNetworking.registerGlobalReceiver(AdminPanelNetworking.ClosePanelPayload.TYPE, (payload, context) -> {
+            // The player picks an area in the world; the server reopens the page once it is selected.
+            if (context.client().gui.screen() instanceof AdminPanelScreen screen) screen.closeForWorld();
+            if (!payload.message().isBlank()) context.client().gui.hud.setOverlayMessage(
+                    net.minecraft.network.chat.Component.literal(payload.message()), false);
+        });
+        ClientPlayNetworking.registerGlobalReceiver(AdminPanelNetworking.SearchIndexPayload.TYPE, (payload, context) -> {
+            if (context.client().gui.screen() instanceof AdminPanelScreen screen)
+                screen.searchIndexReceived(AdminPanelNetworking.decodeSearchIndex(payload.json()));
+        });
     }
 
     // Open a new screen or update the currently open panel without losing its parent.

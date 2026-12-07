@@ -9,6 +9,12 @@ import static org.junit.jupiter.api.Assertions.*;
 class MobScriptCodeTest {
     private final MobScriptCode code = new MobScriptCode();
 
+    @Test void unknownCommandNamesItsLine() {
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> code.decode("script x\nwait(duration=\"1s\")\ndespawn(tag=\"adds\")\n"));
+        assertEquals("Line 3: unknown command despawn", error.getMessage());
+    }
+
     @Test void replacingStepsKeepsEveryOtherLineAndComments() {
         String source = """
                 script moved

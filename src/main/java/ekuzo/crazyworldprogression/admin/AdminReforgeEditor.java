@@ -18,6 +18,8 @@ import java.util.Map;
 
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.GOOD;
 import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.Tone.NORMAL;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.card;
+import static ekuzo.crazyworldprogression.admin.AdminPanelRegistry.tab;
 
 /**
  * Reforge tiers (called Enchanting unless a mod renames the system) in the Moderate workspace, laid out like the loot pool editor: a tier list, a create page,
@@ -57,7 +59,7 @@ final class AdminReforgeEditor {
             Identifier id = separator < 0 ? null : Identifier.tryParse(suffix.substring(0, separator));
             ReforgeData.Pool pool = id == null ? null : ReforgeService.pool(server, id);
             Integer index = separator < 0 ? null : parseIndex(suffix.substring(separator + 1));
-            if (pool != null && index != null && index < pool.entries().size()) return entry(pool, index, tabs);
+            if (pool != null && index != null && index < pool.entries().size()) return entry(server, pool, index, tabs);
             if (pool != null) return pool(server, pool, tabs);
         }
         return list(server, tabs);
@@ -106,7 +108,7 @@ final class AdminReforgeEditor {
     private static AdminPanelRegistry.AdminPage tier(MinecraftServer server, ReforgeData.Tier tier,
                                                       List<AdminPanelRegistry.AdminTab> tabs) {
         List<AdminPanelRegistry.AdminEntry> rows = new ArrayList<>();
-        rows.add(AdminPanelRegistry.AdminEntry.editor("Tier", "Settings", AdminIds.display(tier.id()),
+        rows.add(AdminPanelRegistry.AdminEntry.editor("Tier", "Tier", AdminIds.display(tier.id()),
                 List.of(field("name", "Display name", "", tier.name(), List.of()),
                         AdminPanelRegistry.AdminField.select("required", "Needs " + systemName(),
                                 ekuzo.crazyworldprogression.skills.Proficiency.name(tier.requiredLevel()), ekuzo.crazyworldprogression.skills.Proficiency.names())),
@@ -135,9 +137,13 @@ final class AdminReforgeEditor {
                 List.of(new AdminPanelRegistry.AdminAction("reforge.cost_currency|" + tier.id(), "Add currency", false))));
         ReforgeData.Pool pool = ReforgeService.pool(server, tier.pool());
         if (pool != null) poolRows(server, pool, rows);
+        String enchantments = "Enchantments (" + (pool == null ? 0 : pool.entries().size()) + ")";
         return new AdminPanelRegistry.AdminPage(TIER + tier.id(), tier.name(),
                 AdminIds.display(tier.id()) + " · needs " + ekuzo.crazyworldprogression.skills.Proficiency.name(tier.requiredLevel()) + " " + systemName(),
-                tabs, rows, AdminPanelRegistry.PageLayout.EDITOR);
+                tabs, rows, AdminPanelRegistry.PageLayout.EDITOR).withEditorTabs(
+                tab("general", "General", card("Tier", 0, 0, 3, 5), card(costSection, 3, 0, 3, 20)),
+                tab("enchantments", enchantments, card("How it rolls", 0, 0, 6, 4), card(enchantments, 0, 4, 6, 8),
+                        card("Add", 0, 12, 6, 8)));
     }
 
     private static AdminPanelRegistry.AdminPage pool(MinecraftServer server, ReforgeData.Pool pool,
@@ -152,7 +158,9 @@ final class AdminReforgeEditor {
         poolRows(server, pool, rows);
         return new AdminPanelRegistry.AdminPage(POOL + pool.id(), pool.name(),
                 (tier == null ? "" : tier.name() + " · ") + "nested pool, picks one entry by weight", tabs, rows,
-                AdminPanelRegistry.PageLayout.EDITOR);
+                AdminPanelRegistry.PageLayout.EDITOR).withEditorTabs(
+                tab("general", "General", card("Pool", 0, 0, 3, 5), card("How it rolls", 3, 0, 3, 5),
+                        card("Enchantments (" + pool.entries().size() + ")", 0, 5, 6, 7), card("Add", 0, 12, 6, 8)));
     }
 
     /** The pool's entries and add rows, shared by the tier page (root pool) and nested pool pages. */
@@ -195,12 +203,13 @@ final class AdminReforgeEditor {
                 List.of(new AdminPanelRegistry.AdminAction("reforge.add_nested|" + pool.id(), "Add nested pool", false))));
     }
 
-    private static AdminPanelRegistry.AdminPage entry(ReforgeData.Pool pool, int index, List<AdminPanelRegistry.AdminTab> tabs) {
+    private static AdminPanelRegistry.AdminPage entry(MinecraftServer server, ReforgeData.Pool pool, int index,
+                                                      List<AdminPanelRegistry.AdminTab> tabs) {
         ReforgeData.Entry entry = pool.entries().get(index);
         List<AdminPanelRegistry.AdminEntry> rows = new ArrayList<>();
         if (entry.kind().equals("enchantment")) rows.add(AdminPanelRegistry.AdminEntry.editor("Entry", "Enchantment",
                 "Type to search", List.of(field("target", "Enchantment", "minecraft:sharpness", entry.target().toString(),
-                        List.of()), field("level", "Level", "1", Integer.toString(entry.level()), List.of())), List.of()));
+                        enchantmentIds(server)), field("level", "Level", "1", Integer.toString(entry.level()), List.of())), List.of()));
         rows.add(AdminPanelRegistry.AdminEntry.editor("Roll", "Weight", "This entry's share when the pool picks one entry.",
                 List.of(field("weight", "Weight", "10", Integer.toString(entry.weight()), List.of())), List.of()));
         rows.add(AdminPanelRegistry.AdminEntry.editor("Actions", "Save entry", "Changes are saved to this world.",
@@ -209,7 +218,8 @@ final class AdminReforgeEditor {
                         AdminPanelRegistry.AdminAction.navigate("Back", POOL + pool.id()))));
         return new AdminPanelRegistry.AdminPage(ENTRY + pool.id() + "/" + index,
                 "Edit " + (entry.kind().equals("pool") ? "nested pool" : "enchantment"),
-                pool.name() + " · entry " + (index + 1), tabs, rows, AdminPanelRegistry.PageLayout.EDITOR);
+                pool.name() + " · entry " + (index + 1), tabs, rows, AdminPanelRegistry.PageLayout.EDITOR).withEditorTabs(
+                tab("general", "General", card("Entry", 0, 0, 4, 5), card("Roll", 4, 0, 2, 5)));
     }
 
     static AdminPanelRegistry.ActionResult action(ServerPlayer player, String actionId, Map<String, String> values) {

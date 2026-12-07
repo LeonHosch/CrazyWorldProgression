@@ -327,5 +327,7 @@
   "screen.crazy-world-progression.workshop.filter.only": "Nur",
   "screen.crazy-world-progression.workshop.filter.only.tooltip": "Nur diesen zeigen und die anderen ausblenden.",
   "screen.crazy-world-progression.workshop.filter.outside": "Außerhalb von Encountern",
-  "screen.crazy-world-progression.workshop.filter.hint": "Ausgeblendete Helfer sind nur für dich ausgeblendet."
+  "screen.crazy-world-progression.workshop.filter.hint": "Ausgeblendete Helfer sind nur für dich ausgeblendet.",
+  "key.crazy-world-progression.quests": "Questbuch öffnen",
+  "key.category.crazy-world-progression.quests": "Quests"
 }

@@ -74,5 +74,9 @@ public class CrazyWorldProgressionClient implements ClientModInitializer {
 		}
 		if (CwpModule.DIVINE_PROTECTION.enabled()) DivineProtectionScreen.initialize();
 		if (CwpModule.RESPAWN.enabled()) RespawnFeedbackClient.initialize();
+		if (CwpModule.NPCS.enabled()) {
+			QuestHud.initialize();
+			QuestScreen.initialize();
+		}
 	}
 }

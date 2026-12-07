@@ -327,5 +327,7 @@
   "screen.crazy-world-progression.workshop.filter.only": "Only",
   "screen.crazy-world-progression.workshop.filter.only.tooltip": "Show only this one and hide the others.",
   "screen.crazy-world-progression.workshop.filter.outside": "Outside encounters",
-  "screen.crazy-world-progression.workshop.filter.hint": "Hidden helpers stay hidden only for you."
+  "screen.crazy-world-progression.workshop.filter.hint": "Hidden helpers stay hidden only for you.",
+  "key.crazy-world-progression.quests": "Open quest journal",
+  "key.category.crazy-world-progression.quests": "Quests"
 }

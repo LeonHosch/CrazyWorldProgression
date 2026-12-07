@@ -834,6 +834,8 @@ public final class MobScriptExecutor {
 					end.spawn().z(), false);
 			RaidService.complete(run.level);
 			RaidCheckpoints.encounterCompleted(run.level, run.encountersCompleted);
+			if (ekuzo.crazyworldprogression.config.CwpModule.NPCS.enabled())
+				ekuzo.crazyworldprogression.quest.QuestService.encounterCompleted(run.level, run.encountersCompleted);
 		} else if (step instanceof MobScript.WipeStep) {
 			RaidService.forceWipe(run.level);
 		} else if (step instanceof MobScript.AreaStep area) {

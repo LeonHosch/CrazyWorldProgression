@@ -137,7 +137,10 @@ public class CrazyWorldProgression implements ModInitializer {
 		}
 		if (CwpModule.CHARACTER_SHEET.enabled()) ekuzo.crazyworldprogression.progression.skilltrees.CharacterSheet.initialize();
 		if (CwpModule.MOBFORGE.enabled()) MobForge.initialize();
-		if (CwpModule.NPCS.enabled()) ekuzo.crazyworldprogression.npc.Npcs.initialize();
+		if (CwpModule.NPCS.enabled()) {
+			ekuzo.crazyworldprogression.npc.Npcs.initialize();
+			ekuzo.crazyworldprogression.quest.QuestService.initialize();
+		}
 
 		// Load authoritative YAML only when a server starts, so remote clients never depend on local copies.
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
@@ -162,6 +165,10 @@ public class CrazyWorldProgression implements ModInitializer {
 			}
 			if (CwpModule.POSTMASTER.enabled()) PostmasterCommands.register(dispatcher);
 			if (CwpModule.TITLES.enabled()) TitleCommands.register(dispatcher);
+			if (CwpModule.NPCS.enabled()) dispatcher.register(net.minecraft.commands.Commands.literal("quests").executes(context -> {
+				ekuzo.crazyworldprogression.quest.QuestNetworking.open(context.getSource().getPlayerOrException());
+				return 1;
+			}));
 		});
 	}
 

@@ -58,6 +58,8 @@ public final class MobScriptRegistry {
 
 	private static void validate(MobScript script) {
 		if (script.id() == null || !MobTemplateValidator.SAFE_ID.matcher(script.id()).matches()) throw new IllegalArgumentException("id must match [a-z0-9_-]+");
+		// Python-style scripts have no steps; their commands were checked when they were read.
+		if (script.usesLanguage()) return;
 		if (script.steps().isEmpty()) throw new IllegalArgumentException("steps cannot be empty");
 		java.util.Set<String> handles = new java.util.HashSet<>();
 		for (int i = 0; i < script.steps().size(); i++) {
@@ -192,6 +194,8 @@ public final class MobScriptRegistry {
 		return Files.isRegularFile(file) ? Files.readString(file, StandardCharsets.UTF_8) : code.encode(script);
 	}
 	public synchronized void save(MobScript script) throws IOException {
+		if (script.usesLanguage())
+			throw new IllegalArgumentException("Python-style scripts are edited as text, not step by step");
 		validate(script);
 		saveSource(code.encode(script));
 	}

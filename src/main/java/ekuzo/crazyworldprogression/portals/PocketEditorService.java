@@ -492,7 +492,16 @@ public final class PocketEditorService {
 
     /** The script with every position moved by {@code delta} (pocket instances, scripts placed in the world). */
     public static MobScript translate(MobScript script, BlockPos delta) {
-        List<MobScript.Step> steps = script.steps().stream().map(step -> {
+        // Python-style scripts move their positions when a command runs (see MobScriptExecutor).
+        if (script.usesLanguage()) return script.moved(delta);
+        List<MobScript.Step> steps = script.steps().stream().map(step -> translate(step, delta)).toList();
+        return new MobScript(script.id(), steps);
+    }
+
+    /** One step moved by {@code delta}; steps without positions are returned as they are. */
+    public static MobScript.Step translate(MobScript.Step step, BlockPos delta) {
+        if (delta.equals(BlockPos.ZERO)) return step;
+        {
             if (step instanceof MobScript.EventBoxStep box)
                 return (MobScript.Step) box.at(shifted(box.min(), delta), shifted(box.max(), delta));
             if (step instanceof MobScript.MobHideStep hide && hide.location() != null)
@@ -554,8 +563,7 @@ public final class PocketEditorService {
             return (MobScript.Step) new MobScript.SpawnStep(spawn.template(),
                     new MobScript.Position(position.x() + delta.getX(), position.y() + delta.getY(),
                             position.z() + delta.getZ()), spawn.offset(), spawn.count(), ai, spawn.tag());
-        }).toList();
-        return new MobScript(script.id(), steps);
+        }
     }
 
     private static MobScript.Position shifted(MobScript.Position point, BlockPos delta) {

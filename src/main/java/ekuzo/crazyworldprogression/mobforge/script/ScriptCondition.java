@@ -254,7 +254,7 @@ public final class ScriptCondition {
     }
 
     /** How many blocks of this type are in the event box (event boxes only: areas are too big to count every tick). */
-    private static long countBlocks(Context context, String boxName, Identifier blockId) {
+    static long countBlocks(Context context, String boxName, Identifier blockId) {
         Box box = context.boxes().get(boxName);
         if (box == null) throw new IllegalArgumentException("blocks() needs an event box, not " + boxName);
         var block = BuiltInRegistries.BLOCK.getValue(blockId);
@@ -268,7 +268,7 @@ public final class ScriptCondition {
         return count;
     }
 
-    private static boolean powered(ServerLevel level, BlockPos pos) {
+    static boolean powered(ServerLevel level, BlockPos pos) {
         var state = level.getBlockState(pos);
         return level.hasNeighborSignal(pos)
                 || state.hasProperty(BlockStateProperties.POWERED) && state.getValue(BlockStateProperties.POWERED)

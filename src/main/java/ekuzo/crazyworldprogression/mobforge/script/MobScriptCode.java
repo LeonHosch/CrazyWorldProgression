@@ -23,8 +23,43 @@ public final class MobScriptCode {
     private final Dump dump = new Dump(DumpSettings.builder().build());
     private final MobScriptYaml yaml = new MobScriptYaml();
 
+    /**
+     * Reads a script. Files in the older step format load as steps, exactly as before. A file that does not fit that
+     * format but is valid in the Python-style language (variables, functions, for, elif, ...) loads as a program; its
+     * command names and constant inputs are checked here, so mistakes are still reported with their line on load.
+     */
     public MobScript decode(String source) {
-        return decode(source, new ArrayList<>());
+        try {
+            return decode(source, new ArrayList<>());
+        } catch (IllegalArgumentException legacyError) {
+            ekuzo.crazyworldprogression.script.lang.Program program;
+            try {
+                program = ekuzo.crazyworldprogression.script.lang.Program.compile(source);
+                if (program.id().isEmpty()) throw new ekuzo.crazyworldprogression.script.lang.ScriptError(1, "First line must be script <id>");
+                ScriptCommands.check(program, yaml);
+            } catch (ekuzo.crazyworldprogression.script.lang.ScriptError languageError) {
+                // A file written entirely in the older format keeps its older error message.
+                if (looksLikeStepFormat(source)) throw legacyError;
+                throw new IllegalArgumentException(languageError.getMessage(), languageError);
+            }
+            return MobScript.program(program);
+        }
+    }
+
+    /**
+     * True when every code line is a command call, if/else/while or a comment, indented with spaces, as in the older
+     * format.
+     */
+    private static boolean looksLikeStepFormat(String source) {
+        for (String raw : source.split("\\R")) {
+            if (raw.startsWith("\t") || raw.startsWith(" ") && raw.stripLeading().startsWith("\t")) return false;
+            String text = stripComment(raw).trim();
+            if (text.isEmpty() || text.startsWith("script ") || text.equals("else:")) continue;
+            if (text.startsWith("if ") || text.startsWith("while ")) continue;
+            if (CALL.matcher(text).matches()) continue;
+            return false;
+        }
+        return true;
     }
 
     /** {@code at} receives, for every decoded step, the source line it came from (-1 for implied block ends). */

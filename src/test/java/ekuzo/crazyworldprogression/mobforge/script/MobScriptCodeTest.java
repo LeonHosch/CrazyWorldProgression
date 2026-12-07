@@ -136,7 +136,8 @@ class MobScriptCodeTest {
 		assertThrows(IllegalArgumentException.class, () -> code.decode("script mixed\nwait(duration=\"1s\", condition=\"true\")\n"));
         assertThrows(IllegalArgumentException.class, () -> code.decode("script test\nif kills(\"add\") > 1:\n"));
         assertThrows(IllegalArgumentException.class, () -> code.decode("script test\nelse:\n    wait(duration=\"1s\")\n"));
-        assertThrows(IllegalArgumentException.class, () -> code.decode("script test\nwhile var(\"x\") < 1:\n  wait(duration=\"1s\")\n"));
+        // A plain while (no max_iterations) is a Python-style loop now.
+        assertTrue(code.decode("script test\nwhile var(\"x\") < 1:\n  wait(duration=\"1s\")\n").usesLanguage());
     }
 
     @Test void outerElseClosesNestedBlocksAndConditionsValidate() {

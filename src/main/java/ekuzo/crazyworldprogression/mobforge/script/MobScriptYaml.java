@@ -32,6 +32,22 @@ public final class MobScriptYaml {
 		return new MobScript(id, decoded);
 	}
 
+	/** Command names that take no inputs and are written as {@code name()}. */
+	static final java.util.Set<String> BARE_COMMANDS = java.util.Set.of("finish_instance", "encounter_start", "encounter_end", "wipe");
+
+	/**
+	 * One command, as called from a Python-style script: {@code name(key=value, ...)}. Values are script values
+	 * (numbers, text, true/false, dicts for positions). Throws IllegalArgumentException naming the bad input.
+	 */
+	public MobScript.Step command(String name, Map<String, Object> inputs) {
+		Object body = inputs.isEmpty() && BARE_COMMANDS.contains(name) ? (Object) true : inputs;
+		MobScript.Step step = step(Map.of(name, body), name);
+		if (step instanceof MobScript.IfStep || step instanceof MobScript.ElseStep || step instanceof MobScript.EndIfStep
+				|| step instanceof MobScript.LoopStep || step instanceof MobScript.EndLoopStep)
+			throw new IllegalArgumentException(name + " is not a command; use if and while");
+		return step;
+	}
+
 	private MobScript.Step step(Object value, String field) {
 		Map<String, Object> step = map(value, field);
 		if (step.containsKey("mob_spawn")) return mobSpawn(map(step.get("mob_spawn"), field + ".mob_spawn"), field + ".mob_spawn");

@@ -5,8 +5,29 @@ import net.minecraft.resources.Identifier;
 
 import java.util.List;
 
-public record MobScript(String id, List<Step> steps) {
-	public MobScript { steps = steps == null ? List.of() : List.copyOf(steps); }
+/**
+ * A loaded script. Scripts in the older step format have {@code steps}; scripts that use the Python-style language
+ * (functions, variables, for, elif, ...) have a compiled {@code program} and no steps. {@code offset} is how far a
+ * program script was moved from where it was written (pocket instances, events placed in the world); step scripts are
+ * moved by rewriting their steps instead.
+ */
+public record MobScript(String id, List<Step> steps, ekuzo.crazyworldprogression.script.lang.Program program,
+                        net.minecraft.core.BlockPos offset) {
+	public MobScript {
+		steps = steps == null ? List.of() : List.copyOf(steps);
+		offset = offset == null ? net.minecraft.core.BlockPos.ZERO : offset;
+	}
+	public MobScript(String id, List<Step> steps) { this(id, steps, null, null); }
+	/** A script in the Python-style language. */
+	public static MobScript program(ekuzo.crazyworldprogression.script.lang.Program program) {
+		return new MobScript(program.id(), List.of(), program, null);
+	}
+	/** True for scripts in the Python-style language, run by the script VM. */
+	public boolean usesLanguage() { return program != null; }
+	/** The same program script moved by {@code delta} more. */
+	public MobScript moved(net.minecraft.core.BlockPos delta) {
+		return new MobScript(id, steps, program, offset.offset(delta));
+	}
 
 	public sealed interface Step permits SpawnStep, SpawnMobsStep, WaitDurationStep, SpawnEntityStep, WaitUntilStep, MobCastStep, SetPhaseStep, TriggerStep, RewardCurrencyStep, RewardItemStep, RewardLootStep, LootPoolStep, SkillXpStep, AchievementStep, VariableStep, EventStep, EventBoxStep, RedstoneStep, IfStep, ElseStep, EndIfStep, LoopStep, EndLoopStep, PortalLocationStep, BuildingStep, ParticleStep, ExplosionStep, SoundStep, StopSoundStep, DistancesStep, EffectStep, EncounterStartStep, EncounterEndStep, FinishInstanceStep, WipeStep, AreaStep, ReplaceBlocksStep, AuraStep, MessageStep, DespawnStep, MobHideStep, PlayersStep, TeleportStep, SetBlockStep, KillStep, BoatStep, RunScriptStep, StopScriptStep, ShuffleStep, SequenceStep, RevivePointStep { }
 	public record Position(double x, double y, double z) { }

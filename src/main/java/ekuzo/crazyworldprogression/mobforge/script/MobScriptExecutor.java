@@ -49,6 +49,12 @@ import net.minecraft.world.level.Level;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import java.util.concurrent.ThreadLocalRandom;
+import ekuzo.crazyworldprogression.script.lang.Arguments;
+import ekuzo.crazyworldprogression.script.lang.Builtin;
+import ekuzo.crazyworldprogression.script.lang.ScriptError;
+import ekuzo.crazyworldprogression.script.lang.ScriptInstance;
+import ekuzo.crazyworldprogression.script.lang.ScriptRun;
+import ekuzo.crazyworldprogression.script.lang.Values;
 
 public final class MobScriptExecutor {
 	private final Map<UUID, ActiveRun> active = new LinkedHashMap<>();
@@ -114,6 +120,11 @@ public final class MobScriptExecutor {
 			created.encountersCompleted = resume;
 			created.suppressRewards = true;
 			created.resumeFrom = (MobScript.EncounterEndStep) script.steps().get(created.step - 1);
+		}
+		if (script.usesLanguage()) {
+			ScriptInstance instance = new ScriptInstance(script.program(), name -> vmNative(created, name));
+			instance.output(text -> MobForge.LOGGER.info("[script {}] {}", script.id(), text));
+			created.vm = instance.start().host(created);
 		}
 		(ticking ? pending : active).put(id, created);
 		MobForge.LOGGER.info("Started MobForge script {} (run {}).", script.id(), id);
@@ -397,6 +408,7 @@ public final class MobScriptExecutor {
 				return false;
 			run.awaiting = null;
 		}
+		if (run.vm != null) return advanceVm(run, context);
 		int operations = 0;
 		while (run.step < run.script.steps().size()) {
 			if (++operations > 256) return false;
@@ -406,104 +418,7 @@ public final class MobScriptExecutor {
 				run.step++;
 				continue;
 			}
-			if (step instanceof MobScript.WaitDurationStep wait) {
-				run.step++;
-				run.wakeTick = clock + wait.ticks();
-				if (wait.ticks() > 0) return false;
-			} else if (step instanceof MobScript.SpawnStep spawn) {
-				run.step++;
-				spawn(run, spawn);
-			} else if (step instanceof MobScript.SpawnMobsStep spawn) {
-				run.step++;
-				spawnMobs(run, spawn);
-			} else if (step instanceof MobScript.SpawnEntityStep spawn) {
-				run.step++;
-				Vec3 position = run.anchors.get(spawn.at());
-				if (position == null) throw new IllegalArgumentException("Unknown anchor " + spawn.at() + " in script " + run.script.id());
-				if (run.groundSpawns) position = grounded(run, position.x, position.y, position.z);
-				SpawnContext spawnContext = new SpawnContext(run.level, position, 0, 0, run.encounterId, run.pocketInstanceId, run.id, Map.of());
-				// Deprecated spawn_entity: its save_as name works like a mob_spawn tag.
-				tagSpawned(run, EntitySpawnService.spawn(spawn.id(), spawnContext), spawn.saveAs());
-			} else if (step instanceof MobScript.WaitUntilStep wait) {
-				if (run.waitStartedAt < 0) run.waitStartedAt = clock;
-				if (!ScriptCondition.evaluate(wait.condition(), run.handles, context)) {
-					if (clock - run.waitStartedAt >= wait.timeoutTicks()) throw new IllegalStateException("wait timed out: " + wait.condition());
-					return false;
-				}
-				run.waitStartedAt = -1;
-				run.step++;
-			} else if (step instanceof MobScript.MobCastStep cast) {
-				run.step++;
-				boolean cast_ = false;
-				for (MobForgeHandle mob : tagged(run, cast.mob())) cast_ |= mob.castAbility(cast.ability());
-				if (!cast_) MobForge.LOGGER.debug("No mob tagged {} could cast {} in script {}", cast.mob(), cast.ability(), run.script.id());
-			} else if (step instanceof MobScript.SetPhaseStep phase) {
-				run.step++;
-				for (MobForgeHandle mob : tagged(run, phase.mob())) mob.setPhase(phase.phase());
-			} else if (step instanceof MobScript.TriggerStep trigger) {
-				run.step++;
-				ScriptSignals.trigger(run.id, trigger.event(), run.level, run.handles);
-			} else if (step instanceof MobScript.RewardCurrencyStep reward) {
-				run.step++;
-				rewardCurrency(run, reward);
-			} else if (step instanceof MobScript.RewardItemStep reward) {
-				run.step++;
-				rewardItem(run, reward);
-			} else if (step instanceof MobScript.RewardLootStep reward) {
-				run.step++;
-				rewardLoot(run, reward);
-			} else if (step instanceof MobScript.LootPoolStep loot) {
-				run.step++;
-				if (run.pocketInstanceId == null && loot.playerId().isBlank())
-					throw new IllegalStateException("Outside pocket instances loot() needs player= (for example an area's player list)");
-				for (UUID playerId : playerTargets(run, loot.playerId())) {
-					var player = run.level.getServer().getPlayerList().getPlayer(playerId);
-					if (player == null || player.level() != run.level) continue;
-					LootPoolService.roll(run.level.getServer(), player, loot.lootPoolId());
-					// A second roll by chance with the player's Dungeoning level.
-					if (ekuzo.crazyworldprogression.skills.Skills.bonusRoll(player, ekuzo.crazyworldprogression.skills.Skills.Skill.DUNGEONING))
-						LootPoolService.roll(run.level.getServer(), player, loot.lootPoolId());
-				}
-			} else if (step instanceof MobScript.SkillXpStep xp) {
-				run.step++;
-				var skill = ekuzo.crazyworldprogression.skills.Skills.Skill.parse(xp.skill());
-				for (UUID playerId : playerTargets(run, xp.playerId())) {
-					var player = run.level.getServer().getPlayerList().getPlayer(playerId);
-					if (player != null && player.level() == run.level)
-						ekuzo.crazyworldprogression.skills.Skills.add(player, skill, xp.amount());
-				}
-			} else if (step instanceof MobScript.AchievementStep achievement) {
-				run.step++;
-				var holder = run.level.getServer().getAdvancements().get(achievement.achievementId());
-				if (holder == null) throw new IllegalArgumentException("Unknown achievement " + achievement.achievementId());
-				for (UUID playerId : playerTargets(run, achievement.playerId())) {
-					var player = run.level.getServer().getPlayerList().getPlayer(playerId);
-					if (player == null || player.level() != run.level || ekuzo.crazyworldprogression.creative.TestKits.testing(player)) continue;
-					for (String criterion : player.getAdvancements().getOrStartProgress(holder).getRemainingCriteria())
-						player.getAdvancements().award(holder, criterion);
-				}
-			} else if (step instanceof MobScript.VariableStep variable) {
-				run.step++;
-				changeVariable(run, variable.name(), variable.operation(), variable.value());
-			} else if (step instanceof MobScript.EventStep event) {
-				int eventIndex = run.step;
-				run.step++;
-				run.watches.putIfAbsent(eventIndex, new Watch(event,
-						ScriptCondition.eventCounter(event.condition(), context)));
-			} else if (step instanceof MobScript.EventBoxStep box) {
-				run.step++;
-				ScriptCondition.Box area = new ScriptCondition.Box(box.min(), box.max(), box.mode(),
-						box.mobId(), box.playerVariable(), box.countVariable());
-				run.boxes.put(box.name(), area);
-				if (!box.countVariable().isEmpty()) run.variables.put(box.countVariable(), area.count(run.level));
-				if (box.charging() != null) run.chargers.put(box.name(), new Charger(box.charging()));
-				else run.chargers.remove(box.name());
-				if (box.delivery() != null) run.deliveries.put(box.name(), box.delivery());
-				else run.deliveries.remove(box.name());
-			} else if (step instanceof MobScript.RedstoneStep sensor) {
-				run.step++;
-				run.redstone.put(sensor.name(), BlockPos.containing(sensor.position().x(), sensor.position().y(), sensor.position().z()));
-			} else if (step instanceof MobScript.IfStep test) {
+			if (step instanceof MobScript.IfStep test) {
 				run.step = ScriptCondition.evaluate(test.condition(), run.handles, context)
 						? run.step + 1 : run.flow.falseJump.get(run.step);
 			} else if (step instanceof MobScript.ElseStep) {
@@ -523,215 +438,425 @@ public final class MobScriptExecutor {
 				run.step = run.flow.loopBack.get(run.step);
 				run.wakeTick = clock + 1;
 				return false;
-			} else if (step instanceof MobScript.PortalLocationStep portal) {
-				run.step++;
-				PortalService.changeLocation(run.level.getServer(), run.level.dimension().identifier(),
-						portal.portalId(), portal.action().equals("add") ? "add" : portal.deletesAll() ? "clear" : "remove",
-						portal.locationId(),
-						new Vec3(portal.position().x(), portal.position().y(), portal.position().z()),
-						portal.target() == null ? null : new Vec3(portal.target().x(), portal.target().y(), portal.target().z()));
-			} else if (step instanceof MobScript.BuildingStep building) {
-				BlockPos origin = BlockPos.containing(building.location().x(), building.location().y(),
-						building.location().z());
-				if (building.action().equals("add")) {
-				long next = BuildingService.clearPreviousBatch(run.level, origin,
-						run.buildingClearIndex);
-				if (next >= 0) {
-					run.buildingClearIndex = next;
-					run.wakeTick = clock + 1;
-					return false;
-				}
-				run.buildingClearIndex = 0;
-					long placed = BuildingService.spawnBatch(run.level, building.buildId(), origin, run.buildingPlaceIndex,
-							BuildingService.replaces(building.mode()));
-					if (placed >= 0) {
-						run.buildingPlaceIndex = placed;
-						run.wakeTick = clock + 1;
-						return false;
-					}
-					run.buildingPlaceIndex = 0;
-					run.step++;
-				} else {
-					long next = BuildingService.clearBatch(run.level, building.buildId(), origin,
-							run.buildingClearIndex, BuildingService.replaces(building.mode()));
-					if (next >= 0) {
-						run.buildingClearIndex = next;
-						run.wakeTick = clock + 1;
-						return false;
-					}
-					run.buildingClearIndex = 0;
-					run.step++;
-				}
-			} else if (step instanceof MobScript.ParticleStep particles) {
-				run.step++;
-				var particle = BuiltInRegistries.PARTICLE_TYPE.getValue(particles.particleId());
-				if (!(particle instanceof ParticleOptions options))
-					throw new IllegalArgumentException("Particle requires additional data: " + particles.particleId());
-				run.level.sendParticles(options, particles.location().x(), particles.location().y(),
-						particles.location().z(), particles.count(), particles.offset().x(),
-						particles.offset().y(), particles.offset().z(), particles.speed());
-			} else if (step instanceof MobScript.ExplosionStep explosion) {
-				run.step++;
-				run.level.explode(null, explosion.location().x(), explosion.location().y(),
-						explosion.location().z(), explosion.power(), Level.ExplosionInteraction.NONE);
-			} else if (step instanceof MobScript.DistancesStep distances) {
-				run.step++;
-				ekuzo.crazyworldprogression.portals.PortalEnvironmentService.scriptDistances(run.level,
-						distances.view(), distances.simulation());
-			} else if (step instanceof MobScript.SoundStep sound) {
-				run.step++;
-				var event = BuiltInRegistries.SOUND_EVENT.getValue(sound.soundId());
-				if (event == null) throw new IllegalArgumentException("Unknown sound " + sound.soundId());
-				playedSounds.computeIfAbsent(run.level, ignored -> new java.util.HashSet<>()).add(sound.soundId());
-				if (sound.location() != null) run.level.playSound(null, sound.location().x(), sound.location().y(),
-						sound.location().z(), event, SoundSource.MASTER, 1.0F, 1.0F);
-				else {
-					var holder = BuiltInRegistries.SOUND_EVENT.wrapAsHolder(event);
-					long seed = run.level.getRandom().nextLong();
-					for (var player : run.level.players())
-						player.connection.send(new net.minecraft.network.protocol.game.ClientboundSoundEntityPacket(
-								holder, SoundSource.MASTER, player, 1.0F, 1.0F, seed));
-				}
-			} else if (step instanceof MobScript.StopSoundStep stop) {
-				run.step++;
-				if (stop.soundId() == null) stopSounds(run.level);
-				else stopSound(run.level, stop.soundId());
-			} else if (step instanceof MobScript.EffectStep effect) {
-				run.step++;
-				var holder = BuiltInRegistries.MOB_EFFECT.get(ResourceKey.create(Registries.MOB_EFFECT,
-						effect.effectId())).orElseThrow(() -> new IllegalArgumentException("Unknown effect " + effect.effectId()));
-				for (UUID playerId : playerTargets(run, effect.playerId())) {
-					var player = run.level.getServer().getPlayerList().getPlayer(playerId);
-					if (player == null || player.level() != run.level) continue;
-					if (effect.action().equals("remove")) player.removeEffect(holder);
-					else player.addEffect(new MobEffectInstance(holder, -1, effect.amplifier()));
-				}
-			} else if (step instanceof MobScript.FinishInstanceStep finish) {
-				run.step++;
-				MobScript.Position spawn = finish.spawn();
-				PortalService.finishInstance(run.level,
-						spawn == null ? null : new Vec3(spawn.x(), spawn.y(), spawn.z()));
-			} else if (step instanceof MobScript.EncounterStartStep) {
-				if (!clearScriptManaged(run)) return false;
-				run.step++;
-				run.suppressRewards = false;
-				RaidService.start(run.level);
-			} else if (step instanceof MobScript.EncounterEndStep end) {
-				if (!clearScriptManaged(run)) return false;
-				run.step++;
-				run.encountersCompleted++;
-				// Store the new spawn first so a clutch clear (wipe pending) respawns everyone there.
-				if (end.spawn() != null) RaidService.moveSpawn(run.level, end.spawn().x(), end.spawn().y(),
-						end.spawn().z(), false);
-				RaidService.complete(run.level);
-				RaidCheckpoints.encounterCompleted(run.level, run.encountersCompleted);
-			} else if (step instanceof MobScript.WipeStep) {
-				run.step++;
-				RaidService.forceWipe(run.level);
-			} else if (step instanceof MobScript.AreaStep area) {
-				run.step++;
-				run.areas.put(area.name(), area);
-			} else if (step instanceof MobScript.ReplaceBlocksStep replace) {
-				run.step++;
-				replaceBlocks(run, replace);
-			} else if (step instanceof MobScript.AuraStep aura) {
-				run.step++;
-				if (aura.action().equals("remove")) run.auras.remove(aura.name());
-				else run.auras.put(aura.name(), aura);
-			} else if (step instanceof MobScript.MessageStep message) {
-				run.step++;
-				message(run, message);
-			} else if (step instanceof MobScript.MobHideStep hide) {
-				run.step++;
-				ScriptEntityHandle handle = run.handles.get(hide.tag());
-				List<ScriptEntityHandle> members = handle instanceof TagGroup group ? group.living()
-						: handle == null ? List.of() : List.of(handle);
-				for (ScriptEntityHandle member : members) {
-					Entity entity = run.level.getEntity(member.uuid());
-					if (entity == null || !entity.isAlive()) continue;
-					run.level.sendParticles(net.minecraft.core.particles.ParticleTypes.POOF, entity.getX(),
-							entity.getY() + entity.getBbHeight() / 2, entity.getZ(), 20, 0.4, 0.6, 0.4, 0.02);
-					entity.setInvulnerable(hide.hidden());
-					entity.setInvisible(hide.hidden());
-					entity.setSilent(hide.hidden());
-					entity.setNoGravity(hide.hidden());
-					if (entity instanceof net.minecraft.world.entity.Mob mob) {
-						mob.setNoAi(hide.hidden());
-						if (hide.hidden()) mob.setTarget(null);
-					}
-					entity.setDeltaMovement(Vec3.ZERO);
-					if (hide.location() != null)
-						entity.teleportTo(hide.location().x(), hide.location().y(), hide.location().z());
-				}
-			} else if (step instanceof MobScript.DespawnStep despawn) {
-				run.step++;
-				ScriptEntityHandle handle = run.handles.get(despawn.tag());
-				List<ScriptEntityHandle> members = handle instanceof TagGroup group ? group.living()
-						: handle == null ? List.of() : List.of(handle);
-				for (ScriptEntityHandle member : members) {
-					Entity entity = run.level.getEntity(member.uuid());
-					if (entity == null || !entity.isAlive()) continue;
-					run.level.sendParticles(net.minecraft.core.particles.ParticleTypes.POOF, entity.getX(),
-							entity.getY() + entity.getBbHeight() / 2, entity.getZ(), 10, 0.3, 0.4, 0.3, 0.02);
-					entity.discard();
-				}
-			} else if (step instanceof MobScript.PlayersStep players) {
-				run.step++;
-				changePlayers(run, players);
-			} else if (step instanceof MobScript.TeleportStep teleport) {
-				run.step++;
-				teleport(run, teleport);
-			} else if (step instanceof MobScript.SetBlockStep set) {
-				run.step++;
-				if (!BuiltInRegistries.BLOCK.containsKey(set.block()))
-					throw new IllegalArgumentException("Unknown block " + set.block());
-				BlockPos target = BlockPos.containing(set.location().x(), set.location().y(), set.location().z());
-				ekuzo.crazyworldprogression.buildings.BuildingService.recordScriptEdit(run.level, target, target);
-				run.level.setBlock(target, BuiltInRegistries.BLOCK.getValue(set.block()).defaultBlockState(), 3);
-			} else if (step instanceof MobScript.KillStep kill) {
-				run.step++;
-				for (var player : onlinePlayers(run, kill.playerId()))
-					if (player.isAlive() && !player.isSpectator() && !player.isCreative()) player.kill(run.level);
-			} else if (step instanceof MobScript.BoatStep boat) {
-				run.step++;
-				if (boat.action().equals("remove")) removeVehicles(run, new java.util.ArrayList<>(playerTargets(run, boat.playerId())));
-				else spawnVehicle(run, boat);
-			} else if (step instanceof MobScript.RunScriptStep runStep) {
-				run.step++;
-				MobScript child = MobForge.SCRIPTS.get(runStep.script())
-						.orElseThrow(() -> new IllegalArgumentException("Unknown script " + runStep.script()));
-				if (!run.delta.equals(BlockPos.ZERO))
-					child = ekuzo.crazyworldprogression.portals.PocketEditorService.translate(child, run.delta);
-				UUID childId = start(child, run.level, run.anchors, run.encounterId, run.pocketInstanceId,
-						run.groundSpawns, 0, run.delta, run.variables, run.playerVariables);
-				if (runStep.waitForEnd()) {
-					run.awaiting = childId;
-					return false;
-				}
-			} else if (step instanceof MobScript.StopScriptStep stop) {
-				run.step++;
-				stopScript(run.level, stop.script(), run.id);
-			} else if (step instanceof MobScript.RevivePointStep revive) {
-				run.step++;
-				Vec3 point = revive.location() == null ? null
-						: new Vec3(revive.location().x(), revive.location().y(), revive.location().z());
-				for (var player : onlinePlayers(run, revive.playerId())) RaidService.setRevivePoint(player, point);
-			} else if (step instanceof MobScript.ShuffleStep shuffle) {
-				run.step++;
-				List<Long> values = ScriptRandom.shuffle(shuffle.count(), ThreadLocalRandom.current());
-				for (int i = 0; i < values.size(); i++) setNumber(run, shuffle.name() + "_" + (i + 1), values.get(i));
-			} else if (step instanceof MobScript.SequenceStep sequence) {
-				run.step++;
-				long answer = run.variables.getOrDefault(sequence.answer(), 0L);
-				if (answer < 1 || answer > sequence.options())
-					throw new IllegalStateException("sequence answer variable " + sequence.answer() + " must hold 1 to "
-							+ sequence.options() + ", not " + answer);
-				List<Long> values = ScriptRandom.sequence(sequence.length(), sequence.options(), answer,
-						sequence.hits(), ThreadLocalRandom.current());
-				for (int i = 0; i < values.size(); i++) setNumber(run, sequence.name() + "_" + (i + 1), values.get(i));
+			} else {
+				int index = run.step;
+				Outcome outcome = perform(run, step, context, index);
+				if (outcome == Outcome.RETRY) return false;
+				run.step = index + 1;
+				if (outcome == Outcome.PAUSE) return false;
 			}
 		}
 		return run.watches.isEmpty();
+	}
+
+	// ---- Python-style scripts (script/lang VM) ----
+
+	/** Instructions a script may run per tick; past it the script continues next tick. */
+	private static final int VM_BUDGET = 20_000;
+	private final MobScriptYaml commandReader = new MobScriptYaml();
+
+	/**
+	 * Runs a Python-style script. Commands run as the same steps old scripts use; a command that has to wait (wait,
+	 * wait_until, building batches, run_script(wait=true)) pauses the script until it is done.
+	 */
+	private boolean advanceVm(ActiveRun run, ScriptCondition.Context context) {
+		if (run.retry != null) {
+			Outcome outcome = perform(run, run.retry, context, run.retryKey);
+			if (outcome == Outcome.RETRY) return false;
+			run.retry = null;
+			if (outcome == Outcome.PAUSE) return false;
+		}
+		if (canceled.contains(run.id)) return true;
+		run.vmContext = context;
+		ScriptRun.Status status;
+		try {
+			status = run.vm.resume(VM_BUDGET);
+		} finally {
+			run.vmContext = null;
+		}
+		return switch (status) {
+			case FINISHED, CANCELED -> run.watches.isEmpty();
+			case FAILED -> throw new IllegalStateException(run.vm.error().getMessage(), run.vm.error());
+			default -> false;
+		};
+	}
+
+	/** The game's functions for one run: MobForge commands, checks and log(). Null for any other name. */
+	private Object vmNative(ActiveRun run, String name) {
+		if (ScriptCommands.isCommand(name)) return new Builtin(name, (vm, args) -> vmCommand(run, vm, name, args));
+		if (ScriptCommands.isCheck(name)) return new Builtin(name, (vm, args) -> vmCheck(run, name, args));
+		if (name.equals("log")) return new Builtin(name, (vm, args) -> {
+			StringBuilder text = new StringBuilder();
+			for (Object value : args.positional()) text.append(text.isEmpty() ? "" : " ").append(Values.str(value));
+			MobForge.LOGGER.info("[script {}] {}", run.script.id(), text);
+			return null;
+		});
+		return null;
+	}
+
+	private Object vmCommand(ActiveRun run, ScriptRun vm, String name, Arguments args) {
+		MobScript.Step step;
+		try {
+			step = commandReader.command(name, ScriptCommands.inputs(name, args));
+		} catch (ScriptError error) {
+			throw error;
+		} catch (RuntimeException error) {
+			throw new ScriptError(args.line(), ScriptCommands.clean(name, error.getMessage()));
+		}
+		step = ekuzo.crazyworldprogression.portals.PocketEditorService.translate(step, run.script.offset());
+		if (run.suppressRewards && rewardStep(step)) return null;
+		// Event watchers are keyed by the line that started them, so a watcher in a loop is added once (as before).
+		int key = -1 - args.line();
+		Outcome outcome = perform(run, step, vmContext(run), key);
+		if (outcome == Outcome.RETRY) {
+			run.retry = step;
+			run.retryKey = key;
+			vm.suspend("retry");
+		} else if (outcome == Outcome.PAUSE) {
+			vm.suspend("wait");
+		}
+		return null;
+	}
+
+	private ScriptCondition.Context vmContext(ActiveRun run) {
+		return run.vmContext != null ? run.vmContext : run.context(clock, script -> isRunning(run.level, script));
+	}
+
+	/** Checks give their value (a number, true/false, a phase name) for use in any expression. */
+	private Object vmCheck(ActiveRun run, String name, Arguments args) {
+		ScriptCondition.Context context = vmContext(run);
+		if (name.equals("elapsed")) {
+			args.allowOnly(0);
+			return context.elapsedTicks() / 20;
+		}
+		if (name.equals("powered") && args.size() == 3) {
+			args.allowOnly(3);
+			BlockPos pos = new BlockPos((int) args.requireLong(0, "x"), (int) args.requireLong(1, "y"),
+					(int) args.requireLong(2, "z")).offset(run.script.offset());
+			return ScriptCondition.powered(run.level, pos);
+		}
+		if (name.equals("blocks")) {
+			args.allowOnly(2, "box", "block");
+			String box = args.requireString(0, "box");
+			Identifier block = Identifier.tryParse(args.requireString(1, "block"));
+			if (block == null) throw args.error("needs a block ID such as minecraft:stone");
+			return ScriptCondition.countBlocks(context, box, block);
+		}
+		args.allowOnly(1, "name");
+		String key = args.requireString(0, "name");
+		return switch (name) {
+			case "var" -> run.variables.getOrDefault(key, 0L);
+			case "kills" -> run.kills.getOrDefault(key, 0L);
+			case "box_triggers" -> run.boxTriggers.getOrDefault(key, 0L);
+			case "portal_used" -> {
+				Identifier portal = Identifier.tryParse(key);
+				if (portal == null) throw args.error("needs a portal ID");
+				yield run.portalUses.getOrDefault(portal, 0L);
+			}
+			case "platform_active" -> run.variables.getOrDefault("platform_active." + key, 0L) != 0L;
+			case "powered" -> {
+				BlockPos pos = run.redstone.get(key);
+				if (pos == null) throw args.error("unknown redstone sensor " + key);
+				yield ScriptCondition.powered(run.level, pos);
+			}
+			case "players_in" -> {
+				MobScript.AreaStep area = run.areas.get(key);
+				if (area != null) yield run.level.players().stream()
+						.filter(player -> !player.isSpectator() && area.contains(player.position())).count();
+				ScriptCondition.Box box = run.boxes.get(key);
+				if (box == null) throw args.error("unknown area or event box " + key);
+				yield box.count(run.level);
+			}
+			case "count" -> context.listSize().applyAsLong(key);
+			case "standing" -> context.standing().applyAsLong(key);
+			case "running" -> isRunning(run.level, key);
+			case "dead", "alive", "health_percent", "phase" -> {
+				ScriptEntityHandle handle = run.handles.get(key);
+				if (handle == null) {
+					// Nothing spawned under this tag (yet): nothing alive.
+					if (name.equals("dead")) yield true;
+					if (name.equals("alive")) yield 0L;
+					throw args.error("no mob tagged " + key);
+				}
+				yield switch (name) {
+					case "dead" -> !handle.isAlive();
+					case "alive" -> (long) (handle instanceof TagGroup group ? group.living().size() : handle.isAlive() ? 1 : 0);
+					case "health_percent" -> handle.maxHealth() <= 0 ? 0.0 : (double) handle.health() / handle.maxHealth();
+					default -> handle instanceof TagGroup group ? group.phase()
+							: handle instanceof MobForgeHandle mob ? mob.phase().orElse("") : "";
+				};
+			}
+			default -> throw args.error("is not available here");
+		};
+	}
+
+	/** What a step did: finished, finished and the run waits (wait, run_script(wait=true)), or not finished yet. */
+	private enum Outcome { DONE, PAUSE, RETRY }
+
+	/**
+	 * Runs one command step. {@code key} identifies the step for event watchers; RETRY means the step runs again next
+	 * tick (wait_until, building batches, encounter clearing).
+	 */
+	private Outcome perform(ActiveRun run, MobScript.Step step, ScriptCondition.Context context, int key) {
+		if (step instanceof MobScript.WaitDurationStep wait) {
+			run.wakeTick = clock + wait.ticks();
+			if (wait.ticks() > 0) return Outcome.PAUSE;
+		} else if (step instanceof MobScript.SpawnStep spawn) {
+			spawn(run, spawn);
+		} else if (step instanceof MobScript.SpawnMobsStep spawn) {
+			spawnMobs(run, spawn);
+		} else if (step instanceof MobScript.SpawnEntityStep spawn) {
+			Vec3 position = run.anchors.get(spawn.at());
+			if (position == null) throw new IllegalArgumentException("Unknown anchor " + spawn.at() + " in script " + run.script.id());
+			if (run.groundSpawns) position = grounded(run, position.x, position.y, position.z);
+			SpawnContext spawnContext = new SpawnContext(run.level, position, 0, 0, run.encounterId, run.pocketInstanceId, run.id, Map.of());
+			// Deprecated spawn_entity: its save_as name works like a mob_spawn tag.
+			tagSpawned(run, EntitySpawnService.spawn(spawn.id(), spawnContext), spawn.saveAs());
+		} else if (step instanceof MobScript.WaitUntilStep wait) {
+			if (run.waitStartedAt < 0) run.waitStartedAt = clock;
+			if (!ScriptCondition.evaluate(wait.condition(), run.handles, context)) {
+				if (clock - run.waitStartedAt >= wait.timeoutTicks()) throw new IllegalStateException("wait timed out: " + wait.condition());
+				return Outcome.RETRY;
+			}
+			run.waitStartedAt = -1;
+		} else if (step instanceof MobScript.MobCastStep cast) {
+			boolean cast_ = false;
+			for (MobForgeHandle mob : tagged(run, cast.mob())) cast_ |= mob.castAbility(cast.ability());
+			if (!cast_) MobForge.LOGGER.debug("No mob tagged {} could cast {} in script {}", cast.mob(), cast.ability(), run.script.id());
+		} else if (step instanceof MobScript.SetPhaseStep phase) {
+			for (MobForgeHandle mob : tagged(run, phase.mob())) mob.setPhase(phase.phase());
+		} else if (step instanceof MobScript.TriggerStep trigger) {
+			ScriptSignals.trigger(run.id, trigger.event(), run.level, run.handles);
+		} else if (step instanceof MobScript.RewardCurrencyStep reward) {
+			rewardCurrency(run, reward);
+		} else if (step instanceof MobScript.RewardItemStep reward) {
+			rewardItem(run, reward);
+		} else if (step instanceof MobScript.RewardLootStep reward) {
+			rewardLoot(run, reward);
+		} else if (step instanceof MobScript.LootPoolStep loot) {
+			if (run.pocketInstanceId == null && loot.playerId().isBlank())
+				throw new IllegalStateException("Outside pocket instances loot() needs player= (for example an area's player list)");
+			for (UUID playerId : playerTargets(run, loot.playerId())) {
+				var player = run.level.getServer().getPlayerList().getPlayer(playerId);
+				if (player == null || player.level() != run.level) continue;
+				LootPoolService.roll(run.level.getServer(), player, loot.lootPoolId());
+				// A second roll by chance with the player's Dungeoning level.
+				if (ekuzo.crazyworldprogression.skills.Skills.bonusRoll(player, ekuzo.crazyworldprogression.skills.Skills.Skill.DUNGEONING))
+					LootPoolService.roll(run.level.getServer(), player, loot.lootPoolId());
+			}
+		} else if (step instanceof MobScript.SkillXpStep xp) {
+			var skill = ekuzo.crazyworldprogression.skills.Skills.Skill.parse(xp.skill());
+			for (UUID playerId : playerTargets(run, xp.playerId())) {
+				var player = run.level.getServer().getPlayerList().getPlayer(playerId);
+				if (player != null && player.level() == run.level)
+					ekuzo.crazyworldprogression.skills.Skills.add(player, skill, xp.amount());
+			}
+		} else if (step instanceof MobScript.AchievementStep achievement) {
+			var holder = run.level.getServer().getAdvancements().get(achievement.achievementId());
+			if (holder == null) throw new IllegalArgumentException("Unknown achievement " + achievement.achievementId());
+			for (UUID playerId : playerTargets(run, achievement.playerId())) {
+				var player = run.level.getServer().getPlayerList().getPlayer(playerId);
+				if (player == null || player.level() != run.level || ekuzo.crazyworldprogression.creative.TestKits.testing(player)) continue;
+				for (String criterion : player.getAdvancements().getOrStartProgress(holder).getRemainingCriteria())
+					player.getAdvancements().award(holder, criterion);
+			}
+		} else if (step instanceof MobScript.VariableStep variable) {
+			changeVariable(run, variable.name(), variable.operation(), variable.value());
+		} else if (step instanceof MobScript.EventStep event) {
+			run.watches.putIfAbsent(key, new Watch(event,
+					ScriptCondition.eventCounter(event.condition(), context)));
+		} else if (step instanceof MobScript.EventBoxStep box) {
+			ScriptCondition.Box area = new ScriptCondition.Box(box.min(), box.max(), box.mode(),
+					box.mobId(), box.playerVariable(), box.countVariable());
+			run.boxes.put(box.name(), area);
+			if (!box.countVariable().isEmpty()) run.variables.put(box.countVariable(), area.count(run.level));
+			if (box.charging() != null) run.chargers.put(box.name(), new Charger(box.charging()));
+			else run.chargers.remove(box.name());
+			if (box.delivery() != null) run.deliveries.put(box.name(), box.delivery());
+			else run.deliveries.remove(box.name());
+		} else if (step instanceof MobScript.RedstoneStep sensor) {
+			run.redstone.put(sensor.name(), BlockPos.containing(sensor.position().x(), sensor.position().y(), sensor.position().z()));
+		} else if (step instanceof MobScript.PortalLocationStep portal) {
+			PortalService.changeLocation(run.level.getServer(), run.level.dimension().identifier(),
+					portal.portalId(), portal.action().equals("add") ? "add" : portal.deletesAll() ? "clear" : "remove",
+					portal.locationId(),
+					new Vec3(portal.position().x(), portal.position().y(), portal.position().z()),
+					portal.target() == null ? null : new Vec3(portal.target().x(), portal.target().y(), portal.target().z()));
+		} else if (step instanceof MobScript.BuildingStep building) {
+			BlockPos origin = BlockPos.containing(building.location().x(), building.location().y(),
+					building.location().z());
+			if (building.action().equals("add")) {
+			long next = BuildingService.clearPreviousBatch(run.level, origin,
+					run.buildingClearIndex);
+			if (next >= 0) {
+				run.buildingClearIndex = next;
+				run.wakeTick = clock + 1;
+				return Outcome.RETRY;
+			}
+			run.buildingClearIndex = 0;
+				long placed = BuildingService.spawnBatch(run.level, building.buildId(), origin, run.buildingPlaceIndex,
+						BuildingService.replaces(building.mode()));
+				if (placed >= 0) {
+					run.buildingPlaceIndex = placed;
+					run.wakeTick = clock + 1;
+					return Outcome.RETRY;
+				}
+				run.buildingPlaceIndex = 0;
+				} else {
+				long next = BuildingService.clearBatch(run.level, building.buildId(), origin,
+						run.buildingClearIndex, BuildingService.replaces(building.mode()));
+				if (next >= 0) {
+					run.buildingClearIndex = next;
+					run.wakeTick = clock + 1;
+					return Outcome.RETRY;
+				}
+				run.buildingClearIndex = 0;
+				}
+		} else if (step instanceof MobScript.ParticleStep particles) {
+			var particle = BuiltInRegistries.PARTICLE_TYPE.getValue(particles.particleId());
+			if (!(particle instanceof ParticleOptions options))
+				throw new IllegalArgumentException("Particle requires additional data: " + particles.particleId());
+			run.level.sendParticles(options, particles.location().x(), particles.location().y(),
+					particles.location().z(), particles.count(), particles.offset().x(),
+					particles.offset().y(), particles.offset().z(), particles.speed());
+		} else if (step instanceof MobScript.ExplosionStep explosion) {
+			run.level.explode(null, explosion.location().x(), explosion.location().y(),
+					explosion.location().z(), explosion.power(), Level.ExplosionInteraction.NONE);
+		} else if (step instanceof MobScript.DistancesStep distances) {
+			ekuzo.crazyworldprogression.portals.PortalEnvironmentService.scriptDistances(run.level,
+					distances.view(), distances.simulation());
+		} else if (step instanceof MobScript.SoundStep sound) {
+			var event = BuiltInRegistries.SOUND_EVENT.getValue(sound.soundId());
+			if (event == null) throw new IllegalArgumentException("Unknown sound " + sound.soundId());
+			playedSounds.computeIfAbsent(run.level, ignored -> new java.util.HashSet<>()).add(sound.soundId());
+			if (sound.location() != null) run.level.playSound(null, sound.location().x(), sound.location().y(),
+					sound.location().z(), event, SoundSource.MASTER, 1.0F, 1.0F);
+			else {
+				var holder = BuiltInRegistries.SOUND_EVENT.wrapAsHolder(event);
+				long seed = run.level.getRandom().nextLong();
+				for (var player : run.level.players())
+					player.connection.send(new net.minecraft.network.protocol.game.ClientboundSoundEntityPacket(
+							holder, SoundSource.MASTER, player, 1.0F, 1.0F, seed));
+			}
+		} else if (step instanceof MobScript.StopSoundStep stop) {
+			if (stop.soundId() == null) stopSounds(run.level);
+			else stopSound(run.level, stop.soundId());
+		} else if (step instanceof MobScript.EffectStep effect) {
+			var holder = BuiltInRegistries.MOB_EFFECT.get(ResourceKey.create(Registries.MOB_EFFECT,
+					effect.effectId())).orElseThrow(() -> new IllegalArgumentException("Unknown effect " + effect.effectId()));
+			for (UUID playerId : playerTargets(run, effect.playerId())) {
+				var player = run.level.getServer().getPlayerList().getPlayer(playerId);
+				if (player == null || player.level() != run.level) continue;
+				if (effect.action().equals("remove")) player.removeEffect(holder);
+				else player.addEffect(new MobEffectInstance(holder, -1, effect.amplifier()));
+			}
+		} else if (step instanceof MobScript.FinishInstanceStep finish) {
+			MobScript.Position spawn = finish.spawn();
+			PortalService.finishInstance(run.level,
+					spawn == null ? null : new Vec3(spawn.x(), spawn.y(), spawn.z()));
+		} else if (step instanceof MobScript.EncounterStartStep) {
+			if (!clearScriptManaged(run)) return Outcome.RETRY;
+			run.suppressRewards = false;
+			RaidService.start(run.level);
+		} else if (step instanceof MobScript.EncounterEndStep end) {
+			if (!clearScriptManaged(run)) return Outcome.RETRY;
+			run.encountersCompleted++;
+			// Store the new spawn first so a clutch clear (wipe pending) respawns everyone there.
+			if (end.spawn() != null) RaidService.moveSpawn(run.level, end.spawn().x(), end.spawn().y(),
+					end.spawn().z(), false);
+			RaidService.complete(run.level);
+			RaidCheckpoints.encounterCompleted(run.level, run.encountersCompleted);
+		} else if (step instanceof MobScript.WipeStep) {
+			RaidService.forceWipe(run.level);
+		} else if (step instanceof MobScript.AreaStep area) {
+			run.areas.put(area.name(), area);
+		} else if (step instanceof MobScript.ReplaceBlocksStep replace) {
+			replaceBlocks(run, replace);
+		} else if (step instanceof MobScript.AuraStep aura) {
+			if (aura.action().equals("remove")) run.auras.remove(aura.name());
+			else run.auras.put(aura.name(), aura);
+		} else if (step instanceof MobScript.MessageStep message) {
+			message(run, message);
+		} else if (step instanceof MobScript.MobHideStep hide) {
+			ScriptEntityHandle handle = run.handles.get(hide.tag());
+			List<ScriptEntityHandle> members = handle instanceof TagGroup group ? group.living()
+					: handle == null ? List.of() : List.of(handle);
+			for (ScriptEntityHandle member : members) {
+				Entity entity = run.level.getEntity(member.uuid());
+				if (entity == null || !entity.isAlive()) continue;
+				run.level.sendParticles(net.minecraft.core.particles.ParticleTypes.POOF, entity.getX(),
+						entity.getY() + entity.getBbHeight() / 2, entity.getZ(), 20, 0.4, 0.6, 0.4, 0.02);
+				entity.setInvulnerable(hide.hidden());
+				entity.setInvisible(hide.hidden());
+				entity.setSilent(hide.hidden());
+				entity.setNoGravity(hide.hidden());
+				if (entity instanceof net.minecraft.world.entity.Mob mob) {
+					mob.setNoAi(hide.hidden());
+					if (hide.hidden()) mob.setTarget(null);
+				}
+				entity.setDeltaMovement(Vec3.ZERO);
+				if (hide.location() != null)
+					entity.teleportTo(hide.location().x(), hide.location().y(), hide.location().z());
+			}
+		} else if (step instanceof MobScript.DespawnStep despawn) {
+			ScriptEntityHandle handle = run.handles.get(despawn.tag());
+			List<ScriptEntityHandle> members = handle instanceof TagGroup group ? group.living()
+					: handle == null ? List.of() : List.of(handle);
+			for (ScriptEntityHandle member : members) {
+				Entity entity = run.level.getEntity(member.uuid());
+				if (entity == null || !entity.isAlive()) continue;
+				run.level.sendParticles(net.minecraft.core.particles.ParticleTypes.POOF, entity.getX(),
+						entity.getY() + entity.getBbHeight() / 2, entity.getZ(), 10, 0.3, 0.4, 0.3, 0.02);
+				entity.discard();
+			}
+		} else if (step instanceof MobScript.PlayersStep players) {
+			changePlayers(run, players);
+		} else if (step instanceof MobScript.TeleportStep teleport) {
+			teleport(run, teleport);
+		} else if (step instanceof MobScript.SetBlockStep set) {
+			if (!BuiltInRegistries.BLOCK.containsKey(set.block()))
+				throw new IllegalArgumentException("Unknown block " + set.block());
+			BlockPos target = BlockPos.containing(set.location().x(), set.location().y(), set.location().z());
+			ekuzo.crazyworldprogression.buildings.BuildingService.recordScriptEdit(run.level, target, target);
+			run.level.setBlock(target, BuiltInRegistries.BLOCK.getValue(set.block()).defaultBlockState(), 3);
+		} else if (step instanceof MobScript.KillStep kill) {
+			for (var player : onlinePlayers(run, kill.playerId()))
+				if (player.isAlive() && !player.isSpectator() && !player.isCreative()) player.kill(run.level);
+		} else if (step instanceof MobScript.BoatStep boat) {
+			if (boat.action().equals("remove")) removeVehicles(run, new java.util.ArrayList<>(playerTargets(run, boat.playerId())));
+			else spawnVehicle(run, boat);
+		} else if (step instanceof MobScript.RunScriptStep runStep) {
+			MobScript child = MobForge.SCRIPTS.get(runStep.script())
+					.orElseThrow(() -> new IllegalArgumentException("Unknown script " + runStep.script()));
+			if (!run.delta.equals(BlockPos.ZERO))
+				child = ekuzo.crazyworldprogression.portals.PocketEditorService.translate(child, run.delta);
+			UUID childId = start(child, run.level, run.anchors, run.encounterId, run.pocketInstanceId,
+					run.groundSpawns, 0, run.delta, run.variables, run.playerVariables);
+			if (runStep.waitForEnd()) {
+				run.awaiting = childId;
+				return Outcome.PAUSE;
+			}
+		} else if (step instanceof MobScript.StopScriptStep stop) {
+			stopScript(run.level, stop.script(), run.id);
+		} else if (step instanceof MobScript.RevivePointStep revive) {
+			Vec3 point = revive.location() == null ? null
+					: new Vec3(revive.location().x(), revive.location().y(), revive.location().z());
+			for (var player : onlinePlayers(run, revive.playerId())) RaidService.setRevivePoint(player, point);
+		} else if (step instanceof MobScript.ShuffleStep shuffle) {
+			List<Long> values = ScriptRandom.shuffle(shuffle.count(), ThreadLocalRandom.current());
+			for (int i = 0; i < values.size(); i++) setNumber(run, shuffle.name() + "_" + (i + 1), values.get(i));
+		} else if (step instanceof MobScript.SequenceStep sequence) {
+			long answer = run.variables.getOrDefault(sequence.answer(), 0L);
+			if (answer < 1 || answer > sequence.options())
+				throw new IllegalStateException("sequence answer variable " + sequence.answer() + " must hold 1 to "
+						+ sequence.options() + ", not " + answer);
+			List<Long> values = ScriptRandom.sequence(sequence.length(), sequence.options(), answer,
+					sequence.hits(), ThreadLocalRandom.current());
+			for (int i = 0; i < values.size(); i++) setNumber(run, sequence.name() + "_" + (i + 1), values.get(i));
+		} else {
+			throw new IllegalStateException("Unsupported script step " + step.getClass().getSimpleName());
+		}
+		return Outcome.DONE;
 	}
 	/**
 	 * Players inside an area join its player list; someone on the list who is outside gets a countdown in the action
@@ -1456,6 +1581,11 @@ public final class MobScriptExecutor {
 		private long waitStartedAt = -1;
 		private long buildingClearIndex;
 		private long buildingPlaceIndex;
+		/** Python-style scripts: the running program, the command it repeats next tick, and this tick's checks. */
+		private ScriptRun vm;
+		private MobScript.Step retry;
+		private int retryKey;
+		private ScriptCondition.Context vmContext;
 		private ActiveRun(UUID id, MobScript script, ServerLevel level, Map<String, Vec3> anchors,
 		                  UUID encounterId, UUID pocketInstanceId, boolean groundSpawns, BlockPos delta,
 		                  Map<String, Long> variables, Map<String, Set<UUID>> playerVariables) {

@@ -29,8 +29,10 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
 /**
@@ -61,7 +63,11 @@ public final class QuestService {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> reload(server));
         ServerLivingEntityEvents.AFTER_DEATH.register(QuestService::killed);
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> server.execute(() -> joined(handler.player)));
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> QuestGuide.forget(handler.player));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            QuestGuide.forget(handler.player);
+            INSIDE.remove(handler.player.getUUID());
+            OFFERS.remove(handler.player.getUUID());
+        });
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             if (server.getTickCount() % 20 != 0) return;
             long today = QuestDaily.today();
@@ -75,6 +81,7 @@ public final class QuestService {
                     QuestNetworking.sync(player);
                 }
                 reach(player);
+                placeStarts(player);
             }
         });
         Npcs.onDeath((npc, npcId, tag, level, position) -> npcDied(level.getServer(), npcId));
@@ -118,7 +125,8 @@ public final class QuestService {
             QuestLog.Entry entry = clanEntry(player.level().getServer(), clan, quest, today);
             QuestLog.Entry own = log.entry(quest.id());
             int completions = Math.max(entry.completions(), own == null ? 0 : own.completions());
-            log = log.with(quest.id(), new QuestLog.Entry(entry.status(), entry.step(), entry.progress(), completions, entry.day()));
+            log = log.with(quest.id(), new QuestLog.Entry(entry.status(), entry.step(), entry.progress(), completions, entry.day(),
+                    entry.path(), entry.outcome()));
         }
         return log;
     }
@@ -222,7 +230,10 @@ public final class QuestService {
     }
 
     /** Completes the quest (with its rewards, under the reward rule) whatever step the player is on. */
-    public static void complete(ServerPlayer player, String questId) {
+    public static void complete(ServerPlayer player, String questId) { complete(player, questId, ""); }
+
+    /** Completes the quest with one of its outcomes ("" the normal ending): that outcome's rewards instead of the quest's. */
+    public static void complete(ServerPlayer player, String questId, String outcome) {
         QuestDefinition quest = definition(questId);
         if (quest.clan()) {
             SocialData.Clan clan = clan(player);
@@ -230,12 +241,12 @@ public final class QuestService {
             ClanQuestData data = ClanQuestData.get(player.level().getServer());
             QuestLog before = data.log(clan.id(), questId);
             data.participate(clan.id(), questId, player.getUUID());
-            clanApply(player.level().getServer(), clan, quest, QuestLogic.complete(before, quest, QuestDaily.today()),
+            clanApply(player.level().getServer(), clan, quest, QuestLogic.complete(before, quest, QuestDaily.today(), outcome),
                     completions(before, quest));
             return;
         }
         QuestLog log = log(player);
-        apply(player, quest, QuestLogic.complete(log, quest, QuestDaily.today()), completions(log, quest));
+        apply(player, quest, QuestLogic.complete(log, quest, QuestDaily.today(), outcome), completions(log, quest));
     }
 
     public static boolean fail(ServerPlayer player, String questId) {
@@ -310,8 +321,9 @@ public final class QuestService {
         if (rewarded) for (QuestDefinition.Step step : change.finished())
             QuestRewards.give(player, step.rewards(), quest.id() + "/" + step.id());
         if (change.completed()) {
-            if (rewarded) QuestRewards.give(player, quest.rewards(), quest.id());
-            completedMessage(player, quest, rewarded);
+            String outcome = change.log().entry(quest.id()).outcome();
+            if (rewarded) QuestRewards.give(player, quest.rewardsFor(outcome), quest.id());
+            completedMessage(player, quest, outcome, rewarded);
         } else if (!change.finished().isEmpty()) {
             stepMessage(player, quest, change.step());
             player.level().playSound(null, player.blockPosition(), SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.5F, 1.0F);
@@ -319,14 +331,19 @@ public final class QuestService {
         refresh(player);
     }
 
-    private static void completedMessage(ServerPlayer player, QuestDefinition quest, boolean rewarded) {
+    private static void completedMessage(ServerPlayer player, QuestDefinition quest, String outcome, boolean rewarded) {
         player.sendSystemMessage(Component.literal(quest.clan() ? "Clan quest completed: " : "Quest completed: ")
                 .withStyle(ChatFormatting.GREEN).append(Component.literal(quest.title()).withStyle(ChatFormatting.YELLOW)));
+        QuestDefinition.Outcome ending = outcome == null ? null : quest.outcomes().get(outcome);
+        if (ending != null && !ending.text().isEmpty())
+            player.sendSystemMessage(Component.literal(ending.text()).withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
+        List<QuestDefinition.Reward> rewards = quest.rewardsFor(outcome);
         if (rewarded) {
-            for (QuestDefinition.Reward reward : quest.rewards())
+            for (QuestDefinition.Reward reward : rewards)
                 if (!reward.forClan() || !quest.clan())
-                    player.sendSystemMessage(Component.literal("  + " + reward.describe()).withStyle(ChatFormatting.GRAY));
-        } else if (!quest.rewards().isEmpty()) {
+                    player.sendSystemMessage(Component.literal("  " + (reward.amount() < 0 ? "" : "+ ") + reward.describe())
+                            .withStyle(ChatFormatting.GRAY));
+        } else if (!rewards.isEmpty()) {
             player.sendSystemMessage(Component.literal("  No rewards: you already did this quest before.").withStyle(ChatFormatting.GRAY));
         }
         player.level().playSound(null, player.blockPosition(), SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.6F, 1.2F);
@@ -346,6 +363,163 @@ public final class QuestService {
         if (step == null) return;
         player.sendSystemMessage(Component.literal(quest.title() + ": ").withStyle(ChatFormatting.GOLD)
                 .append(Component.literal(step.text()).withStyle(ChatFormatting.WHITE)));
+    }
+
+    // ---- where quests start: NPCs, places, dungeon and raid instances ----
+
+    /** Per player: the quests whose start place (or instance) they were in at the last check. */
+    private static final Map<UUID, Set<String>> INSIDE = new ConcurrentHashMap<>();
+    /** Per player: quests offered by a place with a chat button (/quests accept ID), until they leave the place. */
+    private static final Map<UUID, Set<String>> OFFERS = new ConcurrentHashMap<>();
+
+    /** The quests this NPC offers the player now (start: npc without by_dialog, and the player can start them). */
+    public static List<QuestDefinition> offers(ServerPlayer player, String npcId) {
+        List<QuestDefinition> offers = new ArrayList<>();
+        if (npcId == null || npcId.isEmpty()) return offers;
+        for (QuestDefinition quest : DEFINITIONS.all())
+            if (quest.start().npc().equals(npcId) && !quest.start().byDialog() && cannotStart(player, quest) == null)
+                offers.add(quest);
+        offers.sort(java.util.Comparator.comparing((QuestDefinition quest) -> quest.journal().chain())
+                .thenComparingInt(quest -> quest.journal().order()).thenComparing(QuestDefinition::title));
+        return offers;
+    }
+
+    /** The deliver steps the player (or their clan) is on that are handed in at this NPC. */
+    public static List<Current> deliveries(ServerPlayer player, String npcId) {
+        List<Current> found = new ArrayList<>();
+        for (Current current : current(player, QuestDefinition.Type.DELIVER))
+            if (current.step().npc().equals(npcId)) found.add(current);
+        return found;
+    }
+
+    /** How many of the deliver step's item the player carries. */
+    public static int carried(ServerPlayer player, QuestDefinition.Step step) {
+        int count = 0;
+        var inventory = player.getInventory();
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            var stack = inventory.getItem(i);
+            if (!stack.isEmpty() && BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(step.target()))
+                count += stack.getCount();
+        }
+        return count;
+    }
+
+    /**
+     * Hands in a deliver step: takes the step's count of its item from the player's inventory and finishes the step.
+     * False (nothing taken) when they are not on it or carry too few.
+     */
+    public static boolean deliver(ServerPlayer player, String questId, String stepId) {
+        QuestDefinition quest = definition(questId);
+        QuestDefinition.Step step = quest.step(stepId);
+        if (step == null || step.type() != QuestDefinition.Type.DELIVER || !onStep(player, questId, stepId)) return false;
+        if (carried(player, step) < step.count()) {
+            player.sendSystemMessage(Component.literal("You need " + step.count() + "× " + itemName(step) + ".").withStyle(ChatFormatting.RED));
+            return false;
+        }
+        int left = step.count();
+        var inventory = player.getInventory();
+        for (int i = 0; i < inventory.getContainerSize() && left > 0; i++) {
+            var stack = inventory.getItem(i);
+            if (stack.isEmpty() || !BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(step.target())) continue;
+            int take = Math.min(left, stack.getCount());
+            stack.shrink(take);
+            left -= take;
+        }
+        inventory.setChanged();
+        return progress(player, questId, stepId, step.count());
+    }
+
+    /** The display name of a deliver step's item. */
+    public static String itemName(QuestDefinition.Step step) {
+        var id = net.minecraft.resources.Identifier.tryParse(step.target());
+        var item = id == null ? null : BuiltInRegistries.ITEM.getOptional(id).orElse(null);
+        return item == null ? step.target() : new net.minecraft.world.item.ItemStack(item).getHoverName().getString();
+    }
+
+    /**
+     * Talking to an NPC without a dialog: it hands its quests out at once and takes deliveries the player carries.
+     * Returns whether anything happened.
+     */
+    public static boolean talkWithoutDialog(ServerPlayer player, String npcId) {
+        boolean any = false;
+        for (Current current : deliveries(player, npcId))
+            if (carried(player, current.step()) >= current.step().count() && deliver(player, current.quest().id(), current.step().id()))
+                any = true;
+        for (QuestDefinition quest : offers(player, npcId)) if (start(player, quest.id(), true)) any = true;
+        return any;
+    }
+
+    /** Places and instances: entering one starts its quests (or offers them with a chat button). */
+    private static void placeStarts(ServerPlayer player) {
+        if (player.isSpectator()) return;
+        Set<String> now = new HashSet<>();
+        String dimension = player.level().dimension().identifier().toString();
+        double x = player.getX(), y = player.getY(), z = player.getZ();
+        List<String[]> instances = null;
+        for (QuestDefinition quest : DEFINITIONS.all()) {
+            QuestDefinition.Start start = quest.start();
+            if (start.inside(dimension, x, y, z)) now.add(quest.id());
+            else if (!start.dungeon().isEmpty()) {
+                if (instances == null) instances = instanceOf(player);
+                for (String[] instance : instances)
+                    if (QuestLogic.dungeonMatches(start.dungeon(), instance[0], instance[1])) now.add(quest.id());
+            }
+        }
+        Set<String> before = INSIDE.getOrDefault(player.getUUID(), Set.of());
+        if (now.isEmpty() && before.isEmpty()) return;
+        INSIDE.put(player.getUUID(), now);
+        Set<String> offered = OFFERS.computeIfAbsent(player.getUUID(), ignored -> ConcurrentHashMap.newKeySet());
+        offered.retainAll(now);
+        for (String questId : now) {
+            if (before.contains(questId)) continue;
+            QuestDefinition quest = DEFINITIONS.get(questId);
+            if (quest == null || cannotStart(player, quest) != null) continue;
+            if (quest.start().offer() && quest.start().dungeon().isEmpty()) {
+                offered.add(questId);
+                player.sendSystemMessage(Component.literal("Quest: ").withStyle(ChatFormatting.GOLD)
+                        .append(Component.literal(quest.title()).withStyle(ChatFormatting.YELLOW))
+                        .append(Component.literal(" [Accept]").withStyle(style -> style.withColor(ChatFormatting.GREEN)
+                                .withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/quests accept " + questId)))));
+                if (!quest.description().isBlank())
+                    player.sendSystemMessage(Component.literal(quest.description()).withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
+            } else start(player, questId, false);
+        }
+    }
+
+    /** The portal and pocket ids of the instance the player is in (none or one). */
+    private static List<String[]> instanceOf(ServerPlayer player) {
+        if (!CwpModule.PORTALS.enabled()) return List.of();
+        String dimension = player.level().dimension().identifier().toString();
+        for (var instance : ekuzo.crazyworldprogression.portals.PortalService.activeInstances(player.level().getServer()))
+            if (instance.slotDimension().toString().equals(dimension))
+                return List.<String[]>of(new String[]{instance.portalId().toString(), instance.templateId().toString()});
+        return List.of();
+    }
+
+    /** /quests accept ID: accepts a quest a place offered (while still there). */
+    public static void accept(ServerPlayer player, String questId) {
+        Set<String> offered = OFFERS.get(player.getUUID());
+        if (offered == null || !offered.remove(questId)) {
+            player.sendSystemMessage(Component.literal("That quest is not offered to you here.").withStyle(ChatFormatting.RED));
+            return;
+        }
+        if (DEFINITIONS.get(questId) != null) start(player, questId, true);
+    }
+
+    /** /quests (the journal) and /quests accept ID. */
+    public static void registerCommand(com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack> dispatcher) {
+        dispatcher.register(net.minecraft.commands.Commands.literal("quests")
+                .executes(context -> {
+                    QuestNetworking.open(context.getSource().getPlayerOrException());
+                    return 1;
+                })
+                .then(net.minecraft.commands.Commands.literal("accept")
+                        .then(net.minecraft.commands.Commands.argument("quest", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                .executes(context -> {
+                                    accept(context.getSource().getPlayerOrException(),
+                                            com.mojang.brigadier.arguments.StringArgumentType.getString(context, "quest"));
+                                    return 1;
+                                }))));
     }
 
     // ---- clan quests ----
@@ -410,13 +584,14 @@ public final class QuestService {
             }
         }
         if (change.completed()) {
-            long day = change.log().entry(quest.id()).day();
+            QuestLog.Entry done = change.log().entry(quest.id());
             for (UUID id : participants) {
                 ServerPlayer member = server.getPlayerList().getPlayer(id);
                 if (member == null) data.addPending(id, quest.id());
-                else rewardClanMember(member, quest, day);
+                else rewardClanMember(member, quest, done.day(), done.path(), done.outcome());
             }
-            if (QuestLogic.rewarded(quest, clanCompletionsBefore)) QuestRewards.giveClan(server, clan, quest.rewards(), quest.title());
+            if (QuestLogic.rewarded(quest, clanCompletionsBefore))
+                QuestRewards.giveClan(server, clan, quest.rewardsFor(done.outcome()), quest.title());
             data.clearParticipants(clan.id(), quest.id());
             for (ServerPlayer member : online(server, clan))
                 if (!participants.contains(member.getUUID()))
@@ -429,13 +604,13 @@ public final class QuestService {
     }
 
     /** A member who took part in a completed clan quest: their own completion and, under the reward rule, the rewards. */
-    private static void rewardClanMember(ServerPlayer member, QuestDefinition quest, long day) {
+    private static void rewardClanMember(ServerPlayer member, QuestDefinition quest, long day, List<String> path, String outcome) {
         QuestLog log = log(member);
         int before = completions(log, quest);
         boolean rewarded = QuestLogic.rewarded(quest, before);
-        save(member, log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.COMPLETED, "", 0, before + 1, day)));
-        if (rewarded) QuestRewards.give(member, quest.rewards(), quest.id(), false);
-        completedMessage(member, quest, rewarded);
+        save(member, log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.COMPLETED, "", 0, before + 1, day, path, outcome)));
+        if (rewarded) QuestRewards.give(member, quest.rewardsFor(outcome), quest.id(), false);
+        completedMessage(member, quest, outcome, rewarded);
     }
 
     // ---- joining, dailies ----
@@ -445,7 +620,10 @@ public final class QuestService {
         ClanQuestData data = ClanQuestData.get(player.level().getServer());
         for (String questId : data.takePending(player.getUUID())) {
             QuestDefinition quest = DEFINITIONS.get(questId);
-            if (quest != null) rewardClanMember(player, quest, QuestDaily.today());
+            if (quest == null) continue;
+            SocialData.Clan clan = clan(player);
+            QuestLog.Entry done = clan == null ? null : data.entry(clan.id(), questId);
+            rewardClanMember(player, quest, QuestDaily.today(), done == null ? List.of() : done.path(), done == null ? "" : done.outcome());
         }
         refresh(player);
     }
@@ -476,7 +654,7 @@ public final class QuestService {
         return found;
     }
 
-    record Current(QuestDefinition quest, QuestDefinition.Step step) { }
+    public record Current(QuestDefinition quest, QuestDefinition.Step step) { }
 
     /**
      * The players who share a quest event with {@code player}: themselves, everyone in the same dungeon or raid

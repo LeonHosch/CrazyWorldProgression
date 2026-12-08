@@ -103,7 +103,6 @@ class QuestDefinitionTest {
                 order: 2
                 hidden: true
                 giver: Mira at the gate
-                journal_start: true
                 steps:
                   - id: walk
                     type: reach
@@ -113,7 +112,7 @@ class QuestDefinitionTest {
                     npc: mira
                     location: {x: 0, y: 70, z: 0, dimension: the_nether}
                 """, "well");
-        assertEquals(new QuestDefinition.Journal("The Miller", 2, true, "Mira at the gate", true), quest.journal());
+        assertEquals(new QuestDefinition.Journal("The Miller", 2, true, "Mira at the gate"), quest.journal());
         QuestDefinition.Location walk = quest.step("walk").location();
         assertEquals(new QuestDefinition.Location("minecraft:overworld", 10, 64, -5.5, 3), walk);
         assertTrue(walk.contains("minecraft:overworld", 12, 64, -5));

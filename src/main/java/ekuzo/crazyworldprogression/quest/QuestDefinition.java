@@ -29,8 +29,19 @@ import java.util.Set;
  * chain: The Miller            # journal: shown with the quest, sorts quests of a chain by order
  * order: 2
  * hidden: false                # true: not listed as available ("???") in the journal until started
- * giver: Gate guard at the north gate   # who or where starts it (shown while it is available)
- * journal_start: false         # true: the journal has a Start button for it
+ * giver: Gate guard at the north gate   # who or where starts it (shown while it is available; default from start)
+ * start:                       # where the quest starts (the journal names it and can guide there):
+ *   npc: gate_guard            #   the NPC offers it: its dialog gets an option to accept it (by_dialog: true:
+ *                              #   the dialog starts it itself with quest_start; NPCs without dialog start it on talk)
+ *   # location: {x: 10, z: 20, radius: 6}   entering the place starts it (offer: true: a chat button to accept)
+ *   # box: {from: {x: 0, y: 60, z: 0}, to: {x: 10, y: 70, z: 10}}   the same for a box
+ *   # dungeon: miller_cave     entering that portal's (or pocket's) instance starts it for everyone entering
+ * outcomes:                    # other endings with their own rewards (instead of the quest's rewards)
+ *   kept_seeds:
+ *     text: You kept the seeds for yourself.
+ *     rewards:
+ *       - reputation: gardener
+ *         amount: -5
  * steps:
  *   - id: ask_guard
  *     text: Ask the gate guard about the miller
@@ -67,6 +78,15 @@ import java.util.Set;
  *     type: reach              # done when the player is within radius of location
  *     location: {x: 120, y: 64, z: -40, dimension: overworld, radius: 4}
  *                              # any step may have a location (or an npc): the journal can guide there
+ *   - id: bread
+ *     text: Bring the guard 5 bread
+ *     type: deliver            # the NPC's dialog gets an option to hand the items in (taken from the inventory)
+ *     npc: gate_guard
+ *     item: minecraft:bread
+ *     count: 5
+ *     next: report             # the step after this one (default: the next in the list); end: the quest is done
+ *     outcome: ""              # with next: end, the outcome the quest ends with
+ *                              # dialogs and scripts can also jump (quest_set_step) or end it (quest_complete)
  * rewards:
  *   - currency: crazy-world-progression:gold
  *     amount: 50
@@ -81,27 +101,71 @@ import java.util.Set;
  */
 public record QuestDefinition(String id, String title, String description, List<String> requires, boolean repeatable,
                               List<Step> steps, List<Reward> rewards, Journal journal, List<Requirement> requirements,
-                              boolean clan, String daily) {
+                              boolean clan, String daily, Start start, Map<String, Outcome> outcomes) {
+    public static final String END = "end";
+
     public QuestDefinition {
         requires = List.copyOf(requires);
         steps = List.copyOf(steps);
         rewards = List.copyOf(rewards);
         requirements = List.copyOf(requirements);
         daily = daily == null ? "" : daily;
+        start = start == null ? Start.NONE : start;
+        outcomes = Map.copyOf(outcomes);
+    }
+
+    /** Another ending of the quest, with its own text and rewards. */
+    public record Outcome(String text, List<Reward> rewards) {
+        public Outcome {
+            rewards = List.copyOf(rewards);
+        }
+    }
+
+    /** The rewards of completing with {@code outcome} ("" or unknown: the quest's own rewards). */
+    public List<Reward> rewardsFor(String outcome) {
+        Outcome found = outcome == null ? null : outcomes.get(outcome);
+        return found == null ? rewards : found.rewards();
+    }
+
+    /**
+     * Where the quest starts: offered by an NPC ({@code byDialog}: its dialog starts it itself), on entering a place
+     * (a location or a box; {@code offer}: a chat button to accept instead of starting at once), or on entering a
+     * dungeon or raid instance. NONE: only scripts, dialogs and admins start it.
+     */
+    public record Start(String npc, boolean byDialog, Location location, Box box, String dungeon, boolean offer) {
+        public static final Start NONE = new Start("", false, null, null, "", false);
+
+        public boolean none() { return npc.isEmpty() && location == null && box == null && dungeon.isEmpty(); }
+
+        /** Whether a player at this place is in the start area. */
+        public boolean inside(String dimension, double x, double y, double z) {
+            return location != null && location.contains(dimension, x, y, z) || box != null && box.contains(dimension, x, y, z);
+        }
+    }
+
+    /** A box of blocks (both corners included). */
+    public record Box(String dimension, double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+        public boolean contains(String dimension, double x, double y, double z) {
+            return this.dimension.equals(dimension) && x >= minX && x < maxX + 1 && y >= minY && y < maxY + 1
+                    && z >= minZ && z < maxZ + 1;
+        }
+
+        public double centerX() { return (minX + maxX + 1) / 2; }
+        public double centerY() { return minY; }
+        public double centerZ() { return (minZ + maxZ + 1) / 2; }
     }
 
     /** A daily quest (of the pool {@link #daily}). */
     public boolean isDaily() { return !daily.isEmpty(); }
 
-    public enum Type { TALK, KILL, DUNGEON_PHASE, DEFEND, ESCORT, SCRIPT, REACH }
+    public enum Type { TALK, KILL, DUNGEON_PHASE, DEFEND, ESCORT, SCRIPT, REACH, DELIVER }
 
     /**
      * How the quest shows in the journal: {@code chain} groups quests of a series (in {@code order}), {@code hidden}
-     * keeps it out of the journal while its requirements are not met, {@code giver} says who or where starts it, and
-     * {@code journalStart} lets the player start it from the journal.
+     * keeps it from being listed as available ("???"), and {@code giver} says who or where starts it.
      */
-    public record Journal(String chain, int order, boolean hidden, String giver, boolean journalStart) {
-        public static final Journal NONE = new Journal("", 0, false, "", false);
+    public record Journal(String chain, int order, boolean hidden, String giver) {
+        public static final Journal NONE = new Journal("", 0, false, "");
     }
 
     /**
@@ -120,10 +184,12 @@ public record QuestDefinition(String id, String title, String description, List<
 
     /**
      * {@code target} is the entity or template of kill steps, {@code dungeon} the portal or pocket of dungeon_phase
-     * steps; {@code completeOnOpen} only matters for talk steps.
+     * steps, the item of deliver steps; {@code completeOnOpen} only matters for talk steps. {@code next} names the step
+     * after this one ("" the next in the list, "end" the end of the quest, with {@code outcome}).
      */
     public record Step(String id, String text, Type type, String npc, String target, String dungeon, int encounter,
-                       int count, String resetTo, boolean completeOnOpen, List<Reward> rewards, Location location) {
+                       int count, String resetTo, boolean completeOnOpen, List<Reward> rewards, Location location,
+                       String next, String outcome) {
         public Step {
             rewards = List.copyOf(rewards);
         }
@@ -177,9 +243,20 @@ public record QuestDefinition(String id, String title, String description, List<
             steps.add(step);
         }
         if (steps.isEmpty()) throw new IllegalArgumentException("a quest needs at least one step");
-        for (Step step : steps)
+        Map<String, Outcome> outcomes = new java.util.LinkedHashMap<>();
+        DefinitionFolder.map(fields.get("outcomes"), "outcomes").forEach((name, raw) -> {
+            Map<String, Object> outcome = DefinitionFolder.map(raw, "outcome " + name);
+            outcomes.put(name.trim().toLowerCase(Locale.ROOT), new Outcome(DefinitionFolder.string(outcome, "text", "").trim(),
+                    rewards(outcome.get("rewards"), "outcome " + name + " rewards")));
+        });
+        for (Step step : steps) {
             if (!step.resetTo().isEmpty() && !stepIds.contains(step.resetTo()))
                 throw new IllegalArgumentException("step " + step.id() + ": reset_to " + step.resetTo() + " is not a step of this quest");
+            if (!step.next().isEmpty() && !step.next().equals(END) && !stepIds.contains(step.next()))
+                throw new IllegalArgumentException("step " + step.id() + ": next " + step.next() + " is not a step of this quest (or end)");
+            if (!step.outcome().isEmpty() && !outcomes.containsKey(step.outcome()))
+                throw new IllegalArgumentException("step " + step.id() + ": outcome " + step.outcome() + " is not in outcomes");
+        }
         List<String> requires = DefinitionFolder.strings(fields, "requires").stream().map(String::trim)
                 .filter(value -> !value.isEmpty()).toList();
         if (requires.contains(id)) throw new IllegalArgumentException("a quest cannot require itself");
@@ -200,27 +277,59 @@ public record QuestDefinition(String id, String title, String description, List<
                 DefinitionFolder.string(fields, "description", ""), requires,
                 DefinitionFolder.bool(fields, "repeatable", false), steps, rewards(fields.get("rewards"), "rewards"),
                 new Journal(DefinitionFolder.string(fields, "chain", "").trim(), DefinitionFolder.integer(fields, "order", 0),
-                        DefinitionFolder.bool(fields, "hidden", false), DefinitionFolder.string(fields, "giver", "").trim(),
-                        DefinitionFolder.bool(fields, "journal_start", false)),
-                requirements, scope.equals("clan"), daily);
+                        DefinitionFolder.bool(fields, "hidden", false), DefinitionFolder.string(fields, "giver", "").trim()),
+                requirements, scope.equals("clan"), daily, start(fields.get("start")), outcomes);
     }
+
+    static Start start(Object value) {
+        if (value == null) return Start.NONE;
+        Map<String, Object> fields = DefinitionFolder.map(value, "start");
+        String npc = DefinitionFolder.string(fields, "npc", "").trim().toLowerCase(Locale.ROOT);
+        Location location = location(fields.get("location"), "start");
+        Box box = box(fields.get("box"));
+        String dungeon = DefinitionFolder.string(fields, "dungeon", DefinitionFolder.string(fields, "pocket", "")).trim();
+        int kinds = (npc.isEmpty() ? 0 : 1) + (location == null ? 0 : 1) + (box == null ? 0 : 1) + (dungeon.isEmpty() ? 0 : 1);
+        if (kinds != 1) throw new IllegalArgumentException("start needs exactly one of npc, location, box or dungeon");
+        return new Start(npc, DefinitionFolder.bool(fields, "by_dialog", false), location, box, dungeon,
+                DefinitionFolder.bool(fields, "offer", false));
+    }
+
+    private static Box box(Object value) {
+        if (value == null) return null;
+        Map<String, Object> fields = DefinitionFolder.map(value, "start box");
+        Map<String, Object> from = DefinitionFolder.map(fields.get("from"), "start box from");
+        Map<String, Object> to = DefinitionFolder.map(fields.get("to"), "start box to");
+        for (Map<String, Object> corner : List.of(from, to))
+            for (String axis : List.of("x", "y", "z"))
+                if (!(corner.get(axis) instanceof Number)) throw new IllegalArgumentException("start box needs from and to with x, y and z");
+        String dimension = DefinitionFolder.string(fields, "dimension", "minecraft:overworld").trim();
+        if (!dimension.contains(":")) dimension = "minecraft:" + dimension;
+        double[] a = {num(from, "x"), num(from, "y"), num(from, "z")}, b = {num(to, "x"), num(to, "y"), num(to, "z")};
+        return new Box(dimension, Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2]),
+                Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.max(a[2], b[2]));
+    }
+
+    private static double num(Map<String, Object> fields, String key) { return ((Number) fields.get(key)).doubleValue(); }
 
     private static Step step(Map<String, Object> fields, int index) {
         String where = "step " + (index + 1);
         String id = DefinitionFolder.string(fields, "id", "step" + (index + 1)).trim().toLowerCase(Locale.ROOT);
         if (!DefinitionFolder.SAFE_ID.matcher(id).matches()) throw new IllegalArgumentException(where + ": invalid id " + id);
+        if (id.equals(END)) throw new IllegalArgumentException(where + ": a step cannot be called end");
         where = "step " + id;
         Type type;
         try {
             type = Type.valueOf(DefinitionFolder.string(fields, "type", "script").trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException exception) {
-            throw new IllegalArgumentException(where + ": type must be talk, kill, dungeon_phase, defend, escort, reach or script");
+            throw new IllegalArgumentException(where + ": type must be talk, kill, dungeon_phase, defend, escort, reach, deliver or script");
         }
         String npc = DefinitionFolder.string(fields, "npc", "").trim();
-        if ((type == Type.TALK || type == Type.DEFEND || type == Type.ESCORT) && npc.isEmpty())
+        if ((type == Type.TALK || type == Type.DEFEND || type == Type.ESCORT || type == Type.DELIVER) && npc.isEmpty())
             throw new IllegalArgumentException(where + ": a " + type.name().toLowerCase(Locale.ROOT) + " step needs npc");
         String target = DefinitionFolder.string(fields, "entity", DefinitionFolder.string(fields, "template",
-                DefinitionFolder.string(fields, "mob", ""))).trim();
+                DefinitionFolder.string(fields, "mob", DefinitionFolder.string(fields, "item", "")))).trim();
+        if (type == Type.DELIVER && target.isEmpty()) throw new IllegalArgumentException(where + ": a deliver step needs item");
+        if (type == Type.DELIVER && !target.contains(":")) target = "minecraft:" + target;
         if (type == Type.KILL && target.isEmpty()) throw new IllegalArgumentException(where + ": a kill step needs entity (or template)");
         String dungeon = DefinitionFolder.string(fields, "dungeon", DefinitionFolder.string(fields, "pocket", "")).trim();
         int encounter = DefinitionFolder.integer(fields, "encounter", 1);
@@ -235,7 +344,9 @@ public record QuestDefinition(String id, String title, String description, List<
         if (type == Type.REACH && location == null) throw new IllegalArgumentException(where + ": a reach step needs location");
         return new Step(id, DefinitionFolder.string(fields, "text", id), type, npc, target, dungeon, encounter, count,
                 DefinitionFolder.string(fields, "reset_to", "").trim().toLowerCase(Locale.ROOT), complete.equals("open"),
-                rewards(fields.get("rewards"), where + " rewards"), location);
+                rewards(fields.get("rewards"), where + " rewards"), location,
+                DefinitionFolder.string(fields, "next", "").trim().toLowerCase(Locale.ROOT),
+                DefinitionFolder.string(fields, "outcome", "").trim().toLowerCase(Locale.ROOT));
     }
 
     /** location: {x, y, z, dimension (default the overworld), radius (default 5)}, or null; y may be left out (any height). */

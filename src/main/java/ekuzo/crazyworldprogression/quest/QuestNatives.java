@@ -14,6 +14,10 @@ import net.minecraft.server.level.ServerPlayer;
  * quest_start("rescue")
  * quest_set_step("rescue", "protect")
  * quest_fail("rescue")
+ * quest_complete("gardener", "kept_seeds")            # ends it now, with an outcome of the quest ("" or None: normal)
+ * quest_deliver("gardener", "seeds")                   # hands a deliver step in (takes the items), True if done
+ * if skill("farming") >= 4: ...                        # the talking player's skill level (players=... in scripts)
+ * if has_advancement("minecraft:story/mine_stone"): ...  # also has_achievement
  * step = quest_step("rescue")                          # the talking player's step (dialog code), else None
  * if quest_active("rescue"): ...                       # the talking player is on it (dialog code), else False
  * if quest_done("rescue"): ...                         # the talking player completed it at least once
@@ -63,6 +67,41 @@ public final class QuestNatives {
             for (ServerPlayer player : host.players(args.get(1, "players"))) if (QuestService.fail(player, quest)) count++;
             return count;
         });
+        ScriptNatives.register("quest_complete", (host, args) -> {
+            args.allowOnly(3, "quest", "outcome", "players");
+            String quest = known(args.requireString(0, "quest"));
+            Object value = args.get(1, "outcome");
+            String outcome = value == null ? "" : String.valueOf(value).trim().toLowerCase(java.util.Locale.ROOT);
+            if (!outcome.isEmpty() && !QuestService.definition(quest).outcomes().containsKey(outcome))
+                throw new IllegalArgumentException(quest + " has no outcome " + outcome);
+            long count = 0;
+            for (ServerPlayer player : host.players(args.get(2, "players"))) {
+                if (!QuestService.view(player).active(quest)) continue;
+                QuestService.complete(player, quest, outcome);
+                count++;
+            }
+            return count;
+        });
+        ScriptNatives.register("quest_deliver", (host, args) -> {
+            args.allowOnly(2, "quest", "step");
+            String quest = known(args.requireString(0, "quest"));
+            String step = args.requireString(1, "step");
+            ServerPlayer speaker = host.speaker();
+            return speaker != null && QuestService.deliver(speaker, quest, step);
+        });
+        ScriptNatives.register("skill", (host, args) -> {
+            args.allowOnly(2, "skill", "player");
+            String skill = args.requireString(0, "skill");
+            ServerPlayer player = one(host, args.get(1, "player"));
+            return player == null ? null : (long) new ekuzo.crazyworldprogression.requirements.PlayerFacts(player).skillLevel(skill);
+        });
+        for (String name : java.util.List.of("has_advancement", "has_achievement"))
+            ScriptNatives.register(name, (host, args) -> {
+                args.allowOnly(2, "advancement", "player");
+                String id = args.requireString(0, "advancement");
+                ServerPlayer player = one(host, args.get(1, "player"));
+                return player != null && new ekuzo.crazyworldprogression.requirements.PlayerFacts(player).advancement(id);
+            });
         ScriptNatives.register("quest_step", (host, args) -> {
             args.allowOnly(1, "quest");
             String quest = known(args.requireString(0, "quest"));
@@ -121,6 +160,11 @@ public final class QuestNatives {
             if (QuestService.progress(player, quest, step, amount)) count++;
         }
         return count;
+    }
+
+    /** The talking player, or the first of {@code spec}. */
+    private static ServerPlayer one(ScriptHost host, Object spec) {
+        return spec == null ? host.speaker() : host.players(spec).stream().findFirst().orElse(null);
     }
 
     private static String known(String quest) {

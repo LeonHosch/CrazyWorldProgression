@@ -4,6 +4,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -20,10 +21,25 @@ public record QuestLog(Map<String, Entry> quests, String tracked, Map<String, St
     /**
      * {@code step} is empty when the quest is not active; {@code day} is the quest day (see QuestDaily) it was last
      * started or completed on, -1 when unknown. For clan quests the player's own entry counts the completions they
-     * were rewarded for.
+     * were rewarded for. {@code path} lists the steps finished on the current (or last) run, in order (branches
+     * make it differ from the list); {@code outcome} is the ending the last completion took ("" the normal one).
      */
-    public record Entry(Status status, String step, int progress, int completions, long day) {
+    public record Entry(Status status, String step, int progress, int completions, long day, List<String> path, String outcome) {
+        public Entry {
+            path = List.copyOf(path);
+            outcome = outcome == null ? "" : outcome;
+        }
+
+        public Entry(Status status, String step, int progress, int completions, long day) {
+            this(status, step, progress, completions, day, List.of(), "");
+        }
+
         public Entry(Status status, String step, int progress, int completions) { this(status, step, progress, completions, -1); }
+
+        /** This entry with another status, step and progress, keeping completions, day, path and outcome. */
+        public Entry at(Status status, String step, int progress) {
+            return new Entry(status, step, progress, completions, day, path, outcome);
+        }
 
         static final Codec<Entry> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 Codec.STRING.xmap(value -> Status.valueOf(value.toUpperCase(Locale.ROOT)), value -> value.name().toLowerCase(Locale.ROOT))
@@ -31,7 +47,9 @@ public record QuestLog(Map<String, Entry> quests, String tracked, Map<String, St
                 Codec.STRING.optionalFieldOf("step", "").forGetter(Entry::step),
                 Codec.INT.optionalFieldOf("progress", 0).forGetter(Entry::progress),
                 Codec.INT.optionalFieldOf("completions", 0).forGetter(Entry::completions),
-                Codec.LONG.optionalFieldOf("day", -1L).forGetter(Entry::day)
+                Codec.LONG.optionalFieldOf("day", -1L).forGetter(Entry::day),
+                Codec.STRING.listOf().optionalFieldOf("path", List.of()).forGetter(Entry::path),
+                Codec.STRING.optionalFieldOf("outcome", "").forGetter(Entry::outcome)
         ).apply(instance, Entry::new));
 
         public boolean active() { return status == Status.ACTIVE; }

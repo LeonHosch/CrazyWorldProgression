@@ -12,6 +12,8 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 
+import java.util.List;
+
 /**
  * The quest tracker (top right of the screen, the tracked quest's step and progress), the /quests window (active and
  * completed quests as JSON) and the window's buttons (track a quest).
@@ -51,7 +53,7 @@ public final class QuestNetworking {
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    /** action: open (the journal on its quests), track / untrack, guide (to the quest's goal), start, autoguide (on/off). */
+    /** action: open (the journal on its quests), track / untrack, guide (to the quest's goal, or where it starts), autoguide (on/off). */
     public record ActionPayload(String action, String quest) implements CustomPacketPayload {
         public static final Type<ActionPayload> TYPE = new Type<>(CrazyWorldProgression.id("quest_action"));
         public static final StreamCodec<RegistryFriendlyByteBuf, ActionPayload> CODEC = StreamCodec.composite(
@@ -78,10 +80,6 @@ public final class QuestNetworking {
                 case "guide" -> {
                     QuestGuide.guide(player, payload.quest(), true);
                     return;
-                }
-                case "start" -> {
-                    QuestDefinition quest = QuestService.DEFINITIONS.get(payload.quest());
-                    if (quest != null && quest.journal().journalStart()) QuestService.start(player, quest.id(), true);
                 }
                 case "autoguide" -> QuestService.autoGuide(player, payload.quest().equals("on"));
                 default -> { }
@@ -118,6 +116,21 @@ public final class QuestNetworking {
      * has not started yet carry no title, description or rewards (the journal shows them as "???"). Also the NPCs the
      * player has reputation above 0 with.
      */
+    /** Who or where starts the quest, for the journal: its giver, else the NPC's name, the place or the dungeon. */
+    static String startHint(QuestDefinition quest) {
+        if (!quest.journal().giver().isEmpty()) return quest.journal().giver();
+        QuestDefinition.Start start = quest.start();
+        if (!start.npc().isEmpty()) {
+            var npc = ekuzo.crazyworldprogression.npc.Npcs.DEFINITIONS.get(start.npc());
+            return npc == null ? start.npc() : npc.name();
+        }
+        if (start.location() != null)
+            return "near " + Math.round(start.location().x()) + ", " + Math.round(start.location().z());
+        if (start.box() != null) return "near " + Math.round(start.box().centerX()) + ", " + Math.round(start.box().centerZ());
+        if (!start.dungeon().isEmpty()) return "entering " + start.dungeon();
+        return "";
+    }
+
     static String list(ServerPlayer player) {
         QuestLog log = QuestService.view(player);
         QuestLogic.Context context = QuestService.context(player);
@@ -140,26 +153,35 @@ public final class QuestNetworking {
             item.addProperty("chain", secret ? "" : quest.journal().chain());
             item.addProperty("order", quest.journal().order());
             item.addProperty("giver", quest.journal().giver());
-            item.addProperty("start", quest.journal().journalStart() && QuestService.cannotStart(player, quest) == null);
+            item.addProperty("start", startHint(quest));
             item.addProperty("repeatable", quest.repeatable());
             item.addProperty("daily", quest.isDaily());
             item.addProperty("clan", quest.clan());
             item.addProperty("completions", entry == null ? 0 : entry.completions());
+            // Only the path the player took: the steps they finished, in order.
             JsonArray done = new JsonArray();
+            List<String> path = entry == null ? List.of() : entry.path();
+            if (entry != null && path.isEmpty() && entry.active())
+                path = quest.steps().subList(0, Math.max(0, quest.index(entry.step()))).stream().map(QuestDefinition.Step::id).toList();
+            for (String stepId : path) {
+                QuestDefinition.Step step = quest.step(stepId);
+                if (step != null) done.add(step.text());
+            }
             if (status == QuestLogic.JournalStatus.ACTIVE) {
-                int index = quest.index(entry.step());
-                for (int i = 0; i < index; i++) done.add(quest.steps().get(i).text());
                 QuestDefinition.Step step = quest.step(entry.step());
                 item.addProperty("step", step == null ? "" : step.text());
                 item.addProperty("progress", entry.progress());
                 item.addProperty("count", step == null ? 0 : step.count());
-                item.addProperty("number", index + 1);
+                item.addProperty("number", path.size() + 1);
                 item.addProperty("steps", quest.steps().size());
-                item.addProperty("guide", QuestGuide.target(player, quest.id()) != null);
             }
+            item.addProperty("guide", status != QuestLogic.JournalStatus.DONE && QuestGuide.target(player, quest.id()) != null);
             item.add("done_steps", done);
+            String outcome = entry == null || entry.active() ? "" : entry.outcome();
+            QuestDefinition.Outcome ending = quest.outcomes().get(outcome);
+            item.addProperty("outcome", ending == null ? "" : ending.text());
             JsonArray rewards = new JsonArray();
-            if (!secret) for (QuestDefinition.Reward reward : quest.rewards()) rewards.add(rewardText(reward));
+            if (!secret) for (QuestDefinition.Reward reward : quest.rewardsFor(outcome)) rewards.add(rewardText(reward));
             item.add("rewards", rewards);
             quests.add(item);
         }

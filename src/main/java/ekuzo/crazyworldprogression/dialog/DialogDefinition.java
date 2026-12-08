@@ -1,6 +1,7 @@
 package ekuzo.crazyworldprogression.dialog;
 
 import ekuzo.crazyworldprogression.config.DefinitionFolder;
+import ekuzo.crazyworldprogression.requirements.Requirement;
 import ekuzo.crazyworldprogression.script.lang.Program;
 import ekuzo.crazyworldprogression.script.lang.ScriptError;
 
@@ -28,6 +29,11 @@ import java.util.Map;
  *         do:
  *           - quest_start("rescue_miller")
  *         next: miller
+ *       - text: The plant is overwatered anyway.
+ *         requirements:          # shown only to players who meet them, as "[Farming level 4+] The plant ..."
+ *           - skill: farming
+ *             level: 4
+ *         do: quest_set_step("gardener", "seeds")
  *       - text: Farewell.
  *         next: end
  *   miller:
@@ -44,6 +50,8 @@ import java.util.Map;
  *         do: quest_progress("rescue_miller", "report")
  *         next: end
  * </pre>
+ * The node a dialog opens with also lists, before its own options, the quests the NPC offers the player (quests with
+ * {@code start: {npc: ...}}) and the deliver steps the player can hand in to it.
  */
 public record DialogDefinition(String id, String start, List<Entry> entries, Map<String, Node> nodes) {
     public static final String END = "end";
@@ -62,8 +70,28 @@ public record DialogDefinition(String id, String start, List<Entry> entries, Map
         }
     }
 
-    /** {@code call} is SCRIPTID.FUNCTION (empty for none); {@code next} is a node id or "end". */
-    public record Option(String text, Code condition, Code action, String call, String runScript, String next) { }
+    /**
+     * {@code call} is SCRIPTID.FUNCTION (empty for none); {@code next} is a node id or "end". {@code requirements}: the
+     * option shows only when the player meets them, with them in front of its text, such as "[Farming level 4+]".
+     */
+    public record Option(String text, Code condition, Code action, String call, String runScript, String next,
+                         List<Requirement> requirements) {
+        public Option {
+            requirements = List.copyOf(requirements);
+        }
+
+        public Option(String text, Code condition, Code action, String call, String runScript, String next) {
+            this(text, condition, action, call, runScript, next, List.of());
+        }
+
+        /** The text with the requirements in front. */
+        public String label() {
+            if (requirements.isEmpty()) return text;
+            StringBuilder label = new StringBuilder("[");
+            for (int i = 0; i < requirements.size(); i++) label.append(i == 0 ? "" : ", ").append(requirements.get(i).describe());
+            return label.append("] ").append(text).toString();
+        }
+    }
 
     /** Script code with its source, compiled when the dialog loads (null fields: no code). */
     public record Code(String source, Program program) { }
@@ -106,7 +134,8 @@ public record DialogDefinition(String id, String start, List<Entry> entries, Map
                 throw new IllegalArgumentException(where + ": call must be SCRIPTID.FUNCTION");
             options.add(new Option(text, condition(option.get("if"), where), action(option.get("do"), where), call,
                     DefinitionFolder.string(option, "run_script", "").trim(),
-                    DefinitionFolder.string(option, "next", END).trim()));
+                    DefinitionFolder.string(option, "next", END).trim(),
+                    Requirement.parseList(option.get("requirements"), where + " requirements")));
         }
         return new Node(id, DefinitionFolder.string(fields, "speaker", "").trim(),
                 DefinitionFolder.string(fields, "text", "").trim(), options);

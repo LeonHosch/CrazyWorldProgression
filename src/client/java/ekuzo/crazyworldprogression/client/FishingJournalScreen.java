@@ -30,7 +30,8 @@ import java.util.Map;
  * The journal: a two-page book. Its first section, Completions, holds the quests, reputation, dungeons and raids. The
  * quest list (QuestNetworking's) shows accepted quests first, then the ones the player could start as "???" (with
  * who gives them), then completed ones greyed out; quests whose requirements are not met are not listed. Clicking an
- * active quest tracks it, and its page can guide the player to the goal with the coordinate guide. K and /quests open
+ * active quest tracks it, and its page can guide the player to the goal with the coordinate guide (for a quest not
+ * started yet: to where it starts; quests never start in the journal). K and /quests open
  * it on the quests. Reputation lists the NPCs the player has reputation with.
  * <p>
  * The loot part: The left page first lists the categories in sections: Completions (dungeons, raids), Loot (fishing,
@@ -100,8 +101,9 @@ final class FishingJournalScreen extends Screen {
     private record Rep(String name, long value, long max) { }
     /** A quest as the server lists it; step, progress and the rest only matter while it is active. */
     private record Quest(String id, String title, String description, String status, String chain, int order, String giver,
-                         boolean start, boolean repeatable, boolean daily, boolean clan, int completions, List<String> doneSteps,
-                         String step, int progress, int count, int number, int steps, boolean guide, List<String> rewards) {
+                         String start, boolean repeatable, boolean daily, boolean clan, int completions, List<String> doneSteps,
+                         String step, int progress, int count, int number, int steps, boolean guide, String outcome,
+                         List<String> rewards) {
         boolean active() { return status.equals("active"); }
         /** Not started yet: shown as "???". */
         boolean secret() { return title.isEmpty(); }
@@ -222,13 +224,14 @@ final class FishingJournalScreen extends Screen {
             boolean active = quest.has("step");
             quests.add(new Quest(quest.get("id").getAsString(), quest.get("title").getAsString(),
                     quest.get("description").getAsString(), quest.get("status").getAsString(), quest.get("chain").getAsString(),
-                    quest.get("order").getAsInt(), quest.get("giver").getAsString(), quest.get("start").getAsBoolean(),
+                    quest.get("order").getAsInt(), quest.get("giver").getAsString(), quest.get("start").getAsString(),
                     quest.get("repeatable").getAsBoolean(), quest.has("daily") && quest.get("daily").getAsBoolean(),
                     quest.has("clan") && quest.get("clan").getAsBoolean(), quest.get("completions").getAsInt(),
                     strings(quest, "done_steps"), active ? quest.get("step").getAsString() : "",
                     active ? quest.get("progress").getAsInt() : 0, active ? quest.get("count").getAsInt() : 0,
                     active ? quest.get("number").getAsInt() : 0, active ? quest.get("steps").getAsInt() : 0,
-                    active && quest.get("guide").getAsBoolean(), strings(quest, "rewards")));
+                    quest.has("guide") && quest.get("guide").getAsBoolean(),
+                    quest.has("outcome") ? quest.get("outcome").getAsString() : "", strings(quest, "rewards")));
         }
         quests.sort(java.util.Comparator.comparingInt(Quest::group)
                 .thenComparing(quest -> !quest.id().equals(trackedQuest))
@@ -663,14 +666,17 @@ final class FishingJournalScreen extends Screen {
         };
     }
 
-    /** The quest page's buttons: track, guide (both while active), start (when allowed) and the auto guide switch. */
+    /**
+     * The quest page's buttons: track and guide while active, guide to where it starts while it is not started (quests
+     * start at NPCs, places and dungeons, never in the journal), and the auto guide switch.
+     */
     private int[][] questButtons(Quest quest) {
         int x = left + WIDTH / 2 + 10, width = PAGE - 20, half = (width - 4) / 2, y = top + HEIGHT - 24;
         int[] track = quest.active() ? new int[] {x, y, half, 16} : null;
-        int[] guide = quest.active() ? new int[] {x + half + 4, y, half, 16} : null;
-        int[] start = !quest.active() && quest.start() ? new int[] {x, y, width, 16} : null;
+        int[] guide = quest.active() ? new int[] {x + half + 4, y, half, 16}
+                : quest.guide() && !quest.status().equals("done") ? new int[] {x, y, width, 16} : null;
         int[] auto = new int[] {x, y - 14, width, 11};
-        return new int[][] {track, guide, start, auto};
+        return new int[][] {track, guide, auto};
     }
 
     /** The lines of a quest page (wrapped), each with its colour. */
@@ -693,14 +699,18 @@ final class FishingJournalScreen extends Screen {
         if (quest.clan()) add.accept(Component.translatable(KEY + "quest.clan"), INK_SOFT);
         if (quest.secret()) add.accept(Component.translatable(KEY + "quest.secret"), INK_SOFT);
         if (!quest.description().isBlank()) add.accept(Component.literal(quest.description()), INK_SOFT);
-        if (quest.active()) {
+        // Only the steps of the path the player took.
+        if (quest.active() || quest.status().equals("done"))
             for (String done : quest.doneSteps()) add.accept(Component.literal("✔ " + done), INK_SOFT);
+        if (quest.active()) {
             String progress = quest.count() > 1 ? " (" + quest.progress() + "/" + quest.count() + ")" : "";
             add.accept(Component.literal("» " + quest.step() + progress), INK);
-            add.accept(Component.translatable(KEY + "quest.step", quest.number(), quest.steps()), INK_SOFT);
+            add.accept(Component.translatable(KEY + "quest.step", quest.number()), INK_SOFT);
         }
-        if (!quest.active() && !quest.giver().isBlank() && !quest.status().equals("done"))
-            add.accept(Component.translatable(KEY + "quest.giver", quest.giver()), INK);
+        if (!quest.outcome().isBlank()) add.accept(Component.literal(quest.outcome()).withStyle(net.minecraft.ChatFormatting.ITALIC), INK);
+        String where = quest.start().isBlank() ? quest.giver() : quest.start();
+        if (!quest.active() && !where.isBlank() && !quest.status().equals("done"))
+            add.accept(Component.translatable(KEY + "quest.giver", where), INK);
         if (quest.status().equals("done") && quest.repeatable() && !quest.daily())
             add.accept(Component.translatable(KEY + "quest.repeatable", quest.completions()), INK_SOFT);
         if (!quest.rewards().isEmpty()) {
@@ -723,9 +733,9 @@ final class FishingJournalScreen extends Screen {
         int[][] buttons = questButtons(quest);
         boolean tracked = quest.id().equals(trackedQuest);
         if (buttons[0] != null) questButton(graphics, buttons[0], KEY + (tracked ? "quest.tracked" : "quest.track"), !tracked, mouseX, mouseY);
-        if (buttons[1] != null) questButton(graphics, buttons[1], KEY + "quest.guide", quest.guide(), mouseX, mouseY);
-        if (buttons[2] != null) questButton(graphics, buttons[2], KEY + "quest.start", true, mouseX, mouseY);
-        int[] auto = buttons[3];
+        if (buttons[1] != null) questButton(graphics, buttons[1], KEY + (quest.active() ? "quest.guide" : "quest.guide_start"),
+                quest.guide(), mouseX, mouseY);
+        int[] auto = buttons[2];
         boolean autoHovered = mouseX >= auto[0] && mouseX < auto[0] + auto[2] && mouseY >= auto[1] && mouseY < auto[1] + auto[3];
         graphics.text(font, Component.translatable(KEY + (autoGuide ? "quest.auto_on" : "quest.auto_off")), auto[0], auto[1] + 1,
                 autoHovered ? ACCENT : INK_SOFT, false);
@@ -799,8 +809,7 @@ final class FishingJournalScreen extends Screen {
                     String action = null;
                     if (inside(buttons[0], event.x(), event.y()) && !quest.id().equals(trackedQuest)) action = "track";
                     else if (inside(buttons[1], event.x(), event.y()) && quest.guide()) action = "guide";
-                    else if (inside(buttons[2], event.x(), event.y())) action = "start";
-                    else if (inside(buttons[3], event.x(), event.y())) {
+                    else if (inside(buttons[2], event.x(), event.y())) {
                         questAction("autoguide", autoGuide ? "off" : "on");
                         return true;
                     }

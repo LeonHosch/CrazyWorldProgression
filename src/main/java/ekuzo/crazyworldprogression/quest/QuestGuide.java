@@ -33,40 +33,60 @@ public final class QuestGuide {
 
     static boolean auto(QuestLog log) { return !"False".equals(log.vars().get(AUTO)); }
 
-    /** The goal of the player's current step of the quest, or null (not active, or the step points nowhere now). */
+    /**
+     * The goal of the player's current step of the quest; for a quest they are not on, where it starts (its NPC, place
+     * or box). Null when it points nowhere now (an NPC that is not loaded, a dungeon start).
+     */
     public static Target target(ServerPlayer player, String questId) {
         QuestDefinition quest = QuestService.DEFINITIONS.get(questId);
-        String stepId = QuestService.view(player).step(questId);
-        QuestDefinition.Step step = quest == null || stepId == null ? null : quest.step(stepId);
+        if (quest == null) return null;
+        QuestLog view = QuestService.view(player);
+        if (!view.active(questId)) return startTarget(player, quest);
+        String stepId = view.step(questId);
+        QuestDefinition.Step step = stepId == null ? null : quest.step(stepId);
         if (step == null) return null;
-        if (step.location() != null) {
-            QuestDefinition.Location location = step.location();
-            // Without a height the arrow points at the player's own height there.
-            double y = Double.isNaN(location.y()) ? player.getY() : location.y();
-            return new Target(location.dimension(), location.x(), y, location.z(), step.text());
+        if (step.location() != null) return at(player, step.location(), step.text());
+        return step.npc().isEmpty() ? null : nearest(player, step.npc());
+    }
+
+    private static Target startTarget(ServerPlayer player, QuestDefinition quest) {
+        QuestDefinition.Start start = quest.start();
+        String label = quest.title();
+        if (start.location() != null) return at(player, start.location(), label);
+        if (start.box() != null) {
+            QuestDefinition.Box box = start.box();
+            return new Target(box.dimension(), box.centerX(), box.centerY(), box.centerZ(), label);
         }
-        if (!step.npc().isEmpty()) {
-            NpcEntity nearest = null;
-            double best = Double.MAX_VALUE;
-            for (NpcEntity npc : Npcs.loaded(player.level().getServer())) {
-                if (!npc.definitionId().equals(step.npc())) continue;
-                double distance = npc.level() == player.level() ? npc.distanceToSqr(player) : Double.MAX_VALUE / 2;
-                if (distance < best) {
-                    best = distance;
-                    nearest = npc;
-                }
+        return start.npc().isEmpty() ? null : nearest(player, start.npc());
+    }
+
+    private static Target at(ServerPlayer player, QuestDefinition.Location location, String label) {
+        // Without a height the arrow points at the player's own height there.
+        double y = Double.isNaN(location.y()) ? player.getY() : location.y();
+        return new Target(location.dimension(), location.x(), y, location.z(), label);
+    }
+
+    /** The loaded NPC of this definition nearest to the player, or null. */
+    private static Target nearest(ServerPlayer player, String npcId) {
+        NpcEntity nearest = null;
+        double best = Double.MAX_VALUE;
+        for (NpcEntity npc : Npcs.loaded(player.level().getServer())) {
+            if (!npc.definitionId().equals(npcId)) continue;
+            double distance = npc.level() == player.level() ? npc.distanceToSqr(player) : Double.MAX_VALUE / 2;
+            if (distance < best) {
+                best = distance;
+                nearest = npc;
             }
-            if (nearest != null) return new Target(nearest.level().dimension().identifier().toString(), nearest.getX(),
-                    nearest.getY(), nearest.getZ(), nearest.getName().getString());
         }
-        return null;
+        return nearest == null ? null : new Target(nearest.level().dimension().identifier().toString(), nearest.getX(),
+                nearest.getY(), nearest.getZ(), nearest.getName().getString());
     }
 
     /** Points the player's coordinate guide at the quest's goal; false (with a note when {@code tell}) when there is none. */
     public static boolean guide(ServerPlayer player, String questId, boolean tell) {
         Target target = target(player, questId);
         if (target == null) {
-            if (tell) player.sendOverlayMessage(Component.literal("This step has no place to guide you to right now.")
+            if (tell) player.sendOverlayMessage(Component.literal("There is no place to guide you to right now.")
                     .withStyle(ChatFormatting.GRAY));
             return false;
         }

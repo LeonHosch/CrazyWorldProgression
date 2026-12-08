@@ -170,10 +170,7 @@ public class CrazyWorldProgression implements ModInitializer {
 			}
 			if (CwpModule.POSTMASTER.enabled()) PostmasterCommands.register(dispatcher);
 			if (CwpModule.TITLES.enabled()) TitleCommands.register(dispatcher);
-			if (CwpModule.NPCS.enabled()) dispatcher.register(net.minecraft.commands.Commands.literal("quests").executes(context -> {
-				ekuzo.crazyworldprogression.quest.QuestNetworking.open(context.getSource().getPlayerOrException());
-				return 1;
-			}));
+			if (CwpModule.NPCS.enabled()) ekuzo.crazyworldprogression.quest.QuestService.registerCommand(dispatcher);
 		});
 	}
 

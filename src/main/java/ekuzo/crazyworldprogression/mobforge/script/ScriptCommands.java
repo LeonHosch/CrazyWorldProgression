@@ -36,7 +36,8 @@ public final class ScriptCommands {
 	/** Functions other parts of CWP add through {@link ScriptNatives}: NPCs, quests, reputation and server stats. */
 	public static final Set<String> GAME = Set.of("npc_spawn", "npc_mode", "npc_set", "npc_despawn", "npc_downed",
 			"npc_arrived", "npc_pos", "quest_progress", "quest_players", "quest_start", "quest_set_step", "quest_fail", "quest_step",
-			"quest_active", "quest_done", "stat", "set_stat", "reputation", "add_reputation");
+			"quest_active", "quest_done", "quest_complete", "quest_deliver", "skill", "has_advancement", "has_achievement", "stat",
+			"set_stat", "reputation", "add_reputation");
 	/** The input a command's single input without a name stands for, as in wait("2s") or message("Hallo"). */
 	private static final Map<String, String> FIRST_INPUT = Map.ofEntries(
 			Map.entry("wait", "duration"), Map.entry("message", "text"), Map.entry("mob_despawn", "mob"),

@@ -83,7 +83,7 @@ public final class QuestLogic {
         QuestLog.Entry old = log.entry(quest.id());
         String first = quest.steps().getFirst().id();
         QuestLog updated = log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.ACTIVE, first, 0,
-                old == null ? 0 : old.completions(), today));
+                old == null ? 0 : old.completions(), today, List.of(), ""));
         if (updated.tracked().isEmpty() || !updated.active(updated.tracked())) updated = updated.track(quest.id());
         return new Change(updated, true, List.of(), false, first);
     }
@@ -96,32 +96,42 @@ public final class QuestLogic {
         if (step == null) return Change.none(log);
         int progress = entry.progress() + amount;
         if (progress < step.count())
-            return new Change(log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.ACTIVE, stepId, progress,
-                    entry.completions(), entry.day())), true, List.of(), false, stepId);
+            return new Change(log.with(quest.id(), entry.at(QuestLog.Status.ACTIVE, stepId, progress)), true, List.of(), false, stepId);
         return finishStep(log, quest, entry, step);
+    }
+
+    /** The step after {@code step}: its next, else the following one in the list; END when the quest is done. */
+    public static String following(QuestDefinition quest, QuestDefinition.Step step) {
+        if (!step.next().isEmpty()) return step.next();
+        int next = quest.index(step.id()) + 1;
+        return next >= quest.steps().size() ? QuestDefinition.END : quest.steps().get(next).id();
     }
 
     private static Change finishStep(QuestLog log, QuestDefinition quest, QuestLog.Entry entry, QuestDefinition.Step step) {
         List<QuestDefinition.Step> finished = new ArrayList<>(List.of(step));
-        int next = quest.index(step.id()) + 1;
-        if (next >= quest.steps().size()) {
-            Change done = complete(log, quest, entry.day());
+        List<String> path = new ArrayList<>(entry.path());
+        path.add(step.id());
+        QuestLog.Entry walked = new QuestLog.Entry(entry.status(), entry.step(), entry.progress(), entry.completions(),
+                entry.day(), path, entry.outcome());
+        log = log.with(quest.id(), walked);
+        String nextStep = following(quest, step);
+        if (nextStep.equals(QuestDefinition.END)) {
+            Change done = complete(log, quest, entry.day(), step.outcome());
             return new Change(done.log(), true, finished, true, "");
         }
-        String nextStep = quest.steps().get(next).id();
-        return new Change(log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.ACTIVE, nextStep, 0, entry.completions(),
-                entry.day())), true, finished, false, nextStep);
+        return new Change(log.with(quest.id(), walked.at(QuestLog.Status.ACTIVE, nextStep, 0)), true, finished, false, nextStep);
     }
 
-    /** Puts the player on a step (starting the quest if needed), with no progress on it. */
+    /** Puts the player on a step (starting the quest if needed), with no progress on it; skipped steps stay off the path. */
     public static Change setStep(QuestLog log, QuestDefinition quest, String stepId) { return setStep(log, quest, stepId, -1); }
 
     public static Change setStep(QuestLog log, QuestDefinition quest, String stepId, long today) {
         if (quest.step(stepId) == null) throw new IllegalArgumentException(quest.id() + " has no step " + stepId);
         QuestLog.Entry entry = log.entry(quest.id());
-        int completions = entry == null ? 0 : entry.completions();
-        long day = entry != null && entry.active() ? entry.day() : today;
-        QuestLog updated = log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.ACTIVE, stepId, 0, completions, day));
+        boolean running = entry != null && entry.active();
+        QuestLog.Entry updatedEntry = running ? entry.at(QuestLog.Status.ACTIVE, stepId, 0)
+                : new QuestLog.Entry(QuestLog.Status.ACTIVE, stepId, 0, entry == null ? 0 : entry.completions(), today, List.of(), "");
+        QuestLog updated = log.with(quest.id(), updatedEntry);
         if (updated.tracked().isEmpty()) updated = updated.track(quest.id());
         return new Change(updated, true, List.of(), false, stepId);
     }
@@ -131,11 +141,20 @@ public final class QuestLogic {
         return complete(log, quest, entry == null ? -1 : entry.day());
     }
 
-    /** Completes the quest on {@code day} (the quest day it counts for). */
-    public static Change complete(QuestLog log, QuestDefinition quest, long day) {
+    public static Change complete(QuestLog log, QuestDefinition quest, long day) { return complete(log, quest, day, ""); }
+
+    /**
+     * Completes the quest on {@code day} (the quest day it counts for) with {@code outcome} ("" the normal ending; an
+     * outcome of the quest gives its own rewards, see {@link QuestDefinition#rewardsFor}).
+     */
+    public static Change complete(QuestLog log, QuestDefinition quest, long day, String outcome) {
+        if (outcome != null && !outcome.isEmpty() && !quest.outcomes().containsKey(outcome))
+            throw new IllegalArgumentException(quest.id() + " has no outcome " + outcome);
         QuestLog.Entry entry = log.entry(quest.id());
         int completions = (entry == null ? 0 : entry.completions()) + 1;
-        QuestLog updated = log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.COMPLETED, "", 0, completions, day));
+        List<String> path = entry != null && entry.active() ? entry.path() : List.of();
+        QuestLog updated = log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.COMPLETED, "", 0, completions, day, path,
+                outcome == null ? "" : outcome));
         if (updated.tracked().equals(quest.id())) updated = updated.track(nextTracked(updated));
         return new Change(updated, true, List.of(), true, "");
     }
@@ -144,7 +163,7 @@ public final class QuestLogic {
     public static Change fail(QuestLog log, QuestDefinition quest) {
         QuestLog.Entry entry = log.entry(quest.id());
         if (entry == null || !entry.active()) return Change.none(log);
-        QuestLog updated = log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.FAILED, "", 0, entry.completions(), entry.day()));
+        QuestLog updated = log.with(quest.id(), entry.at(QuestLog.Status.FAILED, "", 0));
         if (updated.tracked().equals(quest.id())) updated = updated.track(nextTracked(updated));
         return new Change(updated, true, List.of(), false, "");
     }

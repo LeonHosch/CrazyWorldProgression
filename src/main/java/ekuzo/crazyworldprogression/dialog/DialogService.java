@@ -12,7 +12,9 @@ import ekuzo.crazyworldprogression.mobforge.script.ScriptNatives;
 import ekuzo.crazyworldprogression.npc.NpcDefinition;
 import ekuzo.crazyworldprogression.npc.NpcEntity;
 import ekuzo.crazyworldprogression.npc.Npcs;
+import ekuzo.crazyworldprogression.quest.QuestDefinition;
 import ekuzo.crazyworldprogression.quest.QuestService;
+import ekuzo.crazyworldprogression.requirements.PlayerFacts;
 import ekuzo.crazyworldprogression.script.lang.Builtin;
 import ekuzo.crazyworldprogression.script.lang.ScriptError;
 import ekuzo.crazyworldprogression.script.lang.Values;
@@ -45,8 +47,14 @@ public final class DialogService {
             Npcs.configDir().resolve("dialogs"), DialogDefinition::parse, DialogDefinition::id);
     static final double MAX_DISTANCE = 8;
 
-    /** The dialog a player has open: where they are and which options (by index in the node) they were shown. */
-    private record Session(String dialog, String node, UUID npc, List<Integer> shown) { }
+    /**
+     * The dialog a player has open: where they are and what they were shown; {@code quests}: the node lists the NPC's
+     * quest offers and deliveries (the node the dialog opened with).
+     */
+    private record Session(String dialog, String node, UUID npc, List<Choice> shown, boolean quests) { }
+
+    /** A shown choice: option {@code option} of the node, or (option -1) accepting a quest or handing in its step. */
+    private record Choice(int option, String quest, String step) { }
 
     private static final Map<UUID, Session> SESSIONS = new ConcurrentHashMap<>();
 
@@ -85,7 +93,8 @@ public final class DialogService {
         String start = dialog == null ? null : startNode(player, npc, dialog);
         // Talk steps complete after the entry rules looked at the quest state, so "report back" nodes still show.
         if (!npc.definitionId().isEmpty()) QuestService.talked(player, npc.definitionId());
-        if (dialog != null) show(player, npc, dialog, start);
+        if (dialog != null) show(player, npc, dialog, start, true);
+        else if (!npc.definitionId().isEmpty()) QuestService.talkWithoutDialog(player, npc.definitionId());
     }
 
     private static String startNode(ServerPlayer player, NpcEntity npc, DialogDefinition dialog) {
@@ -100,22 +109,33 @@ public final class DialogService {
         return dialog.start();
     }
 
-    private static void show(ServerPlayer player, NpcEntity npc, DialogDefinition dialog, String nodeId) {
+    private static void show(ServerPlayer player, NpcEntity npc, DialogDefinition dialog, String nodeId, boolean quests) {
         DialogDefinition.Node node = dialog.nodes().get(nodeId);
         if (node == null) {
             close(player);
             return;
         }
-        List<Integer> shown = new ArrayList<>();
+        List<Choice> shown = new ArrayList<>();
         List<String> texts = new ArrayList<>();
+        if (quests && !npc.definitionId().isEmpty()) {
+            for (QuestService.Current current : QuestService.deliveries(player, npc.definitionId()))
+                if (QuestService.carried(player, current.step()) >= current.step().count()) {
+                    shown.add(new Choice(-1, current.quest().id(), current.step().id()));
+                    texts.add("[Hand in] " + current.step().count() + "× " + QuestService.itemName(current.step()));
+                }
+            for (QuestDefinition quest : QuestService.offers(player, npc.definitionId())) {
+                shown.add(new Choice(-1, quest.id(), ""));
+                texts.add("[Quest] " + quest.title());
+            }
+        }
         for (int i = 0; i < node.options().size(); i++) {
             DialogDefinition.Option option = node.options().get(i);
             if (available(player, npc, dialog, node, option)) {
-                shown.add(i);
-                texts.add(DialogText.fill(option.text(), player.getName().getString(), npcName(npc)));
+                shown.add(new Choice(i, "", ""));
+                texts.add(DialogText.fill(option.label(), player.getName().getString(), npcName(npc)));
             }
         }
-        SESSIONS.put(player.getUUID(), new Session(dialog.id(), nodeId, npc.getUUID(), List.copyOf(shown)));
+        SESSIONS.put(player.getUUID(), new Session(dialog.id(), nodeId, npc.getUUID(), List.copyOf(shown), quests));
         String speaker = node.speaker().isEmpty() ? npcName(npc) : node.speaker();
         CwpPayloads.send(player, new DialogNetworking.DialogPayload(speaker,
                 DialogText.fill(node.text(), player.getName().getString(), npcName(npc)), texts, false));
@@ -123,6 +143,7 @@ public final class DialogService {
 
     private static boolean available(ServerPlayer player, NpcEntity npc, DialogDefinition dialog, DialogDefinition.Node node,
                                      DialogDefinition.Option option) {
+        if (!PlayerFacts.missing(player, option.requirements()).isEmpty()) return false;
         try {
             return DialogScript.test(option.condition(), natives(player, npc, dialog), globals(player, npc));
         } catch (ScriptError error) {
@@ -146,10 +167,22 @@ public final class DialogService {
             return;
         }
         DialogDefinition.Node node = dialog.nodes().get(session.node());
-        DialogDefinition.Option option = node == null ? null : node.options().get(session.shown().get(index));
+        Choice choice = session.shown().get(index);
+        if (choice.option() < 0) {
+            // Accepting a quest or handing in a step; then the same node again (with what is offered now).
+            try {
+                if (choice.step().isEmpty()) QuestService.start(player, choice.quest(), true);
+                else QuestService.deliver(player, choice.quest(), choice.step());
+            } catch (IllegalArgumentException error) {
+                report(player, dialog, "quest " + choice.quest(), error);
+            }
+            if (SESSIONS.get(player.getUUID()) == session) show(player, npc, dialog, session.node(), true);
+            return;
+        }
+        DialogDefinition.Option option = node == null ? null : node.options().get(choice.option());
         // The option's condition is checked again: the quest state may have changed since the node was sent.
         if (option == null || !available(player, npc, dialog, node, option)) {
-            show(player, npc, dialog, session.node());
+            show(player, npc, dialog, session.node(), session.quests());
             return;
         }
         try {
@@ -164,7 +197,7 @@ public final class DialogService {
         // The action may have opened another dialog (or closed this one); only go on in the same session.
         if (SESSIONS.get(player.getUUID()) != session) return;
         if (option.next().equals(DialogDefinition.END)) close(player);
-        else show(player, npc, dialog, option.next());
+        else show(player, npc, dialog, option.next(), option.next().equals(session.node()) && session.quests());
     }
 
     private static void callFunction(ServerPlayer player, String call) {

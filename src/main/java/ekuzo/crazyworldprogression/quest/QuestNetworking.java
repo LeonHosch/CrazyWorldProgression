@@ -40,7 +40,18 @@ public final class QuestNetworking {
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
-    /** action: open (the window), track (quest), untrack. */
+    /** Points the client's coordinate guide at a quest goal. */
+    public record GuidePayload(String dimension, double x, double y, double z, String label) implements CustomPacketPayload {
+        public static final Type<GuidePayload> TYPE = new Type<>(CrazyWorldProgression.id("quest_guide"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GuidePayload> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, GuidePayload::dimension, ByteBufCodecs.DOUBLE, GuidePayload::x,
+                ByteBufCodecs.DOUBLE, GuidePayload::y, ByteBufCodecs.DOUBLE, GuidePayload::z,
+                ByteBufCodecs.STRING_UTF8, GuidePayload::label, GuidePayload::new);
+
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    /** action: open (the journal on its quests), track / untrack, guide (to the quest's goal), start, autoguide (on/off). */
     public record ActionPayload(String action, String quest) implements CustomPacketPayload {
         public static final Type<ActionPayload> TYPE = new Type<>(CrazyWorldProgression.id("quest_action"));
         public static final StreamCodec<RegistryFriendlyByteBuf, ActionPayload> CODEC = StreamCodec.composite(
@@ -53,6 +64,7 @@ public final class QuestNetworking {
     static void initialize() {
         PayloadTypeRegistry.clientboundPlay().register(TrackerPayload.TYPE, TrackerPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(ListPayload.TYPE, ListPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(GuidePayload.TYPE, GuidePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ActionPayload.TYPE, ActionPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(ActionPayload.TYPE, (payload, context) -> context.server().execute(() -> {
             ServerPlayer player = context.player();
@@ -63,6 +75,15 @@ public final class QuestNetworking {
                 }
                 case "track" -> QuestService.track(player, payload.quest());
                 case "untrack" -> QuestService.track(player, "");
+                case "guide" -> {
+                    QuestGuide.guide(player, payload.quest(), true);
+                    return;
+                }
+                case "start" -> {
+                    QuestDefinition quest = QuestService.DEFINITIONS.get(payload.quest());
+                    if (quest != null && quest.journal().journalStart()) QuestService.start(player, quest.id(), true);
+                }
+                case "autoguide" -> QuestService.autoGuide(player, payload.quest().equals("on"));
                 default -> { }
             }
             CwpPayloads.send(player, new ListPayload(list(player), false));
@@ -91,36 +112,56 @@ public final class QuestNetworking {
         return new TrackerPayload(quest.title(), step.text(), entry.progress(), step.count());
     }
 
+    /**
+     * Every quest the journal lists for the player, with its status (active, available, locked, done, failed), its
+     * chain, the steps done so far and the current one, missing requirements, who starts it and its rewards.
+     */
     static String list(ServerPlayer player) {
         QuestLog log = QuestService.log(player);
         JsonObject root = new JsonObject();
         root.addProperty("tracked", log.tracked());
-        JsonArray active = new JsonArray();
-        JsonArray done = new JsonArray();
-        for (var entry : log.quests().entrySet()) {
-            QuestDefinition quest = QuestService.DEFINITIONS.get(entry.getKey());
-            if (quest == null) continue;
+        root.addProperty("autoguide", QuestGuide.auto(log));
+        JsonArray quests = new JsonArray();
+        for (QuestDefinition quest : QuestService.DEFINITIONS.all()) {
+            if (!QuestLogic.listed(log, quest)) continue;
+            QuestLogic.JournalStatus status = QuestLogic.journalStatus(log, quest);
+            QuestLog.Entry entry = log.entry(quest.id());
             JsonObject item = new JsonObject();
             item.addProperty("id", quest.id());
             item.addProperty("title", quest.title());
             item.addProperty("description", quest.description());
-            QuestLog.Entry state = entry.getValue();
-            if (state.active()) {
-                QuestDefinition.Step step = quest.step(state.step());
-                item.addProperty("step", step == null ? "" : step.text());
-                item.addProperty("progress", state.progress());
-                item.addProperty("count", step == null ? 0 : step.count());
-                item.addProperty("number", quest.index(state.step()) + 1);
-                item.addProperty("steps", quest.steps().size());
-                active.add(item);
-            } else {
-                item.addProperty("status", state.status() == QuestLog.Status.FAILED ? "failed" : "completed");
-                item.addProperty("completions", state.completions());
-                done.add(item);
+            item.addProperty("status", status.name().toLowerCase(java.util.Locale.ROOT));
+            item.addProperty("chain", quest.journal().chain());
+            item.addProperty("order", quest.journal().order());
+            item.addProperty("giver", quest.journal().giver());
+            item.addProperty("start", quest.journal().journalStart() && QuestLogic.cannotStart(log, quest) == null);
+            item.addProperty("repeatable", quest.repeatable());
+            item.addProperty("completions", entry == null ? 0 : entry.completions());
+            JsonArray missing = new JsonArray();
+            for (String required : QuestLogic.missing(log, quest)) {
+                QuestDefinition requiredQuest = QuestService.DEFINITIONS.get(required);
+                missing.add(requiredQuest == null ? required : requiredQuest.title());
             }
+            item.add("missing", missing);
+            JsonArray done = new JsonArray();
+            if (status == QuestLogic.JournalStatus.ACTIVE) {
+                int index = quest.index(entry.step());
+                for (int i = 0; i < index; i++) done.add(quest.steps().get(i).text());
+                QuestDefinition.Step step = quest.step(entry.step());
+                item.addProperty("step", step == null ? "" : step.text());
+                item.addProperty("progress", entry.progress());
+                item.addProperty("count", step == null ? 0 : step.count());
+                item.addProperty("number", index + 1);
+                item.addProperty("steps", quest.steps().size());
+                item.addProperty("guide", QuestGuide.target(player, quest.id()) != null);
+            }
+            item.add("done_steps", done);
+            JsonArray rewards = new JsonArray();
+            for (QuestDefinition.Reward reward : quest.rewards()) rewards.add(reward.describe());
+            item.add("rewards", rewards);
+            quests.add(item);
         }
-        root.add("active", active);
-        root.add("done", done);
+        root.add("quests", quests);
         return root.toString();
     }
 }

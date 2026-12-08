@@ -93,6 +93,31 @@ public final class QuestLogic {
     /** A failed quest can be started again (its requirements still apply); a completed one only when repeatable. */
     public static boolean canRetry(QuestLog log, QuestDefinition quest) { return cannotStart(log, quest) == null; }
 
+    /** Where a quest stands for the player in the journal. */
+    public enum JournalStatus { ACTIVE, AVAILABLE, LOCKED, DONE, FAILED }
+
+    public static JournalStatus journalStatus(QuestLog log, QuestDefinition quest) {
+        QuestLog.Entry entry = log.entry(quest.id());
+        if (entry != null && entry.active()) return JournalStatus.ACTIVE;
+        if (entry != null && entry.completions() > 0 && !quest.repeatable()) return JournalStatus.DONE;
+        if (!missing(log, quest).isEmpty()) return JournalStatus.LOCKED;
+        if (entry != null && entry.status() == QuestLog.Status.FAILED) return JournalStatus.FAILED;
+        if (entry != null && entry.completions() > 0) return JournalStatus.DONE;
+        return JournalStatus.AVAILABLE;
+    }
+
+    /** The required quests the player has not done yet. */
+    public static List<String> missing(QuestLog log, QuestDefinition quest) {
+        List<String> missing = new ArrayList<>();
+        for (String required : quest.requires()) if (!log.done(required)) missing.add(required);
+        return missing;
+    }
+
+    /** Whether the journal lists the quest: hidden quests only once their requirements are met (or they were started). */
+    public static boolean listed(QuestLog log, QuestDefinition quest) {
+        return !quest.journal().hidden() || log.entry(quest.id()) != null || missing(log, quest).isEmpty();
+    }
+
     /** Another active quest to show in the tracker, or "". */
     static String nextTracked(QuestLog log) {
         for (var entry : log.quests().entrySet()) if (entry.getValue().active()) return entry.getKey();

@@ -44,6 +44,10 @@ public final class QuestService {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> reload(server));
         ServerLivingEntityEvents.AFTER_DEATH.register(QuestService::killed);
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> QuestNetworking.sync(handler.player));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> QuestGuide.forget(handler.player));
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (server.getTickCount() % 20 == 0) for (ServerPlayer player : List.copyOf(server.getPlayerList().getPlayers())) reach(player);
+        });
         Npcs.onDeath((npc, npcId, tag, level, position) -> npcDied(level.getServer(), npcId));
         Npcs.onArrival(QuestService::npcArrived);
     }
@@ -139,6 +143,17 @@ public final class QuestService {
         if (questId != null && !questId.isEmpty() && !log.active(questId)) return;
         save(player, log.track(questId));
         QuestNetworking.sync(player);
+        QuestGuide.autoGuide(player);
+    }
+
+    /** Turns guiding to the tracked quest's goal on or off (the journal's switch). */
+    public static void autoGuide(ServerPlayer player, boolean on) {
+        save(player, log(player).var(QuestGuide.AUTO, on ? null : "False"));
+        QuestNetworking.sync(player);
+        if (on) {
+            QuestGuide.forget(player);
+            QuestGuide.autoGuide(player);
+        }
     }
 
     /** Saves the change, hands out rewards of finished steps (and of the quest), tells the player and syncs. */
@@ -158,6 +173,7 @@ public final class QuestService {
             player.level().playSound(null, player.blockPosition(), net.minecraft.sounds.SoundEvents.EXPERIENCE_ORB_PICKUP, net.minecraft.sounds.SoundSource.PLAYERS, 0.5F, 1.0F);
         }
         QuestNetworking.sync(player);
+        QuestGuide.autoGuide(player);
     }
 
     private static void stepMessage(ServerPlayer player, QuestDefinition quest, String stepId) {
@@ -181,6 +197,15 @@ public final class QuestService {
     }
 
     record Current(QuestDefinition quest, QuestDefinition.Step step) { }
+
+    /** Reach steps: done once the player is within the step's location. */
+    private static void reach(ServerPlayer player) {
+        if (player.isSpectator()) return;
+        String dimension = player.level().dimension().identifier().toString();
+        for (Current current : current(player, QuestDefinition.Type.REACH))
+            if (current.step().location().contains(dimension, player.getX(), player.getY(), player.getZ()))
+                progress(player, current.quest().id(), current.step().id(), current.step().count());
+    }
 
     // ---- game events ----
 

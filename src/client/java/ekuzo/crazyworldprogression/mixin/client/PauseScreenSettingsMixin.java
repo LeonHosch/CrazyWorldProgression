@@ -33,11 +33,13 @@ public abstract class PauseScreenSettingsMixin {
         } else {
             helper.addChild(settings, 2);
         }
-        // The loot journal (mounts, pets, fishing and loot) opens from here; it is no longer an item.
-        if (ekuzo.crazyworldprogression.config.CwpModule.FISHING.enabled())
+        // The journal (quests, loot, mounts and pets) opens from here; it is no longer an item.
+        boolean loot = ekuzo.crazyworldprogression.config.CwpModule.FISHING.enabled();
+        if (loot || ekuzo.crazyworldprogression.config.CwpModule.NPCS.enabled())
             helper.addChild(Button.builder(Component.translatable("menu.crazy-world-progression.journal"),
-                    ignored -> ekuzo.crazyworldprogression.client.CwpClientPayloads.send(
-                            new ekuzo.crazyworldprogression.loot.FishingJournal.OpenPayload())).width(204).build(), 2);
+                    ignored -> ekuzo.crazyworldprogression.client.CwpClientPayloads.send(loot
+                            ? new ekuzo.crazyworldprogression.loot.FishingJournal.OpenPayload()
+                            : new ekuzo.crazyworldprogression.quest.QuestNetworking.ActionPayload("open", ""))).width(204).build(), 2);
         if (!ekuzo.crazyworldprogression.config.CwpModule.PORTALS.enabled()) return;
         helper.addChild(Button.builder(Component.translatable("menu.crazy-world-progression.party"),
                 ignored -> ekuzo.crazyworldprogression.client.PartyScreen.requestOpen()).width(204).build(), 2);

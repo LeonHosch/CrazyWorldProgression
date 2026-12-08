@@ -95,4 +95,39 @@ class QuestDefinitionTest {
         assertEquals("step1", quest.steps().getFirst().id());
         assertEquals(QuestDefinition.Type.SCRIPT, quest.steps().getFirst().type());
     }
+
+    @Test void readsJournalFieldsLocationsAndReachSteps() {
+        QuestDefinition quest = FOLDER.parse("""
+                id: well
+                chain: The Miller
+                order: 2
+                hidden: true
+                giver: Mira at the gate
+                journal_start: true
+                steps:
+                  - id: walk
+                    type: reach
+                    location: {x: 10, y: 64, z: -5.5, radius: 3}
+                  - id: talk
+                    type: talk
+                    npc: mira
+                    location: {x: 0, y: 70, z: 0, dimension: the_nether}
+                """, "well");
+        assertEquals(new QuestDefinition.Journal("The Miller", 2, true, "Mira at the gate", true), quest.journal());
+        QuestDefinition.Location walk = quest.step("walk").location();
+        assertEquals(new QuestDefinition.Location("minecraft:overworld", 10, 64, -5.5, 3), walk);
+        assertTrue(walk.contains("minecraft:overworld", 12, 64, -5));
+        assertFalse(walk.contains("minecraft:overworld", 14, 64, -5), "outside the radius");
+        assertFalse(walk.contains("minecraft:the_nether", 10, 64, -5.5), "other dimension");
+        assertEquals("minecraft:the_nether", quest.step("talk").location().dimension());
+        assertEquals(QuestDefinition.Location.DEFAULT_RADIUS, quest.step("talk").location().radius());
+        assertEquals(QuestDefinition.Journal.NONE, rescue().journal());
+        assertThrows(IllegalArgumentException.class, () -> FOLDER.parse("steps:\n  - type: reach\n", "a"), "reach without location");
+        assertThrows(IllegalArgumentException.class, () -> FOLDER.parse(
+                "steps:\n  - type: reach\n    location: {x: 1, y: 2}\n", "a"), "location without z");
+        QuestDefinition.Location anyHeight = FOLDER.parse("steps:\n  - type: reach\n    location: {x: 1, z: 2}\n", "a")
+                .steps().getFirst().location();
+        assertTrue(Double.isNaN(anyHeight.y()));
+        assertTrue(anyHeight.contains("minecraft:overworld", 1, 200, 2), "without y any height counts");
+    }
 }

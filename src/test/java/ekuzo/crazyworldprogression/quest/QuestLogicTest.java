@@ -93,4 +93,29 @@ class QuestLogicTest {
         assertTrue(QuestLogic.dungeonMatches("crazy-world-progression:miller_portal", "crazy-world-progression:miller_portal", "x:y"));
         assertFalse(QuestLogic.dungeonMatches("other", "a:b", "c:d"));
     }
+
+    @Test void journalStatusFollowsTheChain() {
+        QuestDefinition hiddenFollowup = QuestDefinitionTest.FOLDER.parse("""
+                id: followup
+                requires: [rescue_miller]
+                hidden: true
+                steps:
+                  - id: go
+                """, "followup");
+        assertEquals(QuestLogic.JournalStatus.AVAILABLE, QuestLogic.journalStatus(QuestLog.EMPTY, arrival));
+        assertEquals(QuestLogic.JournalStatus.LOCKED, QuestLogic.journalStatus(QuestLog.EMPTY, rescue));
+        assertEquals(List.of("arrival"), QuestLogic.missing(QuestLog.EMPTY, rescue));
+        assertTrue(QuestLogic.listed(QuestLog.EMPTY, rescue), "locked but not hidden: listed");
+        assertFalse(QuestLogic.listed(QuestLog.EMPTY, hiddenFollowup), "hidden until rescue is done");
+        QuestLog afterArrival = QuestLogic.complete(QuestLog.EMPTY, arrival).log();
+        assertEquals(QuestLogic.JournalStatus.DONE, QuestLogic.journalStatus(afterArrival, arrival));
+        assertEquals(QuestLogic.JournalStatus.AVAILABLE, QuestLogic.journalStatus(afterArrival, rescue));
+        QuestLog onRescue = QuestLogic.start(afterArrival, rescue).log();
+        assertEquals(QuestLogic.JournalStatus.ACTIVE, QuestLogic.journalStatus(onRescue, rescue));
+        QuestLog failed = QuestLogic.fail(onRescue, rescue).log();
+        assertEquals(QuestLogic.JournalStatus.FAILED, QuestLogic.journalStatus(failed, rescue));
+        QuestLog rescued = QuestLogic.complete(onRescue, rescue).log();
+        assertTrue(QuestLogic.listed(rescued, hiddenFollowup));
+        assertEquals(QuestLogic.JournalStatus.AVAILABLE, QuestLogic.journalStatus(rescued, hiddenFollowup));
+    }
 }

@@ -27,12 +27,14 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * The journal: a two-page book. Quests come first (QuestNetworking's list: active, available, each chain in its order,
- * locked and done quests); clicking an active quest tracks it, and its page can guide the player to the goal with the
- * coordinate guide. K and /quests open it on the quests.
+ * The journal: a two-page book. Its first section, Completions, holds the quests, reputation, dungeons and raids. The
+ * quest list (QuestNetworking's) shows accepted quests first, then the ones the player could start as "???" (with
+ * who gives them), then completed ones greyed out; quests whose requirements are not met are not listed. Clicking an
+ * active quest tracks it, and its page can guide the player to the goal with the coordinate guide. K and /quests open
+ * it on the quests. Reputation lists the NPCs the player has reputation with.
  * <p>
- * The loot part: The left page first lists the categories in two sections: Loot (fishing, mobs,
- * dungeons, raids, events) and Collectibles (mounts, pets), each with its symbol. Picking one lists its entries like a
+ * The loot part: The left page first lists the categories in sections: Completions (dungeons, raids), Loot (fishing,
+ * mobs, events) and Collectibles (mounts, pets), each with its symbol. Picking one lists its entries like a
  * legend, with a back arrow to the categories. For loot, the right page shows the selected entry's loot in groups:
  * items the player has got show as themselves, others as the category's grey symbol, and fish the player's fishing
  * level is too low for as a black one. For collectibles it shows the mount or pet (turning with the mouse), its rarity
@@ -68,28 +70,43 @@ final class FishingJournalScreen extends Screen {
     /** Entities shown on the collectible page, by entity type ID. */
     private static final Map<String, LivingEntity> PREVIEWS = new HashMap<>();
 
+    private static final List<String> COMPLETIONS = List.of("quests", "reputation", "dungeons", "raids");
+
     private record Category(String id, Component name, Identifier unknown, Identifier locked, List<Place> places) {
         boolean collectibles() { return COLLECTIBLES.contains(id); }
-        boolean quests() { return id.startsWith("quests"); }
-        /** 0 quests, 1 loot, 2 collectibles: the order of the sections. */
-        int section() { return quests() ? 0 : collectibles() ? 2 : 1; }
+        boolean quests() { return id.equals("quests"); }
+        /** 0 completions (quests, reputation, dungeons, raids), 1 loot, 2 collectibles: the order of the sections. */
+        int section() { return COMPLETIONS.contains(id) ? 0 : collectibles() ? 2 : 1; }
+        /** The order within the completions section. */
+        int rank() { return COMPLETIONS.contains(id) ? COMPLETIONS.indexOf(id) : COMPLETIONS.size(); }
         int found() { return places.stream().mapToInt(Place::found).sum(); }
         int total() { return places.stream().mapToInt(Place::total).sum(); }
     }
     /** An entry: loot (items in groups), or a mount or pet ({@code collectible} set). */
-    private record Place(Component name, List<Fish> items, List<Group> groups, Collectible collectible, Quest quest) {
+    private record Place(Component name, List<Fish> items, List<Group> groups, Collectible collectible, Quest quest, Rep rep) {
+        Place(Component name, List<Fish> items, List<Group> groups, Collectible collectible, Quest quest) {
+            this(name, items, groups, collectible, quest, null);
+        }
+
         int found() {
+            if (rep != null) return 1;
             if (quest != null) return quest.status().equals("done") ? 1 : 0;
             if (collectible != null) return collectible.unlocked() ? 1 : 0;
             return (int) items.stream().filter(fish -> fish.state().equals("caught")).count();
         }
-        int total() { return collectible != null || quest != null ? 1 : items.size(); }
+        int total() { return collectible != null || quest != null || rep != null ? 1 : items.size(); }
     }
+    /** Reputation with one NPC. */
+    private record Rep(String name, long value, long max) { }
     /** A quest as the server lists it; step, progress and the rest only matter while it is active. */
     private record Quest(String id, String title, String description, String status, String chain, int order, String giver,
-                         boolean start, boolean repeatable, int completions, List<String> missing, List<String> doneSteps,
+                         boolean start, boolean repeatable, boolean daily, boolean clan, int completions, List<String> doneSteps,
                          String step, int progress, int count, int number, int steps, boolean guide, List<String> rewards) {
         boolean active() { return status.equals("active"); }
+        /** Not started yet: shown as "???". */
+        boolean secret() { return title.isEmpty(); }
+        /** 0 active, 1 available or failed, 2 done: the order of the list. */
+        int group() { return active() ? 0 : status.equals("done") ? 2 : 1; }
     }
     private record Collectible(boolean unlocked, String id, String rarity, int color, String entity, boolean selected,
                                List<String> stats) { }
@@ -148,10 +165,11 @@ final class FishingJournalScreen extends Screen {
         });
     }
 
-    /** Quests first, then the loot and collectibles (when the loot part is on and the server sent them). */
+    /** Completions (quests, reputation, dungeons, raids), then loot, then collectibles (loot when the server sent it). */
     private static List<Category> combined() {
         List<Category> all = new ArrayList<>(cachedQuests);
         if (cachedLoot != null) all.addAll(cachedLoot);
+        all.sort(java.util.Comparator.comparingInt(Category::section).thenComparingInt(Category::rank));
         return List.copyOf(all);
     }
 
@@ -173,7 +191,7 @@ final class FishingJournalScreen extends Screen {
             Minecraft client = context.client();
             if (payload.open()) {
                 FishingJournalScreen screen = new FishingJournalScreen(cachedLevel, combined());
-                show(screen, "quests_active");
+                show(screen, "quests");
             } else if (client.gui.screen() instanceof FishingJournalScreen) {
                 show(new FishingJournalScreen(cachedLevel, combined()), null);
             }
@@ -190,7 +208,11 @@ final class FishingJournalScreen extends Screen {
         CwpClientPayloads.send(new QuestNetworking.ActionPayload(action, quest));
     }
 
-    /** Sorts the quest list into categories: active, available, one per chain (in order), locked, done. */
+    /**
+     * The quests as one category: accepted ones (the tracked one first), then the ones the player may start ("???"
+     * unless they had started them before), then completed ones; within each by chain and order, then title. The
+     * reputation category follows when the player has reputation with anyone.
+     */
     private static void readQuests(JsonObject root) {
         trackedQuest = root.get("tracked").getAsString();
         autoGuide = root.get("autoguide").getAsBoolean();
@@ -201,37 +223,35 @@ final class FishingJournalScreen extends Screen {
             quests.add(new Quest(quest.get("id").getAsString(), quest.get("title").getAsString(),
                     quest.get("description").getAsString(), quest.get("status").getAsString(), quest.get("chain").getAsString(),
                     quest.get("order").getAsInt(), quest.get("giver").getAsString(), quest.get("start").getAsBoolean(),
-                    quest.get("repeatable").getAsBoolean(), quest.get("completions").getAsInt(), strings(quest, "missing"),
+                    quest.get("repeatable").getAsBoolean(), quest.has("daily") && quest.get("daily").getAsBoolean(),
+                    quest.has("clan") && quest.get("clan").getAsBoolean(), quest.get("completions").getAsInt(),
                     strings(quest, "done_steps"), active ? quest.get("step").getAsString() : "",
                     active ? quest.get("progress").getAsInt() : 0, active ? quest.get("count").getAsInt() : 0,
                     active ? quest.get("number").getAsInt() : 0, active ? quest.get("steps").getAsInt() : 0,
                     active && quest.get("guide").getAsBoolean(), strings(quest, "rewards")));
         }
-        quests.sort(java.util.Comparator.comparing(Quest::title, String.CASE_INSENSITIVE_ORDER));
+        quests.sort(java.util.Comparator.comparingInt(Quest::group)
+                .thenComparing(quest -> !quest.id().equals(trackedQuest))
+                .thenComparing(Quest::secret)
+                .thenComparing(Quest::chain, String.CASE_INSENSITIVE_ORDER)
+                .thenComparingInt(Quest::order)
+                .thenComparing(Quest::title, String.CASE_INSENSITIVE_ORDER));
         List<Category> categories = new ArrayList<>();
-        addQuestCategory(categories, "quests_active", Component.translatable(KEY + "quest.active"),
-                quests.stream().filter(Quest::active).toList());
-        addQuestCategory(categories, "quests_available", Component.translatable(KEY + "quest.available"),
-                quests.stream().filter(quest -> quest.status().equals("available") || quest.status().equals("failed")).toList());
-        java.util.Map<String, List<Quest>> chains = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        for (Quest quest : quests) if (!quest.chain().isEmpty()) chains.computeIfAbsent(quest.chain(), ignored -> new ArrayList<>()).add(quest);
-        chains.forEach((chain, members) -> {
-            members.sort(java.util.Comparator.comparingInt(Quest::order));
-            addQuestCategory(categories, "quests_chain:" + chain, Component.literal(chain), members);
-        });
-        addQuestCategory(categories, "quests_locked", Component.translatable(KEY + "quest.locked"),
-                quests.stream().filter(quest -> quest.status().equals("locked") && quest.chain().isEmpty()).toList());
-        addQuestCategory(categories, "quests_done", Component.translatable(KEY + "quest.done"),
-                quests.stream().filter(quest -> quest.status().equals("done")).toList());
-        cachedQuests = List.copyOf(categories);
-    }
-
-    private static void addQuestCategory(List<Category> categories, String id, Component name, List<Quest> quests) {
-        // Active and available always show (they say when there is nothing); the others only when they have quests.
-        if (quests.isEmpty() && !id.equals("quests_active") && !id.equals("quests_available")) return;
         List<Place> places = new ArrayList<>();
-        for (Quest quest : quests) places.add(new Place(Component.literal(quest.title()), List.of(), List.of(), null, quest));
-        categories.add(new Category(id, name, null, null, List.copyOf(places)));
+        for (Quest quest : quests)
+            places.add(new Place(Component.literal(quest.secret() ? "???" : quest.title()), List.of(), List.of(), null, quest));
+        categories.add(new Category("quests", Component.translatable(KEY + "category.quests"), null, null, List.copyOf(places)));
+        List<Place> reputation = new ArrayList<>();
+        if (root.has("reputation")) for (JsonElement element : root.getAsJsonArray("reputation")) {
+            JsonObject entry = element.getAsJsonObject();
+            Rep rep = new Rep(entry.get("name").getAsString(), entry.get("value").getAsLong(), entry.get("max").getAsLong());
+            reputation.add(new Place(Component.literal(rep.name()), List.of(), List.of(), null, null, rep));
+        }
+        reputation.sort(java.util.Comparator.comparingLong((Place place) -> -place.rep().value()));
+        if (!reputation.isEmpty())
+            categories.add(new Category("reputation", Component.translatable(KEY + "category.reputation"), null, null,
+                    List.copyOf(reputation)));
+        cachedQuests = List.copyOf(categories);
     }
 
     private static List<String> strings(JsonObject object, String key) {
@@ -438,7 +458,7 @@ final class FishingJournalScreen extends Screen {
             boolean hovered = mouseX >= pageX - 2 && mouseX < pageX + PAGE - 14 && mouseY >= y - 2 && mouseY < y + ROW - 2;
             if (index == selected) graphics.fill(pageX - 2, y - 2, pageX + PAGE - 14, y + ROW - 2, 0x402C7F89);
             else if (hovered) graphics.fill(pageX - 2, y - 2, pageX + PAGE - 14, y + ROW - 2, 0x20000000);
-            String count = place.quest() != null ? questMark(place.quest())
+            String count = place.quest() != null ? questMark(place.quest()) : place.rep() != null ? String.valueOf(place.rep().value())
                     : place.collectible() != null ? place.collectible().selected() ? "✔" : ""
                     : place.found() + "/" + place.items().size();
             int countWidth = font.width(count);
@@ -459,13 +479,16 @@ final class FishingJournalScreen extends Screen {
         if (open.id().equals("fishing"))
             graphics.text(font, Component.translatable(KEY + "level", level), rightX, top + HEIGHT - 14, INK_SOFT, false);
         if (places.isEmpty()) {
-            if (open.quests()) graphics.text(font, Component.translatable(KEY + (open.id().equals("quests_active")
-                    ? "quest.none_active" : "quest.none_available")), pageX, top + 26, INK_SOFT, false);
+            if (open.quests()) graphics.text(font, Component.translatable(KEY + "quest.none"), pageX, top + 26, INK_SOFT, false);
             return;
         }
         Place place = places.get(selected);
         if (place.quest() != null) {
             drawQuest(graphics, place.quest(), rightX, mouseX, mouseY);
+            return;
+        }
+        if (place.rep() != null) {
+            drawReputation(graphics, place.rep(), rightX);
             return;
         }
         if (place.collectible() != null) {
@@ -504,6 +527,22 @@ final class FishingJournalScreen extends Screen {
             graphics.fill(left + WIDTH - 6, thumbY, left + WIDTH - 4, thumbY + thumb, INK_SOFT);
         }
         if (hovered != null) graphics.setComponentTooltipForNextFrame(font, tooltip(hovered, open), mouseX, mouseY);
+    }
+
+    /** An NPC's reputation: the value and a bar up to its maximum. */
+    private void drawReputation(GuiGraphicsExtractor graphics, Rep rep, int rightX) {
+        graphics.text(font, Component.literal(font.plainSubstrByWidth(rep.name(), PAGE - 20)), rightX, top + 8, INK, false);
+        graphics.fill(rightX, top + 19, rightX + PAGE - 20, top + 20, INK_SOFT);
+        graphics.text(font, Component.translatable(KEY + "reputation.value", rep.value(), rep.max()), rightX, top + 26, INK, false);
+        int barWidth = PAGE - 20, filled = (int) (barWidth * Math.max(0, Math.min(1, rep.value() / (double) Math.max(1, rep.max()))));
+        graphics.fill(rightX, top + 40, rightX + barWidth, top + 46, PAPER_SHADE);
+        graphics.fill(rightX, top + 40, rightX + filled, top + 46, ACCENT);
+        graphics.outline(rightX, top + 40, barWidth, 6, 0x60000000);
+        int y = top + 54;
+        for (var line : font.split(Component.translatable(KEY + "reputation.hint"), PAGE - 22)) {
+            graphics.text(font, line, rightX, y, INK_SOFT, false);
+            y += 10;
+        }
     }
 
     /** Rarity colours are made for dark backgrounds; on paper they are drawn a little darker. */
@@ -584,7 +623,7 @@ final class FishingJournalScreen extends Screen {
         for (int[] row : categoryRows()) {
             int y = top + 24 + row[1];
             if (row[0] < 0) {
-                graphics.text(font, Component.translatable(KEY + (row[0] == -1 ? "section.quests"
+                graphics.text(font, Component.translatable(KEY + (row[0] == -1 ? "section.completions"
                         : row[0] == -2 ? "section.loot" : "section.collectibles")), pageX, y + 3, ACCENT, false);
                 continue;
             }
@@ -595,26 +634,20 @@ final class FishingJournalScreen extends Screen {
                 graphics.blit(RenderPipelines.GUI_TEXTURED, entry.unknown(), pageX + 4, y + 1, 0, 0, 16, 16, 16, 16, 16, 16);
             else graphics.centeredText(font, Component.literal(questGlyph(entry.id())), pageX + 12, y + 5, ACCENT);
             graphics.text(font, Component.literal(font.plainSubstrByWidth(entry.name().getString(), PAGE - 60)), pageX + 24, y + 5, INK, false);
-            String count = entry.quests() ? entry.id().startsWith("quests_chain:") ? entry.found() + "/" + entry.total()
-                    : String.valueOf(entry.places().size()) : entry.found() + "/" + entry.total();
+            String count = entry.quests() ? entry.found() + "/" + entry.total()
+                    : entry.id().equals("reputation") ? String.valueOf(entry.places().size()) : entry.found() + "/" + entry.total();
             graphics.text(font, Component.literal(count), pageX + PAGE - 18 - font.width(count), y + 5, INK_SOFT, false);
         }
     }
 
     private static String questGlyph(String category) {
-        return switch (category) {
-            case "quests_active" -> "»";
-            case "quests_available" -> "!";
-            case "quests_locked" -> "?";
-            case "quests_done" -> "✔";
-            default -> "§";
-        };
+        return category.equals("reputation") ? "♥" : "!";
     }
 
     private static String questMark(Quest quest) {
         return switch (quest.status()) {
             case "active" -> quest.id().equals(trackedQuest) ? "»»" : "»";
-            case "available" -> "!";
+            case "available" -> quest.daily() ? "☀" : quest.clan() ? "⚑" : "!";
             case "failed" -> "✖";
             case "done" -> "✔";
             default -> "?";
@@ -626,7 +659,7 @@ final class FishingJournalScreen extends Screen {
             case "active" -> INK;
             case "available" -> 0xFF2E6B2E;
             case "failed" -> 0xFF9A3030;
-            default -> INK_SOFT;
+            default -> 0xFFA89878;
         };
     }
 
@@ -656,6 +689,9 @@ final class FishingJournalScreen extends Screen {
         };
         add.accept(Component.translatable(KEY + status).append(quest.chain().isEmpty() ? Component.empty()
                 : Component.literal(" · " + quest.chain())), ACCENT);
+        if (quest.daily()) add.accept(Component.translatable(KEY + "quest.daily"), INK_SOFT);
+        if (quest.clan()) add.accept(Component.translatable(KEY + "quest.clan"), INK_SOFT);
+        if (quest.secret()) add.accept(Component.translatable(KEY + "quest.secret"), INK_SOFT);
         if (!quest.description().isBlank()) add.accept(Component.literal(quest.description()), INK_SOFT);
         if (quest.active()) {
             for (String done : quest.doneSteps()) add.accept(Component.literal("✔ " + done), INK_SOFT);
@@ -663,11 +699,9 @@ final class FishingJournalScreen extends Screen {
             add.accept(Component.literal("» " + quest.step() + progress), INK);
             add.accept(Component.translatable(KEY + "quest.step", quest.number(), quest.steps()), INK_SOFT);
         }
-        if (!quest.missing().isEmpty())
-            add.accept(Component.translatable(KEY + "quest.needs", String.join(", ", quest.missing())), 0xFF9A3030);
         if (!quest.active() && !quest.giver().isBlank() && !quest.status().equals("done"))
             add.accept(Component.translatable(KEY + "quest.giver", quest.giver()), INK);
-        if (quest.status().equals("done") && quest.repeatable())
+        if (quest.status().equals("done") && quest.repeatable() && !quest.daily())
             add.accept(Component.translatable(KEY + "quest.repeatable", quest.completions()), INK_SOFT);
         if (!quest.rewards().isEmpty()) {
             add.accept(Component.translatable(KEY + "rewards"), ACCENT);
@@ -677,7 +711,8 @@ final class FishingJournalScreen extends Screen {
     }
 
     private void drawQuest(GuiGraphicsExtractor graphics, Quest quest, int rightX, int mouseX, int mouseY) {
-        graphics.text(font, Component.literal(font.plainSubstrByWidth(quest.title(), PAGE - 20)), rightX, top + 8, INK, false);
+        graphics.text(font, Component.literal(font.plainSubstrByWidth(quest.secret() ? "???" : quest.title(), PAGE - 20)), rightX,
+                top + 8, INK, false);
         graphics.fill(rightX, top + 19, rightX + PAGE - 20, top + 20, INK_SOFT);
         int areaTop = top + 24, areaBottom = top + HEIGHT - 42;
         int y = areaTop - lootScroll;

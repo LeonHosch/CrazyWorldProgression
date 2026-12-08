@@ -352,5 +352,14 @@
   "screen.crazy-world-progression.fishing_journal.quest.start": "Starten",
   "screen.crazy-world-progression.fishing_journal.quest.auto_on": "Auto-Führung: an",
   "screen.crazy-world-progression.fishing_journal.quest.auto_off": "Auto-Führung: aus",
-  "screen.crazy-world-progression.fishing_journal.quest.guiding": "Führung zu: %s"
+  "screen.crazy-world-progression.fishing_journal.quest.guiding": "Führung zu: %s",
+  "screen.crazy-world-progression.fishing_journal.section.completions": "Abschlüsse",
+  "screen.crazy-world-progression.fishing_journal.category.quests": "Quests",
+  "screen.crazy-world-progression.fishing_journal.category.reputation": "Ruf",
+  "screen.crazy-world-progression.fishing_journal.quest.none": "Noch keine Quests.",
+  "screen.crazy-world-progression.fishing_journal.quest.daily": "Tägliche Quest",
+  "screen.crazy-world-progression.fishing_journal.quest.clan": "Clan-Quest (Offiziere starten sie)",
+  "screen.crazy-world-progression.fishing_journal.quest.secret": "Noch nicht angenommen.",
+  "screen.crazy-world-progression.fishing_journal.reputation.value": "Ruf: %s / %s",
+  "screen.crazy-world-progression.fishing_journal.reputation.hint": "Quests und gute Taten steigern ihn; manche Quests verlangen ihn."
 }

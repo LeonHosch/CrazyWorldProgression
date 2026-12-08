@@ -352,5 +352,14 @@
   "screen.crazy-world-progression.fishing_journal.quest.start": "Start",
   "screen.crazy-world-progression.fishing_journal.quest.auto_on": "Auto guide: on",
   "screen.crazy-world-progression.fishing_journal.quest.auto_off": "Auto guide: off",
-  "screen.crazy-world-progression.fishing_journal.quest.guiding": "Guiding to: %s"
+  "screen.crazy-world-progression.fishing_journal.quest.guiding": "Guiding to: %s",
+  "screen.crazy-world-progression.fishing_journal.section.completions": "Completions",
+  "screen.crazy-world-progression.fishing_journal.category.quests": "Quests",
+  "screen.crazy-world-progression.fishing_journal.category.reputation": "Reputation",
+  "screen.crazy-world-progression.fishing_journal.quest.none": "No quests yet.",
+  "screen.crazy-world-progression.fishing_journal.quest.daily": "Daily quest",
+  "screen.crazy-world-progression.fishing_journal.quest.clan": "Clan quest (officers start it)",
+  "screen.crazy-world-progression.fishing_journal.quest.secret": "Not accepted yet.",
+  "screen.crazy-world-progression.fishing_journal.reputation.value": "Reputation: %s / %s",
+  "screen.crazy-world-progression.fishing_journal.reputation.hint": "Quests and good deeds raise it; some quests need it."
 }

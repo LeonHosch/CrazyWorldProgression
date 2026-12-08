@@ -732,6 +732,8 @@ public final class PortalService {
     private static String entryBlockReason(MinecraftServer server, ServerPlayer player, PortalDefinition portal) {
         if (ekuzo.crazyworldprogression.build.BuildMode.active(player))
             return "Portals don't work in build mode. Leave it with /build.";
+        String requirement = PortalRequirements.blockReason(player, portal);
+        if (requirement != null) return requirement;
         if (!RaidService.canUse(player, portal)) {
             return portal.entryPolicy() == PortalDefinition.EntryPolicy.ONCE_PER_ATTEMPT && !RaidService.isDown(player)
                     ? "You have already used " + portal.effectiveDisplayName() + " in this attempt"

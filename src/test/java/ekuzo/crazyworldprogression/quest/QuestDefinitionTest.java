@@ -130,4 +130,39 @@ class QuestDefinitionTest {
         assertTrue(Double.isNaN(anyHeight.y()));
         assertTrue(anyHeight.contains("minecraft:overworld", 1, 200, 2), "without y any height counts");
     }
+
+    @Test void readsScopeDailyRequirementsAndNewRewards() {
+        QuestDefinition quest = FOLDER.parse("""
+                requires: [intro]
+                requirements:
+                  - skill: farming
+                    level: 3
+                scope: clan
+                daily: Village
+                steps:
+                  - id: go
+                rewards:
+                  - reputation: Mira
+                    amount: -5
+                  - clan_xp: 200
+                """, "harvest");
+        assertTrue(quest.clan());
+        assertTrue(quest.isDaily());
+        assertEquals("village", quest.daily());
+        assertEquals(List.of(ekuzo.crazyworldprogression.requirements.Requirement.quest("intro"),
+                new ekuzo.crazyworldprogression.requirements.Requirement(ekuzo.crazyworldprogression.requirements.Requirement.Kind.SKILL,
+                        "farming", 3, Double.POSITIVE_INFINITY)), quest.requirements());
+        assertEquals(List.of(new QuestDefinition.Reward("reputation", "mira", -5), new QuestDefinition.Reward("clan_xp", "", 200)),
+                quest.rewards());
+        assertTrue(quest.rewards().get(1).forClan());
+        assertEquals("200 clan XP", quest.rewards().get(1).describe());
+        assertEquals("daily", FOLDER.parse("daily: true\nsteps:\n  - id: go\n", "a").daily());
+        assertFalse(rescue().isDaily());
+        assertFalse(rescue().clan());
+        assertThrows(IllegalArgumentException.class, () -> FOLDER.parse("scope: guild\nsteps:\n  - id: go\n", "a"), "unknown scope");
+        assertThrows(IllegalArgumentException.class, () -> FOLDER.parse(
+                "steps:\n  - id: go\nrewards:\n  - reputation: mira\n    amount: 0\n", "a"), "reputation 0");
+        assertThrows(IllegalArgumentException.class, () -> FOLDER.parse(
+                "requirements:\n  - quest: a\nsteps:\n  - id: go\n", "a"), "requires itself");
+    }
 }

@@ -15,6 +15,8 @@ import java.util.Map;
  * slim: false
  * dialog: guard_intro
  * mode: normal                                  # normal, escort, follow or mortal
+ * reputation: true                              # players collect reputation with it (0 to 1000),
+ *                                               # or {min: -100, max: 500} for other bounds
  * health: 40
  * equipment:
  *   mainhand: minecraft:iron_sword
@@ -22,11 +24,28 @@ import java.util.Map;
  * </pre>
  */
 public record NpcDefinition(String id, String name, String skin, boolean slim, String dialog, String mode,
-                            double health, Map<String, String> equipment) {
+                            double health, Map<String, String> equipment, Reputation reputation) {
     public static final List<String> SLOTS = List.of("mainhand", "offhand", "head", "chest", "legs", "feet");
 
     public NpcDefinition {
         equipment = Map.copyOf(equipment);
+    }
+
+    /** Whether players collect reputation with the NPC, and its bounds (a new player starts at 0, clamped). */
+    public record Reputation(boolean enabled, long min, long max) {
+        public static final Reputation OFF = new Reputation(false, 0, 0);
+        public static final long DEFAULT_MAX = 1000;
+
+        public long clamp(long value) { return Math.max(min, Math.min(max, value)); }
+
+        static Reputation parse(Object value) {
+            if (value == null || value instanceof Boolean flag && !flag) return OFF;
+            if (value instanceof Boolean || "true".equals(String.valueOf(value).trim())) return new Reputation(true, 0, DEFAULT_MAX);
+            Map<String, Object> fields = DefinitionFolder.map(value, "reputation");
+            long min = DefinitionFolder.integer(fields, "min", 0), max = DefinitionFolder.integer(fields, "max", (int) DEFAULT_MAX);
+            if (min > 0 || max < 0 || min >= max) throw new IllegalArgumentException("reputation needs min <= 0 <= max and min < max");
+            return new Reputation(true, min, max);
+        }
     }
 
     public static NpcDefinition parse(Map<String, Object> fields) {
@@ -45,7 +64,7 @@ public record NpcDefinition(String id, String name, String skin, boolean slim, S
             throw new IllegalArgumentException("skin must be a texture id such as mymod:textures/entity/npc/guard.png");
         return new NpcDefinition(id, DefinitionFolder.string(fields, "name", id), skin,
                 DefinitionFolder.bool(fields, "slim", false), DefinitionFolder.string(fields, "dialog", "").trim(),
-                mode, health, equipment);
+                mode, health, equipment, Reputation.parse(fields.get("reputation")));
     }
 
     /** The settings a freshly spawned copy starts with. */

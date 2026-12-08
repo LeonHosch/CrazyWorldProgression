@@ -17,14 +17,21 @@ public record QuestLog(Map<String, Entry> quests, String tracked, Map<String, St
 
     public enum Status { ACTIVE, COMPLETED, FAILED }
 
-    /** {@code step} is empty when the quest is not active. */
-    public record Entry(Status status, String step, int progress, int completions) {
+    /**
+     * {@code step} is empty when the quest is not active; {@code day} is the quest day (see QuestDaily) it was last
+     * started or completed on, -1 when unknown. For clan quests the player's own entry counts the completions they
+     * were rewarded for.
+     */
+    public record Entry(Status status, String step, int progress, int completions, long day) {
+        public Entry(Status status, String step, int progress, int completions) { this(status, step, progress, completions, -1); }
+
         static final Codec<Entry> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 Codec.STRING.xmap(value -> Status.valueOf(value.toUpperCase(Locale.ROOT)), value -> value.name().toLowerCase(Locale.ROOT))
                         .fieldOf("status").forGetter(Entry::status),
                 Codec.STRING.optionalFieldOf("step", "").forGetter(Entry::step),
                 Codec.INT.optionalFieldOf("progress", 0).forGetter(Entry::progress),
-                Codec.INT.optionalFieldOf("completions", 0).forGetter(Entry::completions)
+                Codec.INT.optionalFieldOf("completions", 0).forGetter(Entry::completions),
+                Codec.LONG.optionalFieldOf("day", -1L).forGetter(Entry::day)
         ).apply(instance, Entry::new));
 
         public boolean active() { return status == Status.ACTIVE; }

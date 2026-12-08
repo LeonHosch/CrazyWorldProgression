@@ -36,7 +36,7 @@ public final class QuestGuide {
     /** The goal of the player's current step of the quest, or null (not active, or the step points nowhere now). */
     public static Target target(ServerPlayer player, String questId) {
         QuestDefinition quest = QuestService.DEFINITIONS.get(questId);
-        String stepId = QuestService.log(player).step(questId);
+        String stepId = QuestService.view(player).step(questId);
         QuestDefinition.Step step = quest == null || stepId == null ? null : quest.step(stepId);
         if (step == null) return null;
         if (step.location() != null) {
@@ -78,7 +78,7 @@ public final class QuestGuide {
 
     /** With auto guide on: guides to the tracked quest's goal when it is a new one. */
     static void autoGuide(ServerPlayer player) {
-        QuestLog log = QuestService.log(player);
+        QuestLog log = QuestService.view(player);
         if (!auto(log) || log.tracked().isEmpty() || !log.active(log.tracked())) return;
         Target target = target(player, log.tracked());
         if (target == null || target.key().equals(SENT.get(player.getUUID()))) return;

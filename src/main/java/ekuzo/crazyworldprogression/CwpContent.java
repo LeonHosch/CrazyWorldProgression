@@ -14,7 +14,7 @@ final class CwpContent {
             "cooking.CookingMenu", "divine.DivineProtectionMenu", "farming.CrossbreedingMenu", "farming.ProduceQuality",
             "fletching.Fletching", "fletching.FletchingMenu", "loot.FishingJournal", "loot.PostmasterMenu",
             "progression.equipment.StaticCharge", "reforge.ReforgeMenu", "reforge.StudyMenu", "smithing.ScrollChestMenu",
-            "smithing.SmithingMenu", "storage.ItemLocks", "npc.Npcs", "quest.QuestService",
+            "smithing.SmithingMenu", "storage.ItemLocks", "npc.Npcs", "npc.Reputation", "quest.QuestService",
             // Saved data on players, chests and animals.
             "accessory.Accessories", "accessory.BuffFood", "ammo.AmmoPouch", "collectibles.Collectibles",
             "farming.AnimalProduce", "farming.CrossbreedingService", "reforge.ResearchData", "skills.Skills",

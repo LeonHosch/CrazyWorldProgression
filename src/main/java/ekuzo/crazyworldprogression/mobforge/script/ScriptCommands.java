@@ -33,10 +33,10 @@ public final class ScriptCommands {
 			"standing", "running");
 	/** log(...) writes to the server log; origin() is where the run was started (the player for commands and dialogs). */
 	public static final Set<String> OTHER = Set.of("log", "origin");
-	/** Functions other parts of CWP add through {@link ScriptNatives}: NPCs and quests. */
+	/** Functions other parts of CWP add through {@link ScriptNatives}: NPCs, quests, reputation and server stats. */
 	public static final Set<String> GAME = Set.of("npc_spawn", "npc_mode", "npc_set", "npc_despawn", "npc_downed",
 			"npc_arrived", "npc_pos", "quest_progress", "quest_players", "quest_start", "quest_set_step", "quest_fail", "quest_step",
-			"quest_active", "quest_done");
+			"quest_active", "quest_done", "stat", "set_stat", "reputation", "add_reputation");
 	/** The input a command's single input without a name stands for, as in wait("2s") or message("Hallo"). */
 	private static final Map<String, String> FIRST_INPUT = Map.ofEntries(
 			Map.entry("wait", "duration"), Map.entry("message", "text"), Map.entry("mob_despawn", "mob"),

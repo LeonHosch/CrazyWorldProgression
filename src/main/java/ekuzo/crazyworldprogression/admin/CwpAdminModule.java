@@ -102,6 +102,7 @@ public final class CwpAdminModule {
             tab(null, new AdminPanelRegistry.AdminTab(PLAYERS, "Players", AdminPanelRegistry.MODERATE, "Players")),
             tab(CwpModule.PORTALS, new AdminPanelRegistry.AdminTab(POCKET_INSTANCES, "Instances", AdminPanelRegistry.MODERATE, "Players")),
             tab(CwpModule.RANDOM_EVENTS, new AdminPanelRegistry.AdminTab(EVENTS, "Events", AdminPanelRegistry.MODERATE, "World")),
+            tab(null, new AdminPanelRegistry.AdminTab(AdminStatsEditor.ROOT, "Server stats", AdminPanelRegistry.MODERATE, "World")),
             tab(CwpModule.NPCS, new AdminPanelRegistry.AdminTab(AdminNpcEditor.ROOT, "NPCs", AdminPanelRegistry.MODERATE, "Story")),
             tab(CwpModule.NPCS, new AdminPanelRegistry.AdminTab(AdminQuestEditor.ROOT, "Quests", AdminPanelRegistry.MODERATE, "Story")),
             tab(CwpModule.CURRENCY, new AdminPanelRegistry.AdminTab(CURRENCIES, "Currencies", AdminPanelRegistry.MODERATE, "Economy")),
@@ -201,6 +202,7 @@ public final class CwpAdminModule {
         if (AdminFletchingEditor.owns(pageId)) return AdminFletchingEditor.page(player, pageId, TABS);
         if (AdminNpcEditor.owns(pageId)) return AdminNpcEditor.page(player, pageId, TABS);
         if (AdminQuestEditor.owns(pageId)) return AdminQuestEditor.page(player, pageId, TABS);
+        if (AdminStatsEditor.owns(pageId)) return AdminStatsEditor.page(player, TABS);
         ScriptRoute scriptRoute = scriptRoute(pageId);
         if (scriptRoute != null) return AdminScriptEditor.page(player, pageId, scriptRoute.backPage(),
                 scriptRoute.pocketId(), scriptRoute.scriptId(), TABS);
@@ -1139,6 +1141,8 @@ public final class CwpAdminModule {
             return AdminNpcEditor.action(player, actionId, values);
         if (AdminQuestEditor.owns(pageId) && actionId.startsWith("quest."))
             return AdminQuestEditor.action(player, actionId, values);
+        if (AdminStatsEditor.owns(pageId) && actionId.startsWith("stat."))
+            return AdminStatsEditor.action(player, actionId, values);
         MinecraftServer server = player.level().getServer();
         if (AdminCategories.owns(pageId)) return AdminCategories.action(player, pageId, actionId, values);
         if (actionId.startsWith("mob.template.delete|")) {

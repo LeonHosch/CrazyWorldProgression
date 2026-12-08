@@ -29,8 +29,13 @@ import java.util.List;
 final class QuestRewards {
     private QuestRewards() { }
 
-    static void give(ServerPlayer player, List<QuestDefinition.Reward> rewards, String where) {
+    /** Gives every reward to the player (clan XP to their clan, if they have one). */
+    static void give(ServerPlayer player, List<QuestDefinition.Reward> rewards, String where) { give(player, rewards, where, true); }
+
+    /** {@code clanXp} false: the clan XP rewards are left out (a clan quest gives those once, with {@link #giveClan}). */
+    static void give(ServerPlayer player, List<QuestDefinition.Reward> rewards, String where, boolean clanXp) {
         for (QuestDefinition.Reward reward : rewards) {
+            if (reward.forClan() && !clanXp) continue;
             try {
                 give(player, reward);
             } catch (RuntimeException exception) {
@@ -40,9 +45,23 @@ final class QuestRewards {
         }
     }
 
+    /** The clan XP rewards, for the clan. */
+    static void giveClan(net.minecraft.server.MinecraftServer server, ekuzo.crazyworldprogression.social.SocialData.Clan clan,
+                         List<QuestDefinition.Reward> rewards, String title) {
+        int xp = 0;
+        for (QuestDefinition.Reward reward : rewards) if (reward.forClan()) xp += (int) Math.min(Integer.MAX_VALUE, reward.amount());
+        if (xp > 0) ekuzo.crazyworldprogression.social.ClanMissions.addXp(server, clan, xp, "Clan quest done: " + title);
+    }
+
     private static void give(ServerPlayer player, QuestDefinition.Reward reward) {
         var server = player.level().getServer();
         switch (reward.kind()) {
+            case "reputation" -> ekuzo.crazyworldprogression.npc.Reputation.add(player, reward.id(), reward.amount());
+            case "clan_xp" -> {
+                var clan = ekuzo.crazyworldprogression.social.SocialData.get(server).clanOf(player.getUUID());
+                if (clan != null) ekuzo.crazyworldprogression.social.ClanMissions.addXp(server, clan,
+                        (int) Math.min(Integer.MAX_VALUE, reward.amount()), player.getName().getString() + " finished a quest");
+            }
             case "currency" -> {
                 Identifier currency = id(reward.id());
                 if (CurrencyRegistry.require(currency).scope() != CurrencyDefinition.CurrencyScope.PLAYER)

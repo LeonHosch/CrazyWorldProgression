@@ -71,7 +71,9 @@ final class AdminQuestEditor {
                 if (step.count() > 1) steps.append(" ×").append(step.count());
             }
             String detail = quest.id() + (quest.repeatable() ? " · repeatable" : "")
-                    + (quest.requires().isEmpty() ? "" : " · needs " + String.join(", ", quest.requires()))
+                    + (quest.isDaily() ? " · daily (" + quest.daily() + ")" : "") + (quest.clan() ? " · clan quest" : "")
+                    + (quest.requirements().isEmpty() ? "" : " · needs " + quest.requirements().stream()
+                            .map(ekuzo.crazyworldprogression.quest.QuestLogic::describe).collect(java.util.stream.Collectors.joining(", ")))
                     + " · " + steps;
             rows.add(CwpAdminModule.in(questSection, new AdminPanelRegistry.AdminEntry(quest.title(), detail, NORMAL,
                     List.of(), List.of(), null)));
@@ -79,7 +81,7 @@ final class AdminQuestEditor {
         var players = viewer.level().getServer().getPlayerList().getPlayers();
         String playerSection = "Players online (" + players.size() + ")";
         for (ServerPlayer player : players) {
-            QuestLog log = QuestService.log(player);
+            QuestLog log = QuestService.view(player);
             long active = log.quests().values().stream().filter(QuestLog.Entry::active).count();
             long done = log.quests().values().stream().filter(entry -> entry.completions() > 0).count();
             rows.add(CwpAdminModule.in(playerSection, new AdminPanelRegistry.AdminEntry(player.getName().getString(),
@@ -96,7 +98,7 @@ final class AdminQuestEditor {
         rows.add(CwpAdminModule.in("Player", new AdminPanelRegistry.AdminEntry(player.getName().getString(),
                 "Changes apply at once and the player sees them in chat and in their tracker.", NORMAL, List.of(),
                 List.of(AdminPanelRegistry.AdminAction.navigate("Back", ROOT)), null)));
-        QuestLog log = QuestService.log(player);
+        QuestLog log = QuestService.view(player);
         for (QuestDefinition quest : quests()) {
             QuestLog.Entry entry = log.entry(quest.id());
             String status;
@@ -154,7 +156,7 @@ final class AdminQuestEditor {
             case "quest.start" -> {
                 if (!QuestService.start(player, quest, false))
                     return AdminPanelRegistry.ActionResult.failure(name + " cannot start " + definition.title()
-                            + ": " + ekuzo.crazyworldprogression.quest.QuestLogic.cannotStart(QuestService.log(player), definition));
+                            + ": " + QuestService.cannotStart(player, definition));
                 return AdminPanelRegistry.ActionResult.success("Started " + definition.title() + " for " + name);
             }
             case "quest.complete" -> {

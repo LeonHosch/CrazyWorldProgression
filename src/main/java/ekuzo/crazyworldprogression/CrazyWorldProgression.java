@@ -136,7 +136,10 @@ public class CrazyWorldProgression implements ModInitializer {
 			SkillTreeNetworking.registerServerReceivers();
 		}
 		if (CwpModule.CHARACTER_SHEET.enabled()) ekuzo.crazyworldprogression.progression.skilltrees.CharacterSheet.initialize();
-		if (CwpModule.MOBFORGE.enabled()) MobForge.initialize();
+		if (CwpModule.MOBFORGE.enabled()) {
+			MobForge.initialize();
+			ekuzo.crazyworldprogression.requirements.StatNatives.register();
+		}
 		if (CwpModule.NPCS.enabled()) {
 			ekuzo.crazyworldprogression.npc.Npcs.initialize();
 			ekuzo.crazyworldprogression.quest.QuestService.initialize();
@@ -146,6 +149,7 @@ public class CrazyWorldProgression implements ModInitializer {
 		// Load authoritative YAML only when a server starts, so remote clients never depend on local copies.
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
 			BaselineStatRegistry.reload();
+			if (CwpModule.PORTALS.enabled()) ekuzo.crazyworldprogression.portals.PortalRequirements.reload();
 			if (CwpModule.SKILL_TREES.enabled()) SkillTreeManager.initialize();
 			if (CwpModule.EQUIPMENT.enabled()) ekuzo.crazyworldprogression.progression.equipment.EquipmentSetRegistry.reload();
 			if (CwpModule.RANDOM_EVENTS.enabled()) RandomEventManager.reload();

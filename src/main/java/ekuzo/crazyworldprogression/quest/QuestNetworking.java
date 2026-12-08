@@ -101,7 +101,7 @@ public final class QuestNetworking {
     }
 
     static TrackerPayload tracker(ServerPlayer player) {
-        QuestLog log = QuestService.log(player);
+        QuestLog log = QuestService.view(player);
         String tracked = log.tracked();
         if (tracked.isEmpty() || !log.active(tracked)) tracked = QuestLogic.nextTracked(log);
         QuestDefinition quest = QuestService.DEFINITIONS.get(tracked);
@@ -109,40 +109,42 @@ public final class QuestNetworking {
         QuestLog.Entry entry = log.entry(tracked);
         QuestDefinition.Step step = quest.step(entry.step());
         if (step == null) return TrackerPayload.NONE;
-        return new TrackerPayload(quest.title(), step.text(), entry.progress(), step.count());
+        return new TrackerPayload((quest.clan() ? "[Clan] " : "") + quest.title(), step.text(), entry.progress(), step.count());
     }
 
     /**
-     * Every quest the journal lists for the player, with its status (active, available, locked, done, failed), its
-     * chain, the steps done so far and the current one, missing requirements, who starts it and its rewards.
+     * Every quest the journal lists for the player (see QuestLogic.listed), with its status (active, available, done,
+     * failed), its chain, the steps done so far and the current one, who starts it and its rewards; quests the player
+     * has not started yet carry no title, description or rewards (the journal shows them as "???"). Also the NPCs the
+     * player has reputation above 0 with.
      */
     static String list(ServerPlayer player) {
-        QuestLog log = QuestService.log(player);
+        QuestLog log = QuestService.view(player);
+        QuestLogic.Context context = QuestService.context(player);
         JsonObject root = new JsonObject();
         root.addProperty("tracked", log.tracked());
         root.addProperty("autoguide", QuestGuide.auto(log));
         JsonArray quests = new JsonArray();
         for (QuestDefinition quest : QuestService.DEFINITIONS.all()) {
-            if (!QuestLogic.listed(log, quest)) continue;
-            QuestLogic.JournalStatus status = QuestLogic.journalStatus(log, quest);
+            if (!QuestLogic.listed(log, quest, context)) continue;
+            // Clan quests only for clan members (or players who already have them in their log).
+            if (quest.clan() && log.entry(quest.id()) == null && QuestService.clan(player) == null) continue;
+            QuestLogic.JournalStatus status = QuestLogic.journalStatus(log, quest, context);
             QuestLog.Entry entry = log.entry(quest.id());
+            boolean secret = status == QuestLogic.JournalStatus.AVAILABLE && entry == null;
             JsonObject item = new JsonObject();
             item.addProperty("id", quest.id());
-            item.addProperty("title", quest.title());
-            item.addProperty("description", quest.description());
+            item.addProperty("title", secret ? "" : quest.title());
+            item.addProperty("description", secret ? "" : quest.description());
             item.addProperty("status", status.name().toLowerCase(java.util.Locale.ROOT));
-            item.addProperty("chain", quest.journal().chain());
+            item.addProperty("chain", secret ? "" : quest.journal().chain());
             item.addProperty("order", quest.journal().order());
             item.addProperty("giver", quest.journal().giver());
-            item.addProperty("start", quest.journal().journalStart() && QuestLogic.cannotStart(log, quest) == null);
+            item.addProperty("start", quest.journal().journalStart() && QuestService.cannotStart(player, quest) == null);
             item.addProperty("repeatable", quest.repeatable());
+            item.addProperty("daily", quest.isDaily());
+            item.addProperty("clan", quest.clan());
             item.addProperty("completions", entry == null ? 0 : entry.completions());
-            JsonArray missing = new JsonArray();
-            for (String required : QuestLogic.missing(log, quest)) {
-                QuestDefinition requiredQuest = QuestService.DEFINITIONS.get(required);
-                missing.add(requiredQuest == null ? required : requiredQuest.title());
-            }
-            item.add("missing", missing);
             JsonArray done = new JsonArray();
             if (status == QuestLogic.JournalStatus.ACTIVE) {
                 int index = quest.index(entry.step());
@@ -157,11 +159,29 @@ public final class QuestNetworking {
             }
             item.add("done_steps", done);
             JsonArray rewards = new JsonArray();
-            for (QuestDefinition.Reward reward : quest.rewards()) rewards.add(reward.describe());
+            if (!secret) for (QuestDefinition.Reward reward : quest.rewards()) rewards.add(rewardText(reward));
             item.add("rewards", rewards);
             quests.add(item);
         }
         root.add("quests", quests);
+        JsonArray reputation = new JsonArray();
+        ekuzo.crazyworldprogression.npc.Reputation.all(player).forEach((npc, value) -> {
+            var definition = ekuzo.crazyworldprogression.npc.Npcs.DEFINITIONS.get(npc);
+            if (definition == null || !definition.reputation().enabled() || value <= 0) return;
+            JsonObject item = new JsonObject();
+            item.addProperty("name", definition.name());
+            item.addProperty("value", value);
+            item.addProperty("max", definition.reputation().max());
+            reputation.add(item);
+        });
+        root.add("reputation", reputation);
         return root.toString();
+    }
+
+    /** Rewards as players read them (NPC names instead of ids for reputation). */
+    private static String rewardText(QuestDefinition.Reward reward) {
+        if (!reward.kind().equals("reputation")) return reward.describe();
+        var npc = ekuzo.crazyworldprogression.npc.Npcs.DEFINITIONS.get(reward.id());
+        return (reward.amount() > 0 ? "+" : "") + reward.amount() + " reputation with " + (npc == null ? reward.id() : npc.name());
     }
 }

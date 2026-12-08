@@ -1,6 +1,8 @@
 package ekuzo.crazyworldprogression.quest;
 
 import com.mojang.serialization.JsonOps;
+import ekuzo.crazyworldprogression.requirements.Facts;
+import ekuzo.crazyworldprogression.requirements.Requirement;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -104,9 +106,10 @@ class QuestLogicTest {
                 """, "followup");
         assertEquals(QuestLogic.JournalStatus.AVAILABLE, QuestLogic.journalStatus(QuestLog.EMPTY, arrival));
         assertEquals(QuestLogic.JournalStatus.LOCKED, QuestLogic.journalStatus(QuestLog.EMPTY, rescue));
-        assertEquals(List.of("arrival"), QuestLogic.missing(QuestLog.EMPTY, rescue));
-        assertTrue(QuestLogic.listed(QuestLog.EMPTY, rescue), "locked but not hidden: listed");
-        assertFalse(QuestLogic.listed(QuestLog.EMPTY, hiddenFollowup), "hidden until rescue is done");
+        assertEquals(List.of(Requirement.quest("arrival")), QuestLogic.missing(QuestLog.EMPTY, rescue));
+        assertFalse(QuestLogic.listed(QuestLog.EMPTY, rescue), "requirements not met: not listed");
+        assertTrue(QuestLogic.listed(QuestLog.EMPTY, arrival), "available: listed");
+        assertFalse(QuestLogic.listed(QuestLog.EMPTY, hiddenFollowup));
         QuestLog afterArrival = QuestLogic.complete(QuestLog.EMPTY, arrival).log();
         assertEquals(QuestLogic.JournalStatus.DONE, QuestLogic.journalStatus(afterArrival, arrival));
         assertEquals(QuestLogic.JournalStatus.AVAILABLE, QuestLogic.journalStatus(afterArrival, rescue));
@@ -114,8 +117,96 @@ class QuestLogicTest {
         assertEquals(QuestLogic.JournalStatus.ACTIVE, QuestLogic.journalStatus(onRescue, rescue));
         QuestLog failed = QuestLogic.fail(onRescue, rescue).log();
         assertEquals(QuestLogic.JournalStatus.FAILED, QuestLogic.journalStatus(failed, rescue));
+        assertTrue(QuestLogic.listed(failed, rescue), "failed quests stay listed");
         QuestLog rescued = QuestLogic.complete(onRescue, rescue).log();
-        assertTrue(QuestLogic.listed(rescued, hiddenFollowup));
+        assertTrue(QuestLogic.listed(rescued, rescue), "done quests stay listed");
         assertEquals(QuestLogic.JournalStatus.AVAILABLE, QuestLogic.journalStatus(rescued, hiddenFollowup));
+        assertFalse(QuestLogic.listed(rescued, hiddenFollowup), "hidden quests are not listed as available");
+        assertTrue(QuestLogic.listed(QuestLogic.start(rescued, hiddenFollowup).log(), hiddenFollowup), "... but once started");
+    }
+
+    static QuestDefinition parse(String yaml, String id) { return QuestDefinitionTest.FOLDER.parse(yaml, id); }
+
+    @Test void requirementsOfEveryKindGateTheStart() {
+        QuestDefinition harvest = parse("""
+                requirements:
+                  - skill: farming
+                    level: 3
+                  - advancement: story/mine_stone
+                  - reputation: mira
+                    min: 10
+                  - clan: true
+                    level: 2
+                    members: 3
+                  - stat: season_week
+                    min: 3
+                steps:
+                  - id: go
+                """, "harvest");
+        class Player implements Facts {
+            int farming = 3, clanLevel = 2, members = 3;
+            long reputation = 10, week = 3;
+            boolean advancement = true;
+            @Override public int skillLevel(String skill) { return skill.equals("farming") ? farming : 0; }
+            @Override public boolean advancement(String id) { return advancement && id.equals("minecraft:story/mine_stone"); }
+            @Override public long reputation(String npc) { return npc.equals("mira") ? reputation : 0; }
+            @Override public int clanLevel() { return clanLevel; }
+            @Override public int clanMembers() { return members; }
+            @Override public long stat(String name) { return name.equals("season_week") ? week : 0; }
+        }
+        Player player = new Player();
+        QuestLogic.Context context = new QuestLogic.Context(0, Set.of(), player);
+        assertNull(QuestLogic.cannotStart(QuestLog.EMPTY, harvest, context), "everything met");
+        assertTrue(QuestLogic.listed(QuestLog.EMPTY, harvest, context));
+        player.farming = 2;
+        assertEquals("needs Farming level 3+ first", QuestLogic.cannotStart(QuestLog.EMPTY, harvest, context));
+        assertFalse(QuestLogic.listed(QuestLog.EMPTY, harvest, context), "not listed while a requirement is missing");
+        player.farming = 5;
+        player.week = 2;
+        assertEquals("needs season_week 3+ first", QuestLogic.cannotStart(QuestLog.EMPTY, harvest, context));
+        player.week = 4;
+        player.reputation = 9;
+        assertEquals(List.of(new Requirement(Requirement.Kind.REPUTATION, "mira", 10, Double.POSITIVE_INFINITY)),
+                QuestLogic.missing(QuestLog.EMPTY, harvest, context));
+        player.reputation = 50;
+        player.clanLevel = 0;
+        assertEquals(3, QuestLogic.missing(QuestLog.EMPTY, harvest, context).size(), "no clan: clan, level and members missing");
+        player.clanLevel = 2;
+        player.members = 2;
+        assertEquals("needs clan members 3+ first", QuestLogic.cannotStart(QuestLog.EMPTY, harvest, context));
+        player.members = 3;
+        player.advancement = false;
+        assertEquals("needs advancement minecraft:story/mine_stone first", QuestLogic.cannotStart(QuestLog.EMPTY, harvest, context));
+    }
+
+    @Test void rewardsComeWithTheFirstCompletionOnlyExceptDailies() {
+        QuestDefinition daily = parse("daily: village\nsteps:\n  - id: go\n", "chores");
+        assertTrue(QuestLogic.rewarded(arrival, 0));
+        assertFalse(QuestLogic.rewarded(arrival, 1), "a repeatable quest rewards only the first time");
+        assertTrue(QuestLogic.rewarded(daily, 0));
+        assertTrue(QuestLogic.rewarded(daily, 7), "dailies reward every day");
+        QuestLog once = done(QuestLog.EMPTY, arrival);
+        assertEquals(1, once.entry("arrival").completions());
+        assertEquals(2, done(once, arrival).entry("arrival").completions(), "the log counts every completion");
+    }
+
+    @Test void dailiesAreOfferedPerDayAndDoneOncePerDay() {
+        QuestDefinition daily = parse("daily: village\nsteps:\n  - id: go\n", "chores");
+        QuestLogic.Context offered = new QuestLogic.Context(100, Set.of("chores"), Facts.NONE);
+        QuestLogic.Context notOffered = new QuestLogic.Context(100, Set.of(), Facts.NONE);
+        assertEquals("chores is not offered today", QuestLogic.cannotStart(QuestLog.EMPTY, daily, notOffered));
+        assertEquals(QuestLogic.JournalStatus.HIDDEN, QuestLogic.journalStatus(QuestLog.EMPTY, daily, notOffered));
+        assertFalse(QuestLogic.listed(QuestLog.EMPTY, daily, notOffered));
+        QuestLog started = QuestLogic.start(QuestLog.EMPTY, daily, offered).log();
+        assertEquals(100, started.entry("chores").day());
+        QuestLog finished = QuestLogic.progress(started, daily, "go", 1).log();
+        assertEquals(QuestLogic.JournalStatus.DONE, QuestLogic.journalStatus(finished, daily, offered));
+        assertEquals("chores is already done today", QuestLogic.cannotStart(finished, daily, offered));
+        QuestLogic.Context tomorrow = new QuestLogic.Context(101, Set.of("chores"), Facts.NONE);
+        assertNull(QuestLogic.cannotStart(finished, daily, tomorrow), "again the next day");
+        assertEquals(QuestLogic.JournalStatus.AVAILABLE, QuestLogic.journalStatus(finished, daily, tomorrow));
+        assertFalse(QuestLogic.expired(started, daily, 100));
+        assertTrue(QuestLogic.expired(started, daily, 101), "an active daily ends at the reset");
+        assertFalse(QuestLogic.expired(QuestLogic.start(QuestLog.EMPTY, arrival).log(), arrival, 101), "only dailies end");
     }
 }

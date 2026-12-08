@@ -1,6 +1,7 @@
 package ekuzo.crazyworldprogression.quest;
 
 import ekuzo.crazyworldprogression.config.DefinitionFolder;
+import ekuzo.crazyworldprogression.requirements.Requirement;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -16,10 +17,18 @@ import java.util.Set;
  * title: The Missing Miller
  * description: The miller went to the old cave and never came back.
  * requires: [arrival]          # quests that must be done first
- * repeatable: false
- * chain: The Miller            # journal: quests of a chain are listed together, by order
+ * requirements:                # anything else the player needs (see Requirement): skill levels,
+ *   - skill: farming           # advancements, reputation, clan level and members, server stats
+ *     level: 3
+ * repeatable: false            # repeating it gives no rewards again (only the first completion does)
+ * daily: village               # a daily quest of the pool "village" (or true: the pool "daily"); each day
+ *                              # everyone gets the same quests of each pool (config/cwp/quest_settings.yml)
+ *                              # and may do each once; dailies reward every day
+ * scope: player                # clan: a clan quest, started by a clan officer or leader, progress shared by
+ *                              # the whole clan; every member who helped gets the rewards once
+ * chain: The Miller            # journal: shown with the quest, sorts quests of a chain by order
  * order: 2
- * hidden: false                # true: not in the journal until its requirements are met
+ * hidden: false                # true: not listed as available ("???") in the journal until started
  * giver: Gate guard at the north gate   # who or where starts it (shown while it is available)
  * journal_start: false         # true: the journal has a Start button for it
  * steps:
@@ -65,15 +74,24 @@ import java.util.Set;
  *     amount: 200
  *   - loot_pool: crazy-world-progression:village_chest
  *   - loot_table: minecraft:chests/village/village_weaponsmith
+ *   - reputation: gate_guard   # reputation with an NPC (may be negative)
+ *     amount: 10
+ *   - clan_xp: 200             # XP for the player's clan (for a clan quest: once for the clan)
  * </pre>
  */
 public record QuestDefinition(String id, String title, String description, List<String> requires, boolean repeatable,
-                              List<Step> steps, List<Reward> rewards, Journal journal) {
+                              List<Step> steps, List<Reward> rewards, Journal journal, List<Requirement> requirements,
+                              boolean clan, String daily) {
     public QuestDefinition {
         requires = List.copyOf(requires);
         steps = List.copyOf(steps);
         rewards = List.copyOf(rewards);
+        requirements = List.copyOf(requirements);
+        daily = daily == null ? "" : daily;
     }
+
+    /** A daily quest (of the pool {@link #daily}). */
+    public boolean isDaily() { return !daily.isEmpty(); }
 
     public enum Type { TALK, KILL, DUNGEON_PHASE, DEFEND, ESCORT, SCRIPT, REACH }
 
@@ -113,15 +131,24 @@ public record QuestDefinition(String id, String title, String description, List<
         public String typeName() { return type.name().toLowerCase(Locale.ROOT); }
     }
 
-    /** kind: currency, item, skill_xp, loot_pool or loot_table; amount is the count, XP or rolls. */
+    /**
+     * kind: currency, item, skill_xp, loot_pool, loot_table, reputation (id the NPC) or clan_xp (no id); amount is the
+     * count, XP, rolls or reputation.
+     */
     public record Reward(String kind, String id, long amount) {
-        public static final List<String> KINDS = List.of("currency", "item", "skill_xp", "loot_pool", "loot_table");
+        public static final List<String> KINDS = List.of("currency", "item", "skill_xp", "loot_pool", "loot_table",
+                "reputation", "clan_xp");
+
+        /** Clan XP goes to the clan, not to a player. */
+        public boolean forClan() { return kind.equals("clan_xp"); }
 
         public String describe() {
             return switch (kind) {
                 case "currency" -> amount + " " + id;
                 case "item" -> amount + "× " + id;
                 case "skill_xp" -> amount + " " + id + " XP";
+                case "reputation" -> (amount > 0 ? "+" : "") + amount + " reputation with " + id;
+                case "clan_xp" -> amount + " clan XP";
                 default -> (amount > 1 ? amount + "× " : "") + id;
             };
         }
@@ -156,12 +183,26 @@ public record QuestDefinition(String id, String title, String description, List<
         List<String> requires = DefinitionFolder.strings(fields, "requires").stream().map(String::trim)
                 .filter(value -> !value.isEmpty()).toList();
         if (requires.contains(id)) throw new IllegalArgumentException("a quest cannot require itself");
+        List<Requirement> requirements = new ArrayList<>();
+        for (String quest : requires) requirements.add(Requirement.quest(quest));
+        requirements.addAll(Requirement.parseList(fields.get("requirements"), "requirements"));
+        if (requirements.contains(Requirement.quest(id))) throw new IllegalArgumentException("a quest cannot require itself");
+        String scope = DefinitionFolder.string(fields, "scope", "player").trim().toLowerCase(Locale.ROOT);
+        if (!scope.equals("player") && !scope.equals("clan")) throw new IllegalArgumentException("scope must be player or clan");
+        Object dailyValue = fields.get("daily");
+        String daily = dailyValue == null || dailyValue instanceof Boolean flag && !flag
+                || String.valueOf(dailyValue).trim().equalsIgnoreCase("false") ? ""
+                : dailyValue instanceof Boolean || String.valueOf(dailyValue).trim().equalsIgnoreCase("true") ? "daily"
+                : String.valueOf(dailyValue).trim().toLowerCase(Locale.ROOT);
+        if (!daily.isEmpty() && !DefinitionFolder.SAFE_ID.matcher(daily).matches())
+            throw new IllegalArgumentException("daily must be true or a pool name");
         return new QuestDefinition(id, DefinitionFolder.string(fields, "title", id),
                 DefinitionFolder.string(fields, "description", ""), requires,
                 DefinitionFolder.bool(fields, "repeatable", false), steps, rewards(fields.get("rewards"), "rewards"),
                 new Journal(DefinitionFolder.string(fields, "chain", "").trim(), DefinitionFolder.integer(fields, "order", 0),
                         DefinitionFolder.bool(fields, "hidden", false), DefinitionFolder.string(fields, "giver", "").trim(),
-                        DefinitionFolder.bool(fields, "journal_start", false)));
+                        DefinitionFolder.bool(fields, "journal_start", false)),
+                requirements, scope.equals("clan"), daily);
     }
 
     private static Step step(Map<String, Object> fields, int index) {
@@ -224,12 +265,19 @@ public record QuestDefinition(String id, String title, String description, List<
                 kind = candidate;
             }
             if (kind == null) throw new IllegalArgumentException(where + ": a reward needs one of " + String.join(", ", Reward.KINDS));
+            if (kind.equals("clan_xp")) {
+                int amount = DefinitionFolder.integer(fields, "clan_xp", 0);
+                if (amount < 1) throw new IllegalArgumentException(where + ": clan_xp must be 1 or more");
+                rewards.add(new Reward(kind, "", amount));
+                continue;
+            }
             String id = DefinitionFolder.string(fields, kind, "").trim();
             if (id.isEmpty()) throw new IllegalArgumentException(where + ": " + kind + " needs an id");
             long amount = DefinitionFolder.integer(fields, kind.equals("item") ? "count" : kind.startsWith("loot") ? "rolls" : "amount",
                     DefinitionFolder.integer(fields, "amount", DefinitionFolder.integer(fields, "count", 1)));
-            if (amount < 1) throw new IllegalArgumentException(where + ": " + kind + " amount must be 1 or more");
-            rewards.add(new Reward(kind, id, amount));
+            if (kind.equals("reputation") ? amount == 0 : amount < 1)
+                throw new IllegalArgumentException(where + ": " + kind + (kind.equals("reputation") ? " amount must not be 0" : " amount must be 1 or more"));
+            rewards.add(new Reward(kind, kind.equals("reputation") ? id.toLowerCase(Locale.ROOT) : id, amount));
         }
         return rewards;
     }

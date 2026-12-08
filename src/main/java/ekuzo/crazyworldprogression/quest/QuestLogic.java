@@ -1,14 +1,32 @@
 package ekuzo.crazyworldprogression.quest;
 
+import ekuzo.crazyworldprogression.requirements.Facts;
+import ekuzo.crazyworldprogression.requirements.Requirement;
+
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
- * The rules of quest progress, without a server: starting (requirements, repeating), progress on the current step,
- * moving to the next step and completing. {@link QuestService} applies the result to the player and hands out rewards.
+ * The rules of quest progress, without a server: starting (requirements, repeating, dailies), progress on the current
+ * step, moving to the next step, completing, and who gets rewards. {@link QuestService} applies the result to the
+ * player (or the clan) and hands out rewards.
  */
 public final class QuestLogic {
     private QuestLogic() { }
+
+    /**
+     * What is true around the player besides their quest log: the quest day ({@link QuestDaily}), the daily quests
+     * offered today, and the facts requirements look at (quests are answered by the log itself).
+     */
+    public record Context(long today, Set<String> offered, Facts facts) {
+        public static final Context NONE = new Context(0, Set.of(), Facts.NONE);
+
+        public Context {
+            offered = Set.copyOf(offered);
+        }
+    }
 
     /**
      * What a change did: the new log, the steps finished on the way (for their rewards and messages), whether the
@@ -18,22 +36,54 @@ public final class QuestLogic {
         static Change none(QuestLog log) { return new Change(log, false, List.of(), false, ""); }
     }
 
+    /** Rewards come with the first completion only; daily quests reward every day. */
+    public static boolean rewarded(QuestDefinition quest, int completionsBefore) {
+        return quest.isDaily() || completionsBefore == 0;
+    }
+
     /** Why the quest cannot start now, or null. */
-    public static String cannotStart(QuestLog log, QuestDefinition quest) {
+    public static String cannotStart(QuestLog log, QuestDefinition quest) { return cannotStart(log, quest, Context.NONE); }
+
+    public static String cannotStart(QuestLog log, QuestDefinition quest, Context context) {
         QuestLog.Entry entry = log.entry(quest.id());
         if (entry != null && entry.active()) return "already on " + quest.title();
-        if (entry != null && entry.completions() > 0 && !quest.repeatable()) return quest.title() + " is already done";
-        for (String required : quest.requires()) if (!log.done(required)) return "needs quest " + required + " first";
+        if (quest.isDaily()) {
+            if (!context.offered().contains(quest.id())) return quest.title() + " is not offered today";
+            if (doneToday(entry, context)) return quest.title() + " is already done today";
+        } else if (entry != null && entry.completions() > 0 && !quest.repeatable()) return quest.title() + " is already done";
+        List<Requirement> missing = missing(log, quest, context);
+        if (!missing.isEmpty())
+            return "needs " + missing.stream().map(QuestLogic::describe).collect(Collectors.joining(", ")) + " first";
         return null;
     }
 
-    public static Change start(QuestLog log, QuestDefinition quest) {
-        String reason = cannotStart(log, quest);
+    private static boolean doneToday(QuestLog.Entry entry, Context context) {
+        return entry != null && entry.completions() > 0 && entry.day() == context.today() && !entry.active();
+    }
+
+    /** Quest titles by id for messages (QuestService sets it; without a server the id is used). */
+    static volatile java.util.function.Function<String, String> titles = id -> id;
+
+    /** "quest Title" for quests, else the requirement's own description. */
+    public static String describe(Requirement requirement) {
+        if (requirement.kind() != Requirement.Kind.QUEST) return requirement.describe();
+        return "quest " + titles.apply(requirement.id());
+    }
+
+    public static Change start(QuestLog log, QuestDefinition quest) { return start(log, quest, Context.NONE); }
+
+    public static Change start(QuestLog log, QuestDefinition quest, Context context) {
+        String reason = cannotStart(log, quest, context);
         if (reason != null) throw new IllegalStateException(reason);
+        return begin(log, quest, context.today());
+    }
+
+    /** Starts the quest on {@code today} without checking whether it may start (the caller did). */
+    public static Change begin(QuestLog log, QuestDefinition quest, long today) {
         QuestLog.Entry old = log.entry(quest.id());
         String first = quest.steps().getFirst().id();
         QuestLog updated = log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.ACTIVE, first, 0,
-                old == null ? 0 : old.completions()));
+                old == null ? 0 : old.completions(), today));
         if (updated.tracked().isEmpty() || !updated.active(updated.tracked())) updated = updated.track(quest.id());
         return new Change(updated, true, List.of(), false, first);
     }
@@ -46,8 +96,8 @@ public final class QuestLogic {
         if (step == null) return Change.none(log);
         int progress = entry.progress() + amount;
         if (progress < step.count())
-            return new Change(log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.ACTIVE, stepId, progress, entry.completions())),
-                    true, List.of(), false, stepId);
+            return new Change(log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.ACTIVE, stepId, progress,
+                    entry.completions(), entry.day())), true, List.of(), false, stepId);
         return finishStep(log, quest, entry, step);
     }
 
@@ -55,28 +105,37 @@ public final class QuestLogic {
         List<QuestDefinition.Step> finished = new ArrayList<>(List.of(step));
         int next = quest.index(step.id()) + 1;
         if (next >= quest.steps().size()) {
-            Change done = complete(log, quest);
+            Change done = complete(log, quest, entry.day());
             return new Change(done.log(), true, finished, true, "");
         }
         String nextStep = quest.steps().get(next).id();
-        return new Change(log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.ACTIVE, nextStep, 0, entry.completions())),
-                true, finished, false, nextStep);
+        return new Change(log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.ACTIVE, nextStep, 0, entry.completions(),
+                entry.day())), true, finished, false, nextStep);
     }
 
     /** Puts the player on a step (starting the quest if needed), with no progress on it. */
-    public static Change setStep(QuestLog log, QuestDefinition quest, String stepId) {
+    public static Change setStep(QuestLog log, QuestDefinition quest, String stepId) { return setStep(log, quest, stepId, -1); }
+
+    public static Change setStep(QuestLog log, QuestDefinition quest, String stepId, long today) {
         if (quest.step(stepId) == null) throw new IllegalArgumentException(quest.id() + " has no step " + stepId);
         QuestLog.Entry entry = log.entry(quest.id());
         int completions = entry == null ? 0 : entry.completions();
-        QuestLog updated = log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.ACTIVE, stepId, 0, completions));
+        long day = entry != null && entry.active() ? entry.day() : today;
+        QuestLog updated = log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.ACTIVE, stepId, 0, completions, day));
         if (updated.tracked().isEmpty()) updated = updated.track(quest.id());
         return new Change(updated, true, List.of(), false, stepId);
     }
 
     public static Change complete(QuestLog log, QuestDefinition quest) {
         QuestLog.Entry entry = log.entry(quest.id());
+        return complete(log, quest, entry == null ? -1 : entry.day());
+    }
+
+    /** Completes the quest on {@code day} (the quest day it counts for). */
+    public static Change complete(QuestLog log, QuestDefinition quest, long day) {
+        QuestLog.Entry entry = log.entry(quest.id());
         int completions = (entry == null ? 0 : entry.completions()) + 1;
-        QuestLog updated = log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.COMPLETED, "", 0, completions));
+        QuestLog updated = log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.COMPLETED, "", 0, completions, day));
         if (updated.tracked().equals(quest.id())) updated = updated.track(nextTracked(updated));
         return new Change(updated, true, List.of(), true, "");
     }
@@ -85,37 +144,59 @@ public final class QuestLogic {
     public static Change fail(QuestLog log, QuestDefinition quest) {
         QuestLog.Entry entry = log.entry(quest.id());
         if (entry == null || !entry.active()) return Change.none(log);
-        QuestLog updated = log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.FAILED, "", 0, entry.completions()));
+        QuestLog updated = log.with(quest.id(), new QuestLog.Entry(QuestLog.Status.FAILED, "", 0, entry.completions(), entry.day()));
         if (updated.tracked().equals(quest.id())) updated = updated.track(nextTracked(updated));
         return new Change(updated, true, List.of(), false, "");
+    }
+
+    /** An active daily quest from an earlier quest day: it ends at the daily reset. */
+    public static boolean expired(QuestLog log, QuestDefinition quest, long today) {
+        QuestLog.Entry entry = log.entry(quest.id());
+        return quest.isDaily() && entry != null && entry.active() && entry.day() < today;
     }
 
     /** A failed quest can be started again (its requirements still apply); a completed one only when repeatable. */
     public static boolean canRetry(QuestLog log, QuestDefinition quest) { return cannotStart(log, quest) == null; }
 
-    /** Where a quest stands for the player in the journal. */
-    public enum JournalStatus { ACTIVE, AVAILABLE, LOCKED, DONE, FAILED }
+    /** Where a quest stands for the player in the journal; HIDDEN: not listed. */
+    public enum JournalStatus { ACTIVE, AVAILABLE, LOCKED, DONE, FAILED, HIDDEN }
 
-    public static JournalStatus journalStatus(QuestLog log, QuestDefinition quest) {
+    public static JournalStatus journalStatus(QuestLog log, QuestDefinition quest) { return journalStatus(log, quest, Context.NONE); }
+
+    public static JournalStatus journalStatus(QuestLog log, QuestDefinition quest, Context context) {
         QuestLog.Entry entry = log.entry(quest.id());
         if (entry != null && entry.active()) return JournalStatus.ACTIVE;
+        if (quest.isDaily()) {
+            if (!context.offered().contains(quest.id())) return JournalStatus.HIDDEN;
+            if (doneToday(entry, context)) return JournalStatus.DONE;
+            return missing(log, quest, context).isEmpty() ? JournalStatus.AVAILABLE : JournalStatus.LOCKED;
+        }
         if (entry != null && entry.completions() > 0 && !quest.repeatable()) return JournalStatus.DONE;
-        if (!missing(log, quest).isEmpty()) return JournalStatus.LOCKED;
+        if (!missing(log, quest, context).isEmpty()) return entry != null && entry.completions() > 0 ? JournalStatus.DONE : JournalStatus.LOCKED;
         if (entry != null && entry.status() == QuestLog.Status.FAILED) return JournalStatus.FAILED;
         if (entry != null && entry.completions() > 0) return JournalStatus.DONE;
         return JournalStatus.AVAILABLE;
     }
 
-    /** The required quests the player has not done yet. */
-    public static List<String> missing(QuestLog log, QuestDefinition quest) {
-        List<String> missing = new ArrayList<>();
-        for (String required : quest.requires()) if (!log.done(required)) missing.add(required);
-        return missing;
+    /** The requirements (required quests included) the player does not meet. */
+    public static List<Requirement> missing(QuestLog log, QuestDefinition quest) { return missing(log, quest, Context.NONE); }
+
+    public static List<Requirement> missing(QuestLog log, QuestDefinition quest, Context context) {
+        return Requirement.missing(quest.requirements(), context.facts().withQuests(log::done));
     }
 
-    /** Whether the journal lists the quest: hidden quests only once their requirements are met (or they were started). */
-    public static boolean listed(QuestLog log, QuestDefinition quest) {
-        return !quest.journal().hidden() || log.entry(quest.id()) != null || missing(log, quest).isEmpty();
+    /**
+     * Whether the journal lists the quest: active, done and failed quests, and available ones; never quests whose
+     * requirements are not met or dailies not offered today. Hidden quests are not listed as available.
+     */
+    public static boolean listed(QuestLog log, QuestDefinition quest) { return listed(log, quest, Context.NONE); }
+
+    public static boolean listed(QuestLog log, QuestDefinition quest, Context context) {
+        return switch (journalStatus(log, quest, context)) {
+            case LOCKED, HIDDEN -> false;
+            case AVAILABLE -> !quest.journal().hidden() || log.entry(quest.id()) != null;
+            default -> true;
+        };
     }
 
     /** Another active quest to show in the tracker, or "". */

@@ -155,6 +155,17 @@ public final class ClanMissions {
                 + "! It can now have " + clan.memberCap() + " members.").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
     }
 
+    /** Gives the clan XP from elsewhere (quest rewards), telling the clan why and when it reaches a new tier. */
+    public static void addXp(MinecraftServer server, SocialData.Clan clan, int xp, String reason) {
+        if (xp <= 0) return;
+        int tierBefore = clan.tier();
+        clan.xp += xp;
+        SocialData.get(server).setDirty();
+        Social.tellClan(server, clan, Component.literal(reason + " (+" + xp + " clan XP)").withStyle(ChatFormatting.GOLD));
+        if (clan.tier() > tierBefore) Social.tellClan(server, clan, Component.literal("The clan reached tier " + clan.tier()
+                + "! It can now have " + clan.memberCap() + " members.").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
+    }
+
     /**
      * Hands in the held items for a delivery mission. Only what the missions still need is taken, and it is
      * destroyed.

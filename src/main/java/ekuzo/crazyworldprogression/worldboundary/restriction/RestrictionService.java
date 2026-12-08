@@ -90,13 +90,16 @@ public final class RestrictionService {
                 player instanceof ServerPlayer serverPlayer && protectsInteraction(serverPlayer, pos)
                         ? InteractionResult.FAIL : InteractionResult.PASS);
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) ->
-                !(player instanceof ServerPlayer serverPlayer) || !protectsInteraction(serverPlayer, pos));
+                !(player instanceof ServerPlayer serverPlayer) || !protectsInteraction(serverPlayer, pos)
+                        || ekuzo.crazyworldprogression.protection.BreakProtection.allowsBreak(serverPlayer, pos, state));
         UseBlockCallback.EVENT.register((player, level, hand, hitResult) -> {
             if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;
             BlockPos hit = hitResult.getBlockPos();
-            return protectsInteraction(serverPlayer, hit)
-                    || protectsInteraction(serverPlayer, hit.relative(hitResult.getDirection()))
-                    ? InteractionResult.FAIL : InteractionResult.PASS;
+            if (!protectsInteraction(serverPlayer, hit) && !protectsInteraction(serverPlayer, hit.relative(hitResult.getDirection())))
+                return InteractionResult.PASS;
+            // Scripts can let players place certain blocks in certain places (allow_place).
+            return ekuzo.crazyworldprogression.protection.BreakProtection.allowsPlace(serverPlayer, hand, hitResult)
+                    ? InteractionResult.PASS : InteractionResult.FAIL;
         });
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             enforcePlayerBoundaries(server);

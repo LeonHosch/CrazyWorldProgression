@@ -32,7 +32,8 @@ public final class PortalBuildProtection {
 
     public static void initialize() {
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, entity) ->
-                !(player instanceof ServerPlayer serverPlayer) || PortalService.canBuild(serverPlayer));
+                !(player instanceof ServerPlayer serverPlayer) || PortalService.canBuild(serverPlayer)
+                        || ekuzo.crazyworldprogression.protection.BreakProtection.allowsBreak(serverPlayer, pos, state));
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             if (player instanceof ServerPlayer serverPlayer && spawnEggBlocked(serverPlayer, player.getItemInHand(hand).getItem()))
                 return InteractionResult.FAIL;
@@ -49,6 +50,9 @@ public final class PortalBuildProtection {
             if (!(player instanceof ServerPlayer serverPlayer) || PortalService.canBuild(serverPlayer)) {
                 return InteractionResult.PASS;
             }
+            // Scripts can let players place certain blocks in certain places (allow_place).
+            if (!player.isShiftKeyDown() || level.getBlockState(hit.getBlockPos()).getMenuProvider(level, hit.getBlockPos()) == null)
+                if (ekuzo.crazyworldprogression.protection.BreakProtection.allowsPlace(serverPlayer, hand, hit)) return InteractionResult.PASS;
             var item = player.getItemInHand(hand).getItem();
             if (!(item instanceof BlockItem) && !(item instanceof BucketItem)
                     && !(item instanceof BoneMealItem) && !(item instanceof FireChargeItem)

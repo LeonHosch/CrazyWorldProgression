@@ -37,6 +37,9 @@ public interface ScriptHost {
     /** The player whose dialog started this code, or null. */
     ServerPlayer speaker();
 
+    /** The script's named area (a cylinder) or event box, in world positions, or null when it has none of that name. */
+    default ekuzo.crazyworldprogression.protection.BreakRules.Shape area(String name) { return null; }
+
     /** A position written in the script, moved by {@link #offset()}: pos(x, y, z), [x, y, z] or a dict. */
     default Vec3 position(Object value, String what) {
         double x, y, z;

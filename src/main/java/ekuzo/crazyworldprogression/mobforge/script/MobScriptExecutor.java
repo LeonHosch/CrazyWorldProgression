@@ -571,6 +571,15 @@ public final class MobScriptExecutor {
 				return entities;
 			}
 			@Override public List<ServerPlayer> players(Object spec) { return scriptPlayers(run, spec); }
+			@Override public ekuzo.crazyworldprogression.protection.BreakRules.Shape area(String name) {
+				MobScript.AreaStep area = run.areas.get(name);
+				if (area != null) return ekuzo.crazyworldprogression.protection.BreakRules.Shape.cylinder(area.center().x(),
+						area.center().y(), area.center().z(), area.radius(), area.height());
+				ScriptCondition.Box box = run.boxes.get(name);
+				return box == null ? null : ekuzo.crazyworldprogression.protection.BreakRules.Shape.box(
+						BlockPos.containing(box.min().x(), box.min().y(), box.min().z()),
+						BlockPos.containing(box.max().x(), box.max().y(), box.max().z()));
+			}
 			@Override public ServerPlayer speaker() {
 				return run.speaker == null ? null : run.level.getServer().getPlayerList().getPlayer(run.speaker);
 			}

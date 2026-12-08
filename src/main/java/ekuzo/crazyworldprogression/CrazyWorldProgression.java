@@ -139,6 +139,7 @@ public class CrazyWorldProgression implements ModInitializer {
 		if (CwpModule.MOBFORGE.enabled()) {
 			MobForge.initialize();
 			ekuzo.crazyworldprogression.requirements.StatNatives.register();
+			ekuzo.crazyworldprogression.protection.BreakProtection.registerNatives();
 		}
 		if (CwpModule.NPCS.enabled()) {
 			ekuzo.crazyworldprogression.npc.Npcs.initialize();

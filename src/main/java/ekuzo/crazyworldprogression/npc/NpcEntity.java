@@ -16,6 +16,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -61,6 +62,8 @@ public class NpcEntity extends PathfinderMob {
     private String scriptTag = "";
     private int downedTicks;
     private boolean arrived;
+    /** Where the current fight started (the leash for goto and stand). */
+    private Vec3 fightAnchor;
     /** Client only: ticks since it fell over, for the fall animation. */
     private float fallTicks;
 
@@ -214,7 +217,28 @@ public class NpcEntity extends PathfinderMob {
             arrived = true;
             Npcs.arrived(this);
         }
+        if (tickCount % 10 == 0) leash();
         if (tickCount % 20 == 0 && settings.vulnerability() != NpcSettings.Vulnerability.INVULNERABLE) attractHostiles();
+    }
+
+    /** Lets go of a target that drew it too far (see NpcTargeting.keepChasing). */
+    private void leash() {
+        LivingEntity target = getTarget();
+        if (target == null) return;
+        boolean keep;
+        if (!target.isAlive() || target.level() != level()) keep = false;
+        else if (settings.movement() == NpcSettings.Movement.FOLLOW) {
+            ServerPlayer player = followedPlayer();
+            keep = player == null || NpcTargeting.keepChasing(NpcSettings.Movement.FOLLOW,
+                    target.distanceTo(player), distanceTo(player));
+        } else {
+            Vec3 anchor = fightAnchor != null ? fightAnchor : position();
+            keep = NpcTargeting.keepChasing(settings.movement(), Math.sqrt(target.distanceToSqr(anchor)), 0);
+        }
+        if (!keep) {
+            setTarget(null);
+            getNavigation().stop();
+        }
     }
 
     private double horizontalDistance(Vec3 to) {
@@ -226,7 +250,7 @@ public class NpcEntity extends PathfinderMob {
     private void attractHostiles() {
         if (!(level() instanceof ServerLevel level)) return;
         for (Mob mob : level.getEntitiesOfClass(Mob.class, getBoundingBox().inflate(10),
-                mob -> mob instanceof Enemy && mob.getTarget() == null && mob.isAlive())) {
+                mob -> mob instanceof Enemy && !(mob instanceof NeutralMob) && mob.getTarget() == null && mob.isAlive())) {
             if (getRandom().nextFloat() < 0.35F && mob.getSensing().hasLineOfSight(this)) mob.setTarget(this);
         }
     }
@@ -363,8 +387,8 @@ public class NpcEntity extends PathfinderMob {
     }
 
     /**
-     * defensive: whoever hostile hurt it, or a hostile that comes within 3 blocks (or stands in its way);
-     * aggressive: any hostile it can see within 12 blocks.
+     * Picks a target by NpcTargeting: defensive only fights mobs that hurt or go for it or its player; aggressive also
+     * other hostiles it can see close by. Calm neutral mobs (endermen, piglins) are left alone.
      */
     private final class DefendGoal extends Goal {
         DefendGoal() { setFlags(EnumSet.of(Flag.TARGET)); }
@@ -381,24 +405,38 @@ public class NpcEntity extends PathfinderMob {
 
         @Override
         public void start() {
-            LivingEntity attacker = getLastHurtByMob();
-            if (attacker instanceof Mob && attacker.isAlive() && attacker instanceof Enemy
-                    && tickCount - getLastHurtByMobTimestamp() < 200) {
-                setTarget(attacker);
-                return;
-            }
-            double range = settings.combat() == NpcSettings.Combat.AGGRESSIVE ? 12 : 3;
-            AABB around = getBoundingBox().inflate(range, 3, range);
-            Mob nearest = null;
-            double best = Double.MAX_VALUE;
+            ServerPlayer guarded = followedPlayer();
+            AABB around = getBoundingBox().inflate(NpcTargeting.AGGRESSIVE_RANGE, 4, NpcTargeting.AGGRESSIVE_RANGE);
+            Mob best = null;
+            double bestRank = Double.MAX_VALUE;
             for (Mob mob : level().getEntitiesOfClass(Mob.class, around, mob -> mob instanceof Enemy && mob.isAlive())) {
-                double distance = distanceToSqr(mob);
-                if (distance < best && getSensing().hasLineOfSight(mob)) {
-                    best = distance;
-                    nearest = mob;
+                NpcTargeting.Candidate candidate = candidate(mob, guarded);
+                if (!NpcTargeting.eligible(settings.combat(), candidate)) continue;
+                double rank = NpcTargeting.rank(candidate);
+                if (rank < bestRank) {
+                    bestRank = rank;
+                    best = mob;
                 }
             }
-            if (nearest != null) setTarget(nearest);
+            if (best != null) {
+                fightAnchor = position();
+                setTarget(best);
+            }
+        }
+
+        private boolean recentlyHurtBy(LivingEntity victim, Mob mob) {
+            return victim.getLastHurtByMob() == mob && victim.tickCount - victim.getLastHurtByMobTimestamp() < 200;
+        }
+
+        private NpcTargeting.Candidate candidate(Mob mob, ServerPlayer guarded) {
+            LivingEntity aim = mob.getTarget();
+            boolean threat = aim == NpcEntity.this || guarded != null && aim == guarded
+                    || aim instanceof Player player && player.distanceTo(NpcEntity.this) <= NpcTargeting.FOLLOW_TARGET_LEASH;
+            boolean attacked = recentlyHurtBy(NpcEntity.this, mob) || guarded != null && recentlyHurtBy(guarded, mob);
+            boolean neutral = mob instanceof NeutralMob;
+            boolean angry = mob instanceof NeutralMob neutralMob && neutralMob.isAngry();
+            return new NpcTargeting.Candidate(true, neutral, angry, threat, attacked, distanceTo(mob),
+                    getSensing().hasLineOfSight(mob));
         }
     }
 

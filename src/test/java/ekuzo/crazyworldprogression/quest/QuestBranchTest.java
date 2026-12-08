@@ -136,6 +136,52 @@ class QuestBranchTest {
                 "one kind of start");
     }
 
+    @Test void harvestStepsAndItemMatchingIgnoreQualityUnlessAsked() {
+        QuestDefinition farm = QuestLogicTest.parse("""
+                steps:
+                  - id: harvest
+                    type: harvest
+                    crop: wheat
+                    count: 10
+                  - id: bring
+                    type: deliver
+                    npc: mira
+                    item: wheat
+                    count: 10
+                  - id: fine
+                    type: deliver
+                    npc: mira
+                    item: "#minecraft:flowers"
+                    min_quality: Fine
+                """, "farm");
+        QuestDefinition.Step harvest = farm.step("harvest");
+        assertEquals(QuestDefinition.Type.HARVEST, harvest.type());
+        assertEquals("minecraft:wheat", harvest.target());
+        assertTrue(QuestLogic.killMatches(harvest.target(), java.util.Set.of("minecraft:wheat", "wheat")));
+        assertFalse(QuestLogic.killMatches(harvest.target(), java.util.Set.of("minecraft:carrots", "carrots")));
+
+        QuestDefinition.Step bring = farm.step("bring");
+        assertEquals("", bring.minQuality());
+        assertTrue(QuestLogic.itemMatches(bring.target(), "minecraft:wheat", List.of()));
+        assertFalse(QuestLogic.itemMatches(bring.target(), "minecraft:wheat_seeds", List.of()));
+        for (int quality = -1; quality <= 4; quality++)
+            assertTrue(QuestLogic.qualityEnough(bring.minQuality(), quality), "every quality counts without min_quality");
+
+        QuestDefinition.Step fine = farm.step("fine");
+        assertEquals("#minecraft:flowers", fine.target());
+        assertEquals("fine", fine.minQuality());
+        assertTrue(QuestLogic.itemMatches(fine.target(), "minecraft:poppy", List.of("minecraft:flowers")));
+        assertFalse(QuestLogic.itemMatches(fine.target(), "minecraft:wheat", List.of("minecraft:crops")));
+        assertFalse(QuestLogic.qualityEnough("fine", -1), "no quality counts as normal");
+        assertFalse(QuestLogic.qualityEnough("fine", 1));
+        assertTrue(QuestLogic.qualityEnough("fine", 2));
+        assertTrue(QuestLogic.qualityEnough("fine", 4));
+
+        assertThrows(IllegalArgumentException.class, () -> QuestLogicTest.parse("steps: [{id: a, type: harvest}]", "x"), "needs crop");
+        assertThrows(IllegalArgumentException.class,
+                () -> QuestLogicTest.parse("steps: [{id: a, type: deliver, npc: m, item: wheat, min_quality: shiny}]", "x"));
+    }
+
     @Test void placeStartsParseAndContainPlayers() {
         QuestDefinition place = QuestLogicTest.parse("""
                 start:

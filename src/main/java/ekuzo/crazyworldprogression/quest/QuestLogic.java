@@ -230,6 +230,23 @@ public final class QuestLogic {
     }
 
     /** A dungeon_phase step names the portal or the pocket, with or without its namespace. */
+    /**
+     * Whether an item counts for a deliver step: {@code target} is an item id or #tag; only the item matters, not its
+     * quality or other data. {@code tags} are the item's tags (ids without #).
+     */
+    public static boolean itemMatches(String target, String itemId, java.util.Collection<String> tags) {
+        return target.startsWith("#") ? tags.contains(target.substring(1)) : target.equals(itemId);
+    }
+
+    /**
+     * Whether an item's quality is enough for a deliver step's min_quality ("" any): {@code quality} is the quality's
+     * index (miserable 0 .. perfect 4), -1 for items without one (they count as normal).
+     */
+    public static boolean qualityEnough(String minQuality, int quality) {
+        if (minQuality == null || minQuality.isEmpty()) return true;
+        return (quality < 0 ? QuestDefinition.QUALITIES.indexOf("normal") : quality) >= QuestDefinition.QUALITIES.indexOf(minQuality);
+    }
+
     public static boolean dungeonMatches(String dungeon, String portal, String pocket) {
         return dungeon.equals(portal) || dungeon.equals(pocket) || dungeon.equals(path(portal)) || dungeon.equals(path(pocket));
     }

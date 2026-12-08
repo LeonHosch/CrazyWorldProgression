@@ -62,6 +62,9 @@ public final class QuestService {
         if (CwpModule.MOBFORGE.enabled()) QuestNatives.register();
         ServerLifecycleEvents.SERVER_STARTED.register(server -> reload(server));
         ServerLivingEntityEvents.AFTER_DEATH.register(QuestService::killed);
+        net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.AFTER.register((level, player, pos, state, blockEntity) -> {
+            if (player instanceof ServerPlayer serverPlayer) harvested(serverPlayer, pos, state);
+        });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> server.execute(() -> joined(handler.player)));
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             QuestGuide.forget(handler.player);
@@ -398,10 +401,20 @@ public final class QuestService {
         var inventory = player.getInventory();
         for (int i = 0; i < inventory.getContainerSize(); i++) {
             var stack = inventory.getItem(i);
-            if (!stack.isEmpty() && BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(step.target()))
-                count += stack.getCount();
+            if (counts(step, stack)) count += stack.getCount();
         }
         return count;
+    }
+
+    /** Whether a stack counts for a deliver step: the item (or tag), and with min_quality its quality; nothing else. */
+    static boolean counts(QuestDefinition.Step step, net.minecraft.world.item.ItemStack stack) {
+        if (stack.isEmpty()) return false;
+        List<String> tags = step.target().startsWith("#")
+                ? stack.typeHolder().tags().map(tag -> tag.location().toString()).toList() : List.of();
+        if (!QuestLogic.itemMatches(step.target(), BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(), tags)) return false;
+        if (step.minQuality().isEmpty()) return true;
+        var quality = ekuzo.crazyworldprogression.farming.ProduceQuality.get(stack);
+        return QuestLogic.qualityEnough(step.minQuality(), quality == null ? -1 : quality.ordinal());
     }
 
     /**
@@ -420,7 +433,7 @@ public final class QuestService {
         var inventory = player.getInventory();
         for (int i = 0; i < inventory.getContainerSize() && left > 0; i++) {
             var stack = inventory.getItem(i);
-            if (stack.isEmpty() || !BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(step.target())) continue;
+            if (!counts(step, stack)) continue;
             int take = Math.min(left, stack.getCount());
             stack.shrink(take);
             left -= take;
@@ -431,6 +444,7 @@ public final class QuestService {
 
     /** The display name of a deliver step's item. */
     public static String itemName(QuestDefinition.Step step) {
+        if (step.target().startsWith("#")) return step.target();
         var id = net.minecraft.resources.Identifier.tryParse(step.target());
         var item = id == null ? null : BuiltInRegistries.ITEM.getOptional(id).orElse(null);
         return item == null ? step.target() : new net.minecraft.world.item.ItemStack(item).getHoverName().getString();
@@ -705,6 +719,18 @@ public final class QuestService {
     }
 
     // ---- game events ----
+
+    /**
+     * Harvest steps: a player broke a fully grown crop (the same check farming XP and produce quality use); counts for
+     * them alone. The step's crop is a block id (wheat or minecraft:wheat).
+     */
+    private static void harvested(ServerPlayer player, net.minecraft.core.BlockPos pos,
+                                  net.minecraft.world.level.block.state.BlockState state) {
+        if (DEFINITIONS.all().isEmpty() || !ekuzo.crazyworldprogression.skills.SkillXp.grownProduce(pos, state)) return;
+        var id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        Set<String> ids = Set.of(id.toString(), id.getPath());
+        credit(Set.of(player), QuestDefinition.Type.HARVEST, step -> QuestLogic.killMatches(step.target(), ids), 1);
+    }
 
     /**
      * A kill counts for the killer, party members close by, and inside portal instances (dungeons, raids) for every

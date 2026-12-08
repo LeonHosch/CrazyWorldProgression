@@ -73,6 +73,11 @@ import java.util.Set;
  *   - id: report
  *     text: Report back
  *     type: script             # only scripts and dialogs advance it
+ *   - id: wheat
+ *     text: Harvest 10 wheat
+ *     type: harvest            # breaking fully grown crops of this kind (wheat, carrots, nether_wart, melon, ...)
+ *     crop: minecraft:wheat
+ *     count: 10
  *   - id: well
  *     text: Look at the old well
  *     type: reach              # done when the player is within radius of location
@@ -84,6 +89,8 @@ import java.util.Set;
  *     npc: gate_guard
  *     item: minecraft:bread
  *     count: 5
+ *     min_quality: fine        # optional: only items of this quality or better (miserable .. perfect); without it
+ *                              # every quality counts (only the item matters; item: #minecraft:flowers takes a tag)
  *     next: report             # the step after this one (default: the next in the list); end: the quest is done
  *     outcome: ""              # with next: end, the outcome the quest ends with
  *                              # dialogs and scripts can also jump (quest_set_step) or end it (quest_complete)
@@ -158,7 +165,10 @@ public record QuestDefinition(String id, String title, String description, List<
     /** A daily quest (of the pool {@link #daily}). */
     public boolean isDaily() { return !daily.isEmpty(); }
 
-    public enum Type { TALK, KILL, DUNGEON_PHASE, DEFEND, ESCORT, SCRIPT, REACH, DELIVER }
+    public enum Type { TALK, KILL, DUNGEON_PHASE, DEFEND, ESCORT, SCRIPT, REACH, DELIVER, HARVEST }
+
+    /** Item qualities a deliver step can ask for at least (min_quality), lowest first. */
+    public static final List<String> QUALITIES = List.of("miserable", "normal", "fine", "superior", "perfect");
 
     /**
      * How the quest shows in the journal: {@code chain} groups quests of a series (in {@code order}), {@code hidden}
@@ -184,14 +194,16 @@ public record QuestDefinition(String id, String title, String description, List<
 
     /**
      * {@code target} is the entity or template of kill steps, {@code dungeon} the portal or pocket of dungeon_phase
-     * steps, the item of deliver steps; {@code completeOnOpen} only matters for talk steps. {@code next} names the step
+     * steps, the item (or #tag) of deliver steps, the crop of harvest steps; {@code minQuality} the lowest quality a deliver
+ * step takes ("" any); {@code completeOnOpen} only matters for talk steps. {@code next} names the step
      * after this one ("" the next in the list, "end" the end of the quest, with {@code outcome}).
      */
     public record Step(String id, String text, Type type, String npc, String target, String dungeon, int encounter,
                        int count, String resetTo, boolean completeOnOpen, List<Reward> rewards, Location location,
-                       String next, String outcome) {
+                       String next, String outcome, String minQuality) {
         public Step {
             rewards = List.copyOf(rewards);
+            minQuality = minQuality == null ? "" : minQuality;
         }
 
         public String typeName() { return type.name().toLowerCase(Locale.ROOT); }
@@ -321,15 +333,21 @@ public record QuestDefinition(String id, String title, String description, List<
         try {
             type = Type.valueOf(DefinitionFolder.string(fields, "type", "script").trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException exception) {
-            throw new IllegalArgumentException(where + ": type must be talk, kill, dungeon_phase, defend, escort, reach, deliver or script");
+            throw new IllegalArgumentException(where + ": type must be talk, kill, dungeon_phase, defend, escort, reach, deliver, harvest or script");
         }
         String npc = DefinitionFolder.string(fields, "npc", "").trim();
         if ((type == Type.TALK || type == Type.DEFEND || type == Type.ESCORT || type == Type.DELIVER) && npc.isEmpty())
             throw new IllegalArgumentException(where + ": a " + type.name().toLowerCase(Locale.ROOT) + " step needs npc");
         String target = DefinitionFolder.string(fields, "entity", DefinitionFolder.string(fields, "template",
-                DefinitionFolder.string(fields, "mob", DefinitionFolder.string(fields, "item", "")))).trim();
+                DefinitionFolder.string(fields, "mob", DefinitionFolder.string(fields, "item",
+                        DefinitionFolder.string(fields, "block", DefinitionFolder.string(fields, "crop", "")))))).trim();
         if (type == Type.DELIVER && target.isEmpty()) throw new IllegalArgumentException(where + ": a deliver step needs item");
-        if (type == Type.DELIVER && !target.contains(":")) target = "minecraft:" + target;
+        if (type == Type.HARVEST && target.isEmpty()) throw new IllegalArgumentException(where + ": a harvest step needs crop");
+        if ((type == Type.DELIVER || type == Type.HARVEST) && !target.contains(":"))
+            target = target.startsWith("#") ? "#minecraft:" + target.substring(1) : "minecraft:" + target;
+        String minQuality = DefinitionFolder.string(fields, "min_quality", "").trim().toLowerCase(Locale.ROOT);
+        if (!minQuality.isEmpty() && !QUALITIES.contains(minQuality))
+            throw new IllegalArgumentException(where + ": min_quality must be one of " + String.join(", ", QUALITIES));
         if (type == Type.KILL && target.isEmpty()) throw new IllegalArgumentException(where + ": a kill step needs entity (or template)");
         String dungeon = DefinitionFolder.string(fields, "dungeon", DefinitionFolder.string(fields, "pocket", "")).trim();
         int encounter = DefinitionFolder.integer(fields, "encounter", 1);
@@ -346,7 +364,7 @@ public record QuestDefinition(String id, String title, String description, List<
                 DefinitionFolder.string(fields, "reset_to", "").trim().toLowerCase(Locale.ROOT), complete.equals("open"),
                 rewards(fields.get("rewards"), where + " rewards"), location,
                 DefinitionFolder.string(fields, "next", "").trim().toLowerCase(Locale.ROOT),
-                DefinitionFolder.string(fields, "outcome", "").trim().toLowerCase(Locale.ROOT));
+                DefinitionFolder.string(fields, "outcome", "").trim().toLowerCase(Locale.ROOT), minQuality);
     }
 
     /** location: {x, y, z, dimension (default the overworld), radius (default 5)}, or null; y may be left out (any height). */

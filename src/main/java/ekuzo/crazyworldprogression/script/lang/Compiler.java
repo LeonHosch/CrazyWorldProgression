@@ -348,6 +348,8 @@ final class Compiler {
 	// ---- emit helpers ----
 
 	private void local(String id) {
+		// A parameter the body assigns to keeps its slot (it would otherwise get a second, empty one).
+		if (localIndex.containsKey(id)) return;
 		localIndex.put(id, locals.size());
 		locals.add(id);
 	}

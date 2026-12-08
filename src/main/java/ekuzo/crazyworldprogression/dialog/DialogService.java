@@ -180,7 +180,7 @@ public final class DialogService {
         if (!CwpModule.MOBFORGE.enabled()) throw new IllegalStateException("run_script: needs the mobforge part of CWP");
         MobScript script = MobForge.SCRIPTS.get(scriptId)
                 .orElseThrow(() -> new IllegalArgumentException("unknown script " + scriptId));
-        MobForge.SCRIPT_EXECUTOR.run(script, player.level());
+        MobForge.SCRIPT_EXECUTOR.run(script, player.level(), Map.of("origin", player.position()), null, null);
     }
 
     public static void close(ServerPlayer player) {

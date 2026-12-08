@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -48,7 +49,9 @@ class ExistingScriptsTest {
 			List<String> called = new ArrayList<>();
 			// Every game function returns 0 and wait() suspends; the run must never hit a language error.
 			ScriptInstance instance = new ScriptInstance(Program.compile(Files.readString(file)), name -> {
+				if (Builtins.names().contains(name)) return null; // str(), len(), ... stay the language's own
 				if (name.equals("wait")) return new Builtin(name, (run, args) -> { run.suspend("wait"); return null; });
+				if (name.equals("origin")) return new Builtin(name, (run, args) -> new java.util.LinkedHashMap<>(Map.of("x", 0L, "y", 64L, "z", 0L)));
 				return new Builtin(name, (run, args) -> { called.add(name); return 0L; });
 			});
 			ScriptRun run = instance.start();

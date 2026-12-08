@@ -31,7 +31,8 @@ public final class ScriptCommands {
 	public static final Set<String> CHECKS = Set.of("kills", "portal_used", "players_in", "platform_active",
 			"box_triggers", "powered", "var", "dead", "health_percent", "phase", "blocks", "elapsed", "alive", "count",
 			"standing", "running");
-	public static final Set<String> OTHER = Set.of("log");
+	/** log(...) writes to the server log; origin() is where the run was started (the player for commands and dialogs). */
+	public static final Set<String> OTHER = Set.of("log", "origin");
 	/** Functions other parts of CWP add through {@link ScriptNatives}: NPCs and quests. */
 	public static final Set<String> GAME = Set.of("npc_spawn", "npc_mode", "npc_set", "npc_despawn", "npc_downed",
 			"npc_arrived", "quest_progress", "quest_players", "quest_start", "quest_set_step", "quest_fail", "quest_step",

@@ -25,6 +25,9 @@ class GameNativesTest {
                 npc_set("miller", vulnerability="mortal")
                 npc_despawn("miller")
                 step = quest_step("rescue")
+                if quest_active("rescue") or quest_done("rescue"):
+                    o = origin()
+                    npc_spawn("miller", pos(o["x"] + 2, o["y"], o["z"]))
                 """);
         assertTrue(script.usesLanguage());
         assertTrue(ScriptCommands.callable().contains("npc_spawn"));

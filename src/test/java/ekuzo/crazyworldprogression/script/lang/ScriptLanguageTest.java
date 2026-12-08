@@ -77,6 +77,20 @@ class ScriptLanguageTest {
 		assertEquals(List.of("x", "yy"), globals.get("words"));
 	}
 
+	@Test void parametersCanBeAssigned() {
+		Map<String, Object> globals = run("""
+				def countdown(n):
+					steps = []
+					while n > 0:
+						steps.append(n)
+						n -= 1
+					return steps
+
+				result = countdown(3)
+				""");
+		assertEquals(List.of(3L, 2L, 1L), globals.get("result"));
+	}
+
 	@Test void functionsWithDefaultsKeywordsRecursionAndGlobals() {
 		Map<String, Object> globals = run("""
 				calls = 0

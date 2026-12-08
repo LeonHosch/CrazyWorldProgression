@@ -144,7 +144,8 @@ public final class MobScriptExecutor {
 	 */
 	public UUID callFunction(MobScript script, ServerLevel level, String function, ServerPlayer speaker) {
 		if (!script.usesLanguage()) throw new IllegalArgumentException("Script " + script.id() + " is not a Python-style script");
-		UUID id = start(script, level, Map.of(), null, null, false, 0, BlockPos.ZERO, null, null);
+		Map<String, Vec3> anchors = speaker == null ? Map.of() : Map.of("origin", speaker.position());
+		UUID id = start(script, level, anchors, null, null, false, 0, BlockPos.ZERO, null, null);
 		ActiveRun run = (ticking ? pending : active).get(id);
 		ScriptInstance instance = new ScriptInstance(script.program().library(), name -> vmNative(run, name));
 		instance.output(text -> MobForge.LOGGER.info("[script {}] {}", script.id(), text));
@@ -527,6 +528,18 @@ public final class MobScriptExecutor {
 			} catch (IllegalArgumentException | IllegalStateException error) {
 				throw args.error(error.getMessage());
 			}
+		});
+		if (name.equals("origin")) return new Builtin(name, (vm, args) -> {
+			args.allowOnly(0);
+			Vec3 origin = run.anchors.get("origin");
+			if (origin == null) throw args.error("has no position here: start the script with /mobforge script run or from a dialog");
+			// pos() values are moved by the run's offset, so origin() gives the place before that move.
+			BlockPos offset = run.script.offset();
+			Map<String, Object> position = new java.util.LinkedHashMap<>();
+			position.put("x", origin.x - offset.getX());
+			position.put("y", origin.y - offset.getY());
+			position.put("z", origin.z - offset.getZ());
+			return position;
 		});
 		if (name.equals("log")) return new Builtin(name, (vm, args) -> {
 			StringBuilder text = new StringBuilder();

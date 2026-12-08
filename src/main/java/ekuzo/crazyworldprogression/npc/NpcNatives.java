@@ -20,6 +20,7 @@ import java.util.UUID;
  * npc_set("miller", vulnerability="mortal", combat="aggressive")
  * if npc_downed("miller"): ...
  * if npc_arrived("miller"): ...
+ * p = npc_pos("miller")          # {x, y, z} of the first NPC under the tag, or None; same frame as pos()
  * npc_despawn("miller")
  * </pre>
  * Positions are moved by the run's pocket offset like every other position. A tag works with dead() and alive();
@@ -44,6 +45,18 @@ public final class NpcNatives {
         ScriptNatives.register("npc_downed", (host, args) -> {
             args.allowOnly(1, "tag");
             return npcs(host, args.requireString(0, "tag")).stream().anyMatch(NpcEntity::downed);
+        });
+        ScriptNatives.register("npc_pos", (host, args) -> {
+            args.allowOnly(1, "tag");
+            List<NpcEntity> npcs = npcs(host, args.requireString(0, "tag"));
+            if (npcs.isEmpty()) return null;
+            Vec3 at = npcs.getFirst().position();
+            var offset = host.offset();
+            java.util.Map<String, Object> position = new java.util.LinkedHashMap<>();
+            position.put("x", at.x - offset.getX());
+            position.put("y", at.y - offset.getY());
+            position.put("z", at.z - offset.getZ());
+            return position;
         });
         ScriptNatives.register("npc_arrived", (host, args) -> {
             args.allowOnly(1, "tag");

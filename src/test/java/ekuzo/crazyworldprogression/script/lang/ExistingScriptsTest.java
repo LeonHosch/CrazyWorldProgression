@@ -51,7 +51,7 @@ class ExistingScriptsTest {
 			ScriptInstance instance = new ScriptInstance(Program.compile(Files.readString(file)), name -> {
 				if (Builtins.names().contains(name)) return null; // str(), len(), ... stay the language's own
 				if (name.equals("wait")) return new Builtin(name, (run, args) -> { run.suspend("wait"); return null; });
-				if (name.equals("origin")) return new Builtin(name, (run, args) -> new java.util.LinkedHashMap<>(Map.of("x", 0L, "y", 64L, "z", 0L)));
+				if (name.equals("origin") || name.equals("npc_pos")) return new Builtin(name, (run, args) -> new java.util.LinkedHashMap<>(Map.of("x", 0L, "y", 64L, "z", 0L)));
 				return new Builtin(name, (run, args) -> { called.add(name); return 0L; });
 			});
 			ScriptRun run = instance.start();

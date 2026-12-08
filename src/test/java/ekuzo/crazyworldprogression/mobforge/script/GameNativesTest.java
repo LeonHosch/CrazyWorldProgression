@@ -28,6 +28,9 @@ class GameNativesTest {
                 if quest_active("rescue") or quest_done("rescue"):
                     o = origin()
                     npc_spawn("miller", pos(o["x"] + 2, o["y"], o["z"]))
+                    p = npc_pos("miller")
+                    if p != None and abs(p["x"] - o["x"]) > 5:
+                        log("moved")
                 """);
         assertTrue(script.usesLanguage());
         assertTrue(ScriptCommands.callable().contains("npc_spawn"));

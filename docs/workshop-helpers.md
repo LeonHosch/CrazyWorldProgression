@@ -31,7 +31,7 @@ Everything a builder creates in the admin panel belongs to them: pockets (with t
 
 ### The admin panel for builders
 
-Builders open the admin panel like admins (F6, rebindable in Controls, or `/cwp admin` for admins). Builders who aren't admins see only the **Build** pages: Pockets, Portals, Buildings, Mobs, Scripts and Loot pools. Mob drops, Fishing and Echelon's Anomalies and Boss Encounters need the world rank. The Moderate and Logs pages, and pages of other mods, stay admin-only unless that mod registers a `BuilderGate` (`AdminPanelRegistry.registerBuilderGate`). Lists hide the cards of things the builder may not edit. Spawning a mob, running a script and placing or moving a portal only work where the builder may build.
+Builders open the admin panel like admins (F6, rebindable in Controls, or `/cwp admin` for admins). Builders who aren't admins see only the **Build** pages: Pockets, Portals, Buildings, Mobs, Scripts and Loot pools. Mob drops, Fishing, Boss encounters and Echelon's Anomalies need the world rank. The Moderate and Logs pages, and pages of other mods, stay admin-only unless that mod registers a `BuilderGate` (`AdminPanelRegistry.registerBuilderGate`). Lists hide the cards of things the builder may not edit. Spawning a mob, running a script and placing or moving a portal only work where the builder may build.
 
 - The accessory, buff food and ammo slots also show on the creative inventory tab, right of the player (accessories and buff food on top, ammo below). Their effects work the same in every mode.
 ## World helpers outside workshops
@@ -43,7 +43,7 @@ Admins and world builders in creative mode see and move world objects within 128
 | Portals | Every named location of every portal (the marker is the portal's bottom centre) | x, y, z |
 | Anomalies and boss areas | Veil anomalies and other restrictions; a boss encounter's area is one too | x, y, z |
 | Bonus areas | Drawn as a circle on the ground | x and z only (they have no height) |
-| Boss spawns (Echelon) | Where each boss of a boss encounter waits, with a facing arrow; moving one resets that encounter | x, y, z |
+| Boss spawns | Where each boss of a boss encounter waits, with a facing arrow; moving one resets that encounter | x, y, z |
 
 In a workshop these show together with the script helpers. Moves save at once to the object's own data, like editing it in the admin panel. Other mods add kinds with `WorkshopHelpers.registerProvider(key, provider)`.
 

@@ -38,6 +38,7 @@ Every part can be switched on or off in one config file. If you only need skill 
 **World and instances**
 - Portals into instanced copies of builds you make in your own workshop worlds: dungeons per party, shared public instances and raids with checkpoints
 - Encounter scripting and custom mobs with their own AI and abilities (MobForge)
+- Boss encounters: bosses placed in the open world with a protected arena, boss bars, loot for everyone inside and a respawn time
 - Random world events, an advanced world boundary, bonus areas and area restrictions
 - Loot pools for mob drops, given straight to the killer
 
@@ -94,6 +95,7 @@ CWP is in beta (0.x). Expect changes before 1.0.
 - Definitions (loot pools, fishing, mob loot, recipes, smithing and reforge tiers) are JSON files in `config/cwp/data`, shared by all worlds
 - Scripts can let players break and place certain blocks in protected areas
 - Server buildup mode (`/cwp buildup on|off`): no mobs spawn, blocks change only in build mode, noon, clear weather, no damage or hunger
+- Boss encounters are now part of CWP (part `boss_encounters`, `/cwp encounter`, admin page Boss encounters): bosses in an area of the open world, lockout when leaving a fight, boss bars, loot pools for everyone inside and a respawn time. Definitions are stored in `config/cwp/data/boss_encounters.json` and travel in content packs. Encounters made with EchelonCore before 0.7.0 must be created again
 ```
 
 ## Version 0.6.2 changelog

@@ -38,6 +38,7 @@ CWP must be installed on both the client and server. Purchases and persistence a
 | Portal template capture, storage, schedules, geometry, instance slots, reconstruction, expiry, and cleanup | The builds captured as templates and any gameplay attached through lifecycle listeners |
 | Shared click-driven cuboid selection and private visualization | The workflows that consume a selected area |
 | MobForge template and script YAML, mob spawning, AI control, commands, and editors | Mob templates and encounter scripts |
+| Boss encounters: arena areas, boss spawns and resets, lockout, boss bars, loot pools, respawn times | The bosses themselves and any map display |
 
 The server startup flow is:
 
@@ -498,6 +499,7 @@ CWP generates commands from every registered currency. In these examples, `renow
 | `/cwp buildup` | Game master | Show whether the server buildup mode is on |
 | `/cwp buildup on` | Game master | Server buildup mode: no mobs spawn, blocks change only in build mode, noon, clear weather, no damage or hunger, boss bar for everyone; the game rules it changes are saved. Also on the admin panel's CWP status page. See [buildup mode](docs/configuration.md#server-buildup-mode) |
 | `/cwp buildup off` | Game master | End buildup mode and restore the saved game rules |
+| `/cwp encounter` | Game master | List boss encounters; `info`, `create <id> sphere\|cylinder\|cube\|pyramid <sizes>`, `shape`, `move <id> here`, `name`, `delete`, `boss add\|remove`, `loot add\|remove`, `aggro`, `respawn`, `reset`. Also on the admin panel's **Boss encounters** page. See [boss encounters](docs/boss-encounters.md) |
 | `/cwp performance` | Game master | Tick time (average, 95th percentile, slowest), CWP's own block work per priority, waiting builds/cleanups/saves/scripts, and the slowest worlds with their entity and chunk counts. The admin panel shows the same under Logs → Performance |
 | `/cwp help` | Game master | Show the available CWP administration branches |
 | `/cwp events` | Game master | Summarize the random-event scheduler |

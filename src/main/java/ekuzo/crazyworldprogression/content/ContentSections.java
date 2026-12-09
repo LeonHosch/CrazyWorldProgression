@@ -53,6 +53,7 @@ public final class ContentSections {
         defaults.add(ekuzo.crazyworldprogression.portals.PocketContent.pockets());
         defaults.add(ekuzo.crazyworldprogression.portals.PocketContent.portals());
         defaults.addAll(ekuzo.crazyworldprogression.loot.LootContent.fishingAndMobs());
+        defaults.add(ekuzo.crazyworldprogression.encounter.BossEncounterContent.encounters());
         defaults.add(ekuzo.crazyworldprogression.mobforge.MobForgeContent.scripts());
         defaults.addAll(StoryContent.sections());
         // CWP's own kinds come first; a mod that registered earlier keeps its kinds after them.

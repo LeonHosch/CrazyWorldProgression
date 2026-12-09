@@ -42,6 +42,7 @@ Each part is `true` (on) or `false` (off). A part that is off does nothing. It h
 | `world_boundary` | The advanced world boundary, area restrictions and bonus areas |
 | `portals` | Portals, pockets and workshops, instances, raids, parties, buildings and waypoints |
 | `mobforge` | Custom mobs, their AI and encounter scripts |
+| `boss_encounters` | Boss encounters: bosses in an area of the open world ([boss encounters](boss-encounters.md)); needs `world_boundary` |
 
 Some things are always on because the parts depend on them: the stat system, the admin panel, area selection and the tick budget.
 
@@ -61,7 +62,7 @@ A content mod can keep the parts it needs switched on by declaring them in its `
 }
 ```
 
-A required part stays on even if the file says `false`. CWP logs a warning when that happens and notes it in the file next to the part. EchelonCore requires `mobforge`, `world_boundary`, `currency`, `collectibles`, `fletching`, `reforge`, `equipment`, `skill_trees`, `random_events`, `divine_protection` and `accessories`. The admin panel's **CWP status** page lists every part and which mods need it.
+A required part stays on even if the file says `false`. CWP logs a warning when that happens and notes it in the file next to the part. EchelonCore requires `mobforge`, `world_boundary`, `currency`, `collectibles`, `fletching`, `reforge`, `equipment`, `skill_trees`, `random_events`, `divine_protection`, `accessories` and `boss_encounters`. The admin panel's **CWP status** page lists every part and which mods need it.
 
 ## Worlds
 

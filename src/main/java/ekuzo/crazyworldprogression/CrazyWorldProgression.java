@@ -133,6 +133,8 @@ public class CrazyWorldProgression implements ModInitializer {
 			PortalService.registerMaintenanceTick();
 		}
 		if (CwpModule.POSTMASTER.enabled()) PostmasterService.initialize();
+		if (CwpModule.BOSS_ENCOUNTERS.enabled() && CwpModule.WORLD_BOUNDARY.enabled())
+			ekuzo.crazyworldprogression.encounter.BossEncounters.initialize();
 		if (CwpModule.SKILL_TREES.enabled()) {
 			SkillTreeNetworking.registerPayloadTypes();
 			SkillTreeNetworking.registerServerReceivers();
@@ -175,6 +177,8 @@ public class CrazyWorldProgression implements ModInitializer {
 				ekuzo.crazyworldprogression.command.PartyCommands.register(dispatcher);
 			}
 			if (CwpModule.POSTMASTER.enabled()) PostmasterCommands.register(dispatcher);
+			if (CwpModule.BOSS_ENCOUNTERS.enabled() && CwpModule.WORLD_BOUNDARY.enabled())
+				ekuzo.crazyworldprogression.encounter.BossEncounterCommands.register(dispatcher);
 			if (CwpModule.TITLES.enabled()) TitleCommands.register(dispatcher);
 			if (CwpModule.NPCS.enabled()) ekuzo.crazyworldprogression.quest.QuestService.registerCommand(dispatcher);
 		});

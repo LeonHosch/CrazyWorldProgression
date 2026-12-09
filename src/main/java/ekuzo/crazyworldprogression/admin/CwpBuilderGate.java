@@ -15,8 +15,8 @@ import java.util.Set;
 
 /**
  * What builders who aren't admins may do in CWP's admin panel: the Build pages for pockets, portals, buildings, mobs,
- * scripts and loot pools, and there only with objects they may edit ({@link BuildAccess}). Mob drops and fishing need
- * the world rank; every Moderate and Logs page stays admin-only. Actions that change the world where the builder
+ * scripts and loot pools, and there only with objects they may edit ({@link BuildAccess}). Mob drops, fishing and boss
+ * encounters need the world rank; every Moderate and Logs page stays admin-only. Actions that change the world where the builder
  * stands (spawning a mob, running a script, placing or moving a portal) only work where they may build.
  */
 final class CwpBuilderGate implements AdminPanelRegistry.BuilderGate {
@@ -44,11 +44,12 @@ final class CwpBuilderGate implements AdminPanelRegistry.BuilderGate {
 
     /** Server-wide tables only builders with the world rank may edit. */
     static boolean worldPage(String pageId) {
-        return pageId.equals(AdminLootPoolEditor.MOBS) || AdminFishingEditor.owns(pageId);
+        return pageId.equals(AdminLootPoolEditor.MOBS) || AdminFishingEditor.owns(pageId)
+                || ekuzo.crazyworldprogression.encounter.BossEncounterAdmin.owns(pageId);
     }
 
     private static boolean worldAction(String actionId) {
-        return actionId.startsWith("loot.mob_") || actionId.startsWith("fishing.");
+        return actionId.startsWith("loot.mob_") || actionId.startsWith("fishing.") || actionId.startsWith("encounter.");
     }
 
     /** Loot actions on a fishing page that change a fishing pool (or a pool nested in one) need the world rank. */

@@ -119,6 +119,8 @@ public final class CwpAdminModule {
             tab(CwpModule.PORTALS, new AdminPanelRegistry.AdminTab(KITS, "Kits", AdminPanelRegistry.BUILD, "Loot")),
             tab(CwpModule.MOBFORGE, new AdminPanelRegistry.AdminTab(MOB_MOBS, "Mobs", AdminPanelRegistry.BUILD, "Creatures")),
             tab(CwpModule.MOBFORGE, new AdminPanelRegistry.AdminTab(MOB_SCRIPTS, "Scripts", AdminPanelRegistry.BUILD, "Creatures")),
+            tab(CwpModule.BOSS_ENCOUNTERS, new AdminPanelRegistry.AdminTab(ekuzo.crazyworldprogression.encounter.BossEncounterAdmin.PAGE,
+                    "Boss encounters", AdminPanelRegistry.BUILD, "Creatures")),
             tab(null, new AdminPanelRegistry.AdminTab(AdminLootPoolEditor.ROOT, "Loot pools", AdminPanelRegistry.BUILD, "Loot")),
             tab(CwpModule.MOB_LOOT, new AdminPanelRegistry.AdminTab(AdminLootPoolEditor.MOBS, "Mob drops", AdminPanelRegistry.BUILD, "Loot")),
             tab(CwpModule.FISHING, new AdminPanelRegistry.AdminTab(AdminFishingEditor.ROOT, "Fishing", AdminPanelRegistry.BUILD, "Loot")),
@@ -138,6 +140,7 @@ public final class CwpAdminModule {
         if (pageId.startsWith(POCKETS) || pageId.startsWith(PORTALS) || pageId.startsWith(BUILDINGS)
                 || pageId.equals(KITS)) return CwpModule.PORTALS;
         if (pageId.startsWith(MOBFORGE)) return CwpModule.MOBFORGE;
+        if (ekuzo.crazyworldprogression.encounter.BossEncounterAdmin.owns(pageId)) return CwpModule.BOSS_ENCOUNTERS;
         if (pageId.startsWith(EVENTS)) return CwpModule.RANDOM_EVENTS;
         if (pageId.startsWith(CURRENCIES)) return CwpModule.CURRENCY;
         if (pageId.startsWith(SKILL_TREES)) return CwpModule.SKILL_TREES;
@@ -193,6 +196,8 @@ public final class CwpAdminModule {
         CwpModule module = moduleOf(pageId);
         if (module != null && !module.enabled()) return overviewPage(player);
         if (AdminCategories.owns(pageId)) return AdminCategories.page(player, pageId, TABS);
+        if (ekuzo.crazyworldprogression.encounter.BossEncounterAdmin.owns(pageId))
+            return ekuzo.crazyworldprogression.encounter.BossEncounterAdmin.page(player, pageId, TABS);
         if (AdminLootPoolEditor.owns(pageId)) return AdminLootPoolEditor.page(player, pageId, TABS);
         if (AdminFishingEditor.owns(pageId)) return AdminFishingEditor.page(player, pageId, TABS);
         if (AdminReforgeEditor.owns(pageId)) return AdminReforgeEditor.page(player, pageId, TABS);
@@ -1137,6 +1142,8 @@ public final class CwpAdminModule {
             return AdminNpcEditor.action(player, actionId, values);
         if (AdminQuestEditor.owns(pageId) && actionId.startsWith("quest."))
             return AdminQuestEditor.action(player, actionId, values);
+        if (ekuzo.crazyworldprogression.encounter.BossEncounterAdmin.owns(pageId) && actionId.startsWith("encounter."))
+            return ekuzo.crazyworldprogression.encounter.BossEncounterAdmin.action(player, pageId, actionId, values);
         if (AdminStatsEditor.owns(pageId) && actionId.startsWith("stat."))
             return AdminStatsEditor.action(player, actionId, values);
         MinecraftServer server = player.level().getServer();

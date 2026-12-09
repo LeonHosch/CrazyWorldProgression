@@ -52,6 +52,8 @@ public enum CwpModule {
     PORTALS("portals", "Portals, pockets and their workshops, instances, raids, parties, buildings and waypoints.",
             "InstanceFireSpreadMixin", "InstanceMobSpawnMixin", "InstanceRandomTickMixin", "PocketBuildTrackingMixin",
             "PocketWeatherMixin", "LevelLightEngineBatchMixin", "client.EntityVisibilityMixin", "client.WorkshopMoveClickMixin"),
+    BOSS_ENCOUNTERS("boss_encounters", "Boss encounters: bosses in an area of the open world, loot pools for everyone "
+            + "inside and a respawn time (/cwp encounter). Needs world_boundary.", "BossEncounterTargetMixin"),
     MOBFORGE("mobforge", "MobForge: custom mobs, their AI and encounter scripts.", "EntityNoVehicleMixin"),
     NPCS("npcs", "NPCs, quests and dialogs (config/cwp/npcs, quests and dialogs), /quests and the quest tracker.");
 

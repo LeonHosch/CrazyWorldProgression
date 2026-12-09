@@ -2,24 +2,21 @@ package ekuzo.crazyworldprogression.cooking;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
-import ekuzo.crazyworldprogression.CrazyWorldProgression;
+import ekuzo.crazyworldprogression.config.ConfigData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.world.level.saveddata.SavedData;
-import net.minecraft.world.level.saveddata.SavedDataType;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
-/** World-wide cooking recipes for the cauldron (stews) and the smoker. */
-public final class CookingData extends SavedData {
+/** Cooking recipes for the cauldron (stews) and the smoker (config/cwp/data/cooking.json). */
+public final class CookingData extends ConfigData {
     static final Codec<CookingData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Recipe.CODEC.listOf().optionalFieldOf("recipes", List.of()).forGetter(data -> data.recipes)
     ).apply(instance, CookingData::new));
-    private static final SavedDataType<CookingData> TYPE = new SavedDataType<>(
-            CrazyWorldProgression.id("cooking"), CookingData::new, CODEC, null);
+    private static final Type<CookingData> TYPE = new Type<>("cooking", CODEC, CookingData::new);
 
     private final List<Recipe> recipes = new ArrayList<>();
 
@@ -28,7 +25,7 @@ public final class CookingData extends SavedData {
     private CookingData(List<Recipe> recipes) { this.recipes.addAll(recipes); }
 
     static CookingData get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(TYPE);
+        return ConfigData.get(TYPE);
     }
 
     List<Recipe> recipes() { return Collections.unmodifiableList(new ArrayList<>(recipes)); }

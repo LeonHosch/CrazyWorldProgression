@@ -56,6 +56,7 @@ public class CrazyWorldProgression implements ModInitializer {
 		CwpContent.register();
 
 		// The framework itself: stats, the admin panel, area selection and the tick time budget.
+		ekuzo.crazyworldprogression.config.ConfigData.initialize();
 		SkillStatRegistry.initialize();
 		ekuzo.crazyworldprogression.cleanup.TickBudget.initialize();
 		ekuzo.crazyworldprogression.cleanup.PerformanceMonitor.initialize();

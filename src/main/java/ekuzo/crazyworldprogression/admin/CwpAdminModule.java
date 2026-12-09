@@ -394,15 +394,8 @@ public final class CwpAdminModule {
                 List.of(textField("template_id", "Pocket name", "", "my_pocket", 128, List.of())),
                 List.of(AdminPanelRegistry.AdminAction.wide("pocket.create", "Create pocket", false),
                         AdminPanelRegistry.AdminAction.navigate("Back to pockets", POCKETS))));
-        List<String> files = ekuzo.crazyworldprogression.portals.PocketTransfer.files();
-        String folder = ekuzo.crazyworldprogression.portals.PocketTransfer.folder().getFileName().toString();
-        if (files.isEmpty()) entries.add(AdminPanelRegistry.AdminEntry.editor("Import", "Import a pocket",
-                "Put a .cwppocket file from another world into the " + folder + " folder next to the world folders.",
-                List.of(), List.of()));
-        else entries.add(AdminPanelRegistry.AdminEntry.editor("Import", "Import a pocket",
-                "Files in the " + folder + " folder. Existing pockets and changed content are never overwritten.",
-                List.of(AdminPanelRegistry.AdminField.select("pocket_import_file", "File", files.getFirst(), files)),
-                List.of(new AdminPanelRegistry.AdminAction("pocket.import", "Import", false))));
+        entries.add(AdminPanelRegistry.AdminEntry.editor("Import", "Import a pocket",
+                "Put a .cwppack file into config/cwp/import, then run /cwp content import.", List.of(), List.of()));
         return new AdminPanelRegistry.AdminPage(POCKET_NEW, "Create pocket",
                 "Choose a pocket name, then enter its private build dimension.", TABS,
                 entries, AdminPanelRegistry.PageLayout.EDITOR);
@@ -481,9 +474,8 @@ public final class CwpAdminModule {
                                             "Remove", true))));
         }
         entries.add(AdminPanelRegistry.AdminEntry.editor("Export", "Export",
-                "Writes this pocket, its scripts, portals, buildings, mob templates and loot pools into one file in "
-                        + ekuzo.crazyworldprogression.portals.PocketTransfer.folder().getFileName()
-                        + ", to import it in another world.",
+                "Writes this pocket, its scripts, portals, buildings, mob templates and loot pools into one content "
+                        + "pack in config/cwp/export, to import it in another world.",
                 List.of(), List.of(new AdminPanelRegistry.AdminAction("pocket.export|" + requestedId, "Export", false))));
         entries.add(AdminPanelRegistry.AdminEntry.editor("Actions", "Save",
                 "Saves the settings on this page. Blocks you build in the workshop are saved when you leave it.",
@@ -1210,23 +1202,13 @@ public final class CwpAdminModule {
         if (actionId.equals("mob.script.new")) {
             return AdminPanelRegistry.ActionResult.success("", MOB_SCRIPT_EDIT + "@new");
         }
-        if (actionId.equals("pocket.import")) {
-            String file = values.getOrDefault("pocket_import_file", "");
-            try {
-                var result = ekuzo.crazyworldprogression.portals.PocketTransfer.importFile(server, file);
-                for (String note : result.notes()) player.sendSystemMessage(net.minecraft.network.chat.Component.literal(note));
-                return AdminPanelRegistry.ActionResult.success(result.notes().getFirst(), POCKETS);
-            } catch (java.io.IOException exception) {
-                throw new IllegalStateException("Could not read " + file + ": " + exception.getMessage(), exception);
-            }
-        }
         if (actionId.startsWith("pocket.export|")) {
-            Identifier id = Identifier.parse(actionId.substring(actionId.indexOf('|') + 1));
+            String id = actionId.substring(actionId.indexOf('|') + 1);
             try {
-                var result = ekuzo.crazyworldprogression.portals.PocketTransfer.export(server, id);
+                var result = ekuzo.crazyworldprogression.content.ContentPacks.exportSelection(server, "pocket", id);
                 for (String note : result.notes()) player.sendSystemMessage(net.minecraft.network.chat.Component.literal(note));
-                return AdminPanelRegistry.ActionResult.success("Exported to " + result.file().getFileName()
-                        + " in " + ekuzo.crazyworldprogression.portals.PocketTransfer.folder());
+                return AdminPanelRegistry.ActionResult.success("Exported " + result.summary() + " to "
+                        + result.file().getFileName() + " in config/cwp/export");
             } catch (java.io.IOException exception) {
                 throw new IllegalStateException("Could not export " + id + ": " + exception.getMessage(), exception);
             }
@@ -1494,6 +1476,7 @@ public final class CwpAdminModule {
 
     // Reload every configuration-backed CWP subsystem in dependency order.
     private static AdminPanelRegistry.ActionResult reload(MinecraftServer server) {
+        ekuzo.crazyworldprogression.config.ConfigData.reload();
         BaselineStatRegistry.reload();
         AdminPanelRegistry.ActionResult skills = reloadSkills(server);
         if (skills.error()) return skills;

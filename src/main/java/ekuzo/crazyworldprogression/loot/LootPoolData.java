@@ -2,48 +2,34 @@ package ekuzo.crazyworldprogression.loot;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
-import ekuzo.crazyworldprogression.CrazyWorldProgression;
+import ekuzo.crazyworldprogression.config.ConfigData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.world.level.saveddata.SavedData;
-import net.minecraft.world.level.saveddata.SavedDataType;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * World-owned loot pool catalogue.
- * Format 2 stores a pick-one pool's odds in each entry's chance (as relative shares); format 1 used weights.
+ * The loot pool catalogue (config/cwp/data/loot_pools.json). A pick-one pool's odds are its entries' chances, as
+ * relative shares.
  */
-public final class LootPoolData extends SavedData {
-    static final int FORMAT = 2;
+public final class LootPoolData extends ConfigData {
     static final Codec<LootPoolData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.unboundedMap(Codec.STRING, Pool.CODEC).optionalFieldOf("pools", Map.of())
-                    .forGetter(data -> data.pools),
-            Codec.INT.optionalFieldOf("format", 1).forGetter(data -> FORMAT)
+                    .forGetter(data -> data.pools)
     ).apply(instance, LootPoolData::new));
-    private static final SavedDataType<LootPoolData> TYPE = new SavedDataType<>(
-            CrazyWorldProgression.id("loot_pools"), LootPoolData::new, CODEC, null);
+    private static final Type<LootPoolData> TYPE = new Type<>("loot_pools", CODEC, LootPoolData::new);
     private final Map<String, Pool> pools = new LinkedHashMap<>();
 
     LootPoolData() { }
-    private LootPoolData(Map<String, Pool> pools, int format) {
-        pools.forEach((key, pool) -> this.pools.put(key, format < 2 ? migrateWeights(pool) : pool));
-        if (format < FORMAT && !pools.isEmpty()) setDirty();
-    }
-    /** Old pick-one pools ignored chance and used integer weights; keep their odds by turning weights into shares. */
-    static Pool migrateWeights(Pool pool) {
-        if (!pool.mode().equals("one")) return pool;
-        int total = pool.entries().stream().mapToInt(Entry::weight).sum();
-        if (total <= 0) return pool;
-        List<Entry> entries = pool.entries().stream().map(entry -> new Entry(entry.kind(), entry.target(),
-                (int) Math.max(1, Math.round(entry.weight() * 10000.0 / total)), entry.weight(), entry.min(),
-                entry.max(), entry.showInChat(), entry.xpPerItem(), entry.level())).toList();
-        return new Pool(pool.id(), pool.name(), pool.mode(), entries);
+    private LootPoolData(Map<String, Pool> pools) {
+        this.pools.putAll(pools);
+        // Read again (a new world or a reload): cached fishing journals are outdated.
+        FishingLootData.REVISION.incrementAndGet();
     }
     public static LootPoolData get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(TYPE);
+        return ConfigData.get(TYPE);
     }
     /** Pools feed the fishing journal, so any change makes cached journals outdated. */
     @Override public void setDirty() {
@@ -79,13 +65,8 @@ public final class LootPoolData extends SavedData {
 
         public Entry {
             if (liquid == null || liquid.isBlank()) liquid = ANY;
-            // Water conditions were dropped (everything is water unless lava is set); older data meant any.
-            else if (liquid.equals("water") || liquid.equals("still_water") || liquid.equals("flowing_water"))
-                liquid = ANY;
             if (time == null || time.isBlank()) time = ANY;
             if (weather == null || weather.isBlank()) weather = ANY;
-            // Thunder was dropped as a condition; older data meant rain (which also holds in thunderstorms).
-            else if (weather.equals("thunder")) weather = "rain";
         }
 
         public static final Codec<Entry> CODEC = RecordCodecBuilder.create(instance -> instance.group(

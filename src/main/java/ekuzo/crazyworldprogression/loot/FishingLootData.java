@@ -2,11 +2,9 @@ package ekuzo.crazyworldprogression.loot;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
-import ekuzo.crazyworldprogression.CrazyWorldProgression;
+import ekuzo.crazyworldprogression.config.ConfigData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.world.level.saveddata.SavedData;
-import net.minecraft.world.level.saveddata.SavedDataType;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -14,36 +12,27 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * World-owned fishing locations. Format 3: fishing conditions sit on nested pools only, one per nested pool.
- * Format 2: each location has exactly one rule, whose pick-one pool holds the
- * location's catches with their own conditions (see {@link LootPoolData.Entry}). Format 1 allowed several rules per
- * location, each with conditions; {@link FishingLootService} merges those once (see its migrate).
+ * Fishing locations and their rules (config/cwp/data/fishing.json). Each location has one rule, whose pick-one pool
+ * holds the location's catches; fishing conditions sit on nested pools, one per nested pool.
  */
-public final class FishingLootData extends SavedData {
-    static final int FORMAT = 3;
+public final class FishingLootData extends ConfigData {
     static final Codec<FishingLootData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Rule.CODEC.listOf().optionalFieldOf("rules", List.of()).forGetter(data -> data.rules),
-            Codec.STRING.listOf().optionalFieldOf("locations", List.of()).forGetter(data -> data.locations()),
-            Codec.INT.optionalFieldOf("format", 1).forGetter(data -> data.format)
+            Codec.STRING.listOf().optionalFieldOf("locations", List.of()).forGetter(data -> data.locations())
     ).apply(instance, FishingLootData::new));
-    private static final SavedDataType<FishingLootData> TYPE = new SavedDataType<>(
-            CrazyWorldProgression.id("fishing_loot"), FishingLootData::new, CODEC, null);
+    private static final Type<FishingLootData> TYPE = new Type<>("fishing", CODEC, FishingLootData::new);
     private final List<Rule> rules = new ArrayList<>();
     private final Set<String> locations = new LinkedHashSet<>();
-    /** Format of the stored rules; a new world starts on the current one. */
-    int format = FORMAT;
 
     private FishingLootData() { }
-    private FishingLootData(List<Rule> rules, List<String> locations, int format) {
-        this.format = format;
+    private FishingLootData(List<Rule> rules, List<String> locations) {
         this.rules.addAll(rules);
         this.locations.addAll(locations);
-        // Existing worlds only stored rules. Each old biome/pocket becomes one location.
-        rules.forEach(rule -> this.locations.add(rule.biome()));
+        REVISION.incrementAndGet();
     }
 
     public static FishingLootData get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(TYPE);
+        return ConfigData.get(TYPE);
     }
 
     /** Any change to fishing places or rules makes cached fishing journals outdated. */
@@ -78,16 +67,7 @@ public final class FishingLootData extends SavedData {
         if (rules.removeIf(rule -> rule.id().equals(id))) setDirty();
     }
 
-    /** Replaces every rule (the merge from format 1) and marks the data as the current format. */
-    void replaceRules(List<Rule> merged) {
-        rules.clear();
-        rules.addAll(merged);
-        merged.forEach(rule -> locations.add(rule.biome()));
-        format = FORMAT;
-        setDirty();
-    }
-
-    /** Empty biome or # selectors are retained for older worlds; new locations use biome or pocket IDs. */
+    /** {@code biome}: the location, a biome or pocket ID (or a # biome tag). */
     public record Rule(Identifier id, Identifier pool, String biome, String liquid, String weather, String time,
                        int weight) {
         public Rule(Identifier id, Identifier pool, String biome, String liquid, String weather, String time) {

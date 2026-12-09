@@ -2,13 +2,14 @@
 
 CWP keeps all of its settings in one file, `config/crazy-world-progression.yml`. CWP creates the file the first time the game or server starts, and rewrites it on every start. That way new settings appear in it, each with an explanation. Changes take effect after a restart.
 
-The file has three sections:
+The file has these sections:
 
 - **modules:** turns each part of the framework on or off.
 - **worlds:** sets how many instance and workshop worlds CWP creates.
-- **performance:** the tick time budget for block work, in milliseconds. These settings used to live in `crazy-world-progression-performance.properties`. CWP copies them over once, and after that it no longer reads the old file.
+- **performance:** the tick time budget for block work, in milliseconds.
 - **permissions:** whether level-1 operators get the builder role.
 - **buildings:** how script `building` steps without their own `mode` place and remove saved buildings.
+- **content:** `keep_backups`, how many backups made before [content pack](content-packs.md) imports are kept.
 
 ## Parts
 

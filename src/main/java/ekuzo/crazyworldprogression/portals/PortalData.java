@@ -13,7 +13,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
-import java.util.Optional;
 
 /** Persistent placed portal definitions and temporary instance-slot leases. */
 final class PortalData extends SavedData {
@@ -29,7 +28,7 @@ final class PortalData extends SavedData {
             PORTALS_CODEC.optionalFieldOf("portals", Map.of()).forGetter(data -> data.portals),
             INSTANCES_CODEC.optionalFieldOf("instances", Map.of()).forGetter(data -> data.instances),
             ENTRIES_CODEC.optionalFieldOf("player_entries", Map.of()).forGetter(data -> data.playerEntries),
-            LOCATIONS_CODEC.optionalFieldOf("locations").forGetter(data -> Optional.of(data.storedLocations()))
+            LOCATIONS_CODEC.optionalFieldOf("locations", Map.of()).forGetter(PortalData::storedLocations)
     ).apply(instance, PortalData::new));
     static final SavedDataType<PortalData> TYPE = new SavedDataType<>(
             CrazyWorldProgression.id("portals"), PortalData::new, CODEC, null);
@@ -46,28 +45,14 @@ final class PortalData extends SavedData {
     // Copy decoded maps into deterministic mutable storage.
     private PortalData(Map<String, PortalDefinition> portals, Map<String, StoredInstance> instances,
                        Map<String, List<String>> playerEntries,
-                       Optional<Map<String, Map<String, StoredLocation>>> locations) {
+                       Map<String, Map<String, StoredLocation>> locations) {
         this.portals.putAll(portals);
-        if (locations.isPresent()) {
-            boolean[] migrated = {false};
-            locations.get().forEach((id, placements) -> {
-                Map<String, PortalLocation> converted = new LinkedHashMap<>();
-                placements.forEach((name, stored) -> {
-                    converted.put(name, stored.toLocation(portals.get(id)));
-                    migrated[0] |= stored.legacy();
-                });
-                this.locations.put(id, converted);
-            });
-            // Saves from before the block grid held hitbox centers; write the converted blocks back.
-            if (migrated[0]) setDirty();
-        } else {
-            // Old worlds stored the sole placement inside each definition.
-            portals.forEach((id, portal) -> this.locations.put(id, new LinkedHashMap<>(Map.of(
-                    "original", new PortalLocation(portal.dimension(), portal.anchor(), "")))));
-            if (!portals.isEmpty()) setDirty();
-        }
-        // Older saves keyed leases by portal ID. Normalize to the unique slot key.
-        instances.values().forEach(instance -> this.instances.put(instance.slotDimension().toString(), instance));
+        locations.forEach((id, placements) -> {
+            Map<String, PortalLocation> converted = new LinkedHashMap<>();
+            placements.forEach((name, stored) -> converted.put(name, stored.toLocation()));
+            this.locations.put(id, converted);
+        });
+        this.instances.putAll(instances);
         playerEntries.forEach((portal, players) -> this.playerEntries.put(portal, new java.util.ArrayList<>(players)));
     }
 
@@ -151,38 +136,22 @@ final class PortalData extends SavedData {
         }
     }
 
-    /** Saved form of a location: block_x/y/z, or x/y/z hitbox centers in saves from before the block grid. */
-    private record StoredLocation(Identifier dimension, Optional<Integer> blockX, Optional<Integer> blockY,
-                                  Optional<Integer> blockZ, Optional<Double> x, Optional<Double> y,
-                                  Optional<Double> z, String plane) {
+    /** Saved form of a location. */
+    private record StoredLocation(Identifier dimension, int blockX, int blockY, int blockZ, String plane) {
         static final Codec<StoredLocation> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 Identifier.CODEC.fieldOf("dimension").forGetter(StoredLocation::dimension),
-                Codec.INT.optionalFieldOf("block_x").forGetter(StoredLocation::blockX),
-                Codec.INT.optionalFieldOf("block_y").forGetter(StoredLocation::blockY),
-                Codec.INT.optionalFieldOf("block_z").forGetter(StoredLocation::blockZ),
-                Codec.DOUBLE.optionalFieldOf("x").forGetter(StoredLocation::x),
-                Codec.DOUBLE.optionalFieldOf("y").forGetter(StoredLocation::y),
-                Codec.DOUBLE.optionalFieldOf("z").forGetter(StoredLocation::z),
+                Codec.INT.fieldOf("block_x").forGetter(StoredLocation::blockX),
+                Codec.INT.fieldOf("block_y").forGetter(StoredLocation::blockY),
+                Codec.INT.fieldOf("block_z").forGetter(StoredLocation::blockZ),
                 Codec.STRING.optionalFieldOf("plane", "").forGetter(StoredLocation::plane)
         ).apply(instance, StoredLocation::new));
 
         static StoredLocation of(PortalLocation location) {
-            return new StoredLocation(location.dimension(), Optional.of(location.x()), Optional.of(location.y()),
-                    Optional.of(location.z()), Optional.empty(), Optional.empty(), Optional.empty(), location.plane());
+            return new StoredLocation(location.dimension(), location.x(), location.y(), location.z(), location.plane());
         }
 
-        boolean legacy() { return blockX.isEmpty() || blockY.isEmpty() || blockZ.isEmpty(); }
-
-        /** Old centers move to the nearest block, so existing portals shift by at most half a block. */
-        PortalLocation toLocation(PortalDefinition portal) {
-            if (!legacy()) return new PortalLocation(dimension, blockX.get(), blockY.get(), blockZ.get(), plane);
-            if (x.isEmpty() || y.isEmpty() || z.isEmpty()) throw new IllegalArgumentException("Invalid portal location");
-            PortalDefinition.Plane portalPlane = portal == null ? PortalDefinition.Plane.XY : portal.plane();
-            PortalDefinition.Plane effective = plane == null || plane.isEmpty() ? portalPlane
-                    : PortalDefinition.Plane.parse(plane);
-            double height = portal == null ? 0.0 : portal.height();
-            return new PortalLocation(dimension,
-                    PortalDefinition.anchorOf(effective, height, x.get(), y.get(), z.get()), plane);
+        PortalLocation toLocation() {
+            return new PortalLocation(dimension, blockX, blockY, blockZ, plane);
         }
     }
 

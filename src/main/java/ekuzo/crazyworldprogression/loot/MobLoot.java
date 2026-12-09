@@ -1,6 +1,5 @@
 package ekuzo.crazyworldprogression.loot;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -25,8 +24,6 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.saveddata.SavedData;
-import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
@@ -72,7 +69,6 @@ public final class MobLoot {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             loadTableItems(server);
             ensureDefaults(server);
-            migrateToVanillaEntries(server);
         });
         ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, manager, success) -> {
             if (success) loadTableItems(server);
@@ -222,47 +218,6 @@ public final class MobLoot {
         return new LootPoolData.Entry(VANILLA, lootTable(entityType), 10000, 1, 1, 1);
     }
 
-    /**
-     * Pools generated before vanilla entries held a copy of the loot table's drops. Once per world, every such pool
-     * that was not edited since is switched to the vanilla entry (with its "Pick one" nested pools removed); edited
-     * ones are kept and logged, to reset by hand.
-     */
-    private static void migrateToVanillaEntries(MinecraftServer server) {
-        Data data = Data.get(server);
-        if (data.vanillaEntries) return;
-        int migrated = 0;
-        List<String> edited = new ArrayList<>();
-        Map<String, LootPoolData.Pool> pools = LootPoolService.all(server);
-        for (Map.Entry<String, String> attached : Map.copyOf(data.attached).entrySet()) {
-            Identifier type = Identifier.tryParse(attached.getKey());
-            if (type == null || !attached.getValue().equals(generatedId(type).toString())) continue;
-            LootPoolData.Pool pool = pools.get(attached.getValue());
-            JsonObject table = table(server, lootTable(type));
-            if (pool == null || table == null || pool.entries().stream().anyMatch(entry -> entry.kind().equals(VANILLA))) continue;
-            try {
-                List<LootPoolData.Pool> nested = new ArrayList<>();
-                List<LootPoolData.Entry> copied = convertTable(server, table, pool.id(), nested, 0);
-                boolean unchanged = copied.equals(pool.entries())
-                        && nested.stream().allMatch(value -> value.equals(pools.get(value.id().toString())));
-                if (!unchanged) {
-                    edited.add(type.toString());
-                    continue;
-                }
-                LootPoolService.save(server, new LootPoolData.Pool(pool.id(), pool.name(), pool.mode(), List.of(vanillaEntry(type))));
-                for (LootPoolData.Pool value : nested) LootPoolService.deleteIfUnused(server, value.id());
-                migrated++;
-            } catch (RuntimeException exception) {
-                CrazyWorldProgression.LOGGER.warn("Could not switch the loot pool of {} to its vanilla drops: {}", type, exception.getMessage());
-            }
-        }
-        data.vanillaEntries = true;
-        data.setDirty();
-        CrazyWorldProgression.LOGGER.info("Switched {} mob loot pool(s) to their vanilla drops", migrated);
-        if (!edited.isEmpty()) CrazyWorldProgression.LOGGER.info(
-                "Kept {} edited mob loot pool(s) as they are; use \"Reset to vanilla\" in the admin panel to switch them: {}",
-                edited.size(), edited);
-    }
-
     /** Every item each entity loot table (and the tables it references) can give. */
     private static void loadTableItems(MinecraftServer server) {
         Map<Identifier, List<String>> result = new LinkedHashMap<>();
@@ -312,203 +267,29 @@ public final class MobLoot {
         }
     }
 
-    // ---------------------------------------------------------------- old loot table copies (to recognize them)
-
-    /**
-     * How pools used to copy a loot table: one "all" pool's entries, one per vanilla pool (a nested pick-one pool when
-     * it has several drops). Only used to tell unedited old pools apart; must stay as it was.
-     */
-    private static List<LootPoolData.Entry> convertTable(MinecraftServer server, JsonObject table, Identifier owner,
-                                                         List<LootPoolData.Pool> nested, int depth) {
-        List<LootPoolData.Entry> result = new ArrayList<>();
-        if (depth > 3 || !table.has("pools")) return result;
-        for (JsonElement element : table.getAsJsonArray("pools")) {
-            JsonObject pool = element.getAsJsonObject();
-            Double chance = chance(pool.getAsJsonArray("conditions"));
-            if (chance == null) continue;
-            int rolls = Math.max(1, Math.min(8, (int) Math.round(expected(pool.get("rolls")))));
-            // Each candidate: an item entry (with its own chance and amount) and its weight.
-            List<LootPoolData.Entry> candidates = new ArrayList<>();
-            List<Integer> weights = new ArrayList<>();
-            int emptyWeight = 0;
-            for (JsonElement entryElement : pool.getAsJsonArray("entries")) {
-                JsonObject entry = resolve(entryElement.getAsJsonObject());
-                if (entry == null) continue;
-                int weight = entry.has("weight") ? entry.get("weight").getAsInt() : 1;
-                String type = entry.get("type").getAsString();
-                if (type.equals("minecraft:empty")) {
-                    emptyWeight += weight;
-                    continue;
-                }
-                Double entryChance = chance(entry.getAsJsonArray("conditions"));
-                if (entryChance == null) continue;
-                if (type.equals("minecraft:item")) {
-                    LootPoolData.Entry item = item(entry, entryChance);
-                    if (item != null) {
-                        candidates.add(item);
-                        weights.add(weight);
-                    }
-                } else if (type.equals("minecraft:loot_table") && entry.get("value").isJsonPrimitive()) {
-                    JsonObject referenced = table(server, Identifier.parse(entry.get("value").getAsString()));
-                    if (referenced == null) continue;
-                    List<LootPoolData.Entry> inner = convertTable(server, referenced, owner, nested, depth + 1);
-                    if (inner.size() == 1) {
-                        LootPoolData.Entry only = inner.getFirst();
-                        candidates.add(withChance(only, only.chance() * entryChance));
-                        weights.add(weight);
-                    }
-                }
-            }
-            if (candidates.isEmpty()) continue;
-            if (candidates.size() == 1 && emptyWeight == 0) {
-                LootPoolData.Entry only = candidates.getFirst();
-                for (int roll = 0; roll < rolls; roll++) result.add(withChance(only, only.chance() * chance));
-                continue;
-            }
-            // Several drops: a nested pool that picks one of them, by their weights.
-            int total = weights.stream().mapToInt(Integer::intValue).sum();
-            List<LootPoolData.Entry> shares = new ArrayList<>();
-            for (int index = 0; index < candidates.size(); index++) {
-                LootPoolData.Entry candidate = candidates.get(index);
-                shares.add(withChance(candidate, Math.max(1, Math.round(10000.0 * weights.get(index) / total))));
-            }
-            Map<String, LootPoolData.Pool> taken = new LinkedHashMap<>();
-            nested.forEach(pool1 -> taken.put(pool1.id().toString(), pool1));
-            Identifier nestedId = LootPoolService.nestedId(taken, owner);
-            nested.add(new LootPoolData.Pool(nestedId, "Pick one", "one", shares));
-            // Odds that one of them drops at all: the pool's chance, less the empty entries' share and each drop's own chance.
-            double pick = 0;
-            for (int index = 0; index < candidates.size(); index++)
-                pick += candidates.get(index).chance() / 10000.0 * weights.get(index);
-            pick /= total + emptyWeight;
-            int nestedChance = (int) Math.max(1, Math.round(10000 * chance * pick));
-            for (int roll = 0; roll < rolls; roll++)
-                result.add(new LootPoolData.Entry("pool", nestedId, nestedChance, 1, 1, 1));
-        }
-        return result;
-    }
-
-    /** An "alternatives" entry is replaced by its first child (for a sheep: white wool); other entries stay. */
-    private static JsonObject resolve(JsonObject entry) {
-        if (!entry.get("type").getAsString().equals("minecraft:alternatives")) return entry;
-        JsonArray children = entry.getAsJsonArray("children");
-        if (children == null || children.isEmpty()) return null;
-        JsonObject first = children.get(0).getAsJsonObject().deepCopy();
-        first.remove("conditions");
-        return first;
-    }
-
-    /** An item drop: the chance it drops at least one and its amount range (from set_count). */
-    private static LootPoolData.Entry item(JsonObject entry, double chance) {
-        Identifier item = Identifier.tryParse(entry.get("name").getAsString());
-        if (item == null || BuiltInRegistries.ITEM.getOptional(item).isEmpty()) return null;
-        Map<Integer, Double> counts = Map.of(1, 1.0);
-        if (entry.has("functions")) for (JsonElement function : entry.getAsJsonArray("functions")) {
-            JsonObject value = function.getAsJsonObject();
-            if (value.get("function").getAsString().equals("minecraft:set_count") && !value.has("conditions"))
-                counts = distribution(value.get("count"));
-        }
-        double some = counts.entrySet().stream().filter(count -> count.getKey() >= 1).mapToDouble(Map.Entry::getValue).sum();
-        int min = counts.keySet().stream().filter(count -> count >= 1).min(Integer::compare).orElse(0);
-        int max = counts.keySet().stream().filter(count -> count >= 1).max(Integer::compare).orElse(0);
-        if (some <= 0 || min < 1) return null;
-        return new LootPoolData.Entry("item", item, (int) Math.max(1, Math.round(10000 * chance * some)), 1, min,
-                Math.min(2304, max));
-    }
-
-    private static LootPoolData.Entry withChance(LootPoolData.Entry entry, double chance) {
-        return new LootPoolData.Entry(entry.kind(), entry.target(), (int) Math.max(1, Math.min(10000, Math.round(chance))),
-                entry.weight(), entry.min(), entry.max());
-    }
-
-    /**
-     * The combined chance of a pool's or entry's conditions: killed_by_player always holds (only player kills roll),
-     * random chances multiply; null when a condition needs something else (how the mob looks or died).
-     */
-    private static Double chance(JsonArray conditions) {
-        double chance = 1.0;
-        if (conditions == null) return chance;
-        for (JsonElement element : conditions) {
-            JsonObject condition = element.getAsJsonObject();
-            switch (condition.get("condition").getAsString()) {
-                case "minecraft:killed_by_player" -> { }
-                case "minecraft:random_chance" -> chance *= expected(condition.get("chance"));
-                case "minecraft:random_chance_with_enchanted_bonus" -> chance *= condition.has("unenchanted_chance")
-                        ? condition.get("unenchanted_chance").getAsDouble() : 1.0;
-                default -> { return null; }
-            }
-        }
-        return chance;
-    }
-
-    /** A number provider's average. */
-    private static double expected(JsonElement provider) {
-        if (provider == null) return 1.0;
-        if (provider.isJsonPrimitive()) return provider.getAsDouble();
-        JsonObject object = provider.getAsJsonObject();
-        if (object.has("value")) return object.get("value").getAsDouble();
-        if (object.has("n") && object.has("p")) return expected(object.get("n")) * expected(object.get("p"));
-        if (object.has("min") && object.has("max")) return (expected(object.get("min")) + expected(object.get("max"))) / 2;
-        return 1.0;
-    }
-
-    /** The whole-number outcomes of a count provider and their odds (constant, uniform, binomial). */
-    private static Map<Integer, Double> distribution(JsonElement provider) {
-        Map<Integer, Double> result = new LinkedHashMap<>();
-        if (provider.isJsonPrimitive()) {
-            result.put((int) Math.floor(provider.getAsDouble()), 1.0);
-            return result;
-        }
-        JsonObject object = provider.getAsJsonObject();
-        String type = object.has("type") ? object.get("type").getAsString() : "minecraft:uniform";
-        switch (type) {
-            case "minecraft:constant" -> result.put((int) Math.floor(object.get("value").getAsDouble()), 1.0);
-            case "minecraft:binomial" -> {
-                int n = (int) expected(object.get("n"));
-                double p = expected(object.get("p"));
-                for (int k = 0; k <= n; k++) result.put(k, choose(n, k) * Math.pow(p, k) * Math.pow(1 - p, n - k));
-            }
-            default -> {
-                int min = (int) Math.floor(expected(object.get("min"))), max = (int) Math.floor(expected(object.get("max")));
-                if (max < min) max = min;
-                for (int value = min; value <= max; value++) result.put(value, 1.0 / (max - min + 1));
-            }
-        }
-        return result;
-    }
-
-    private static double choose(int n, int k) {
-        double result = 1;
-        for (int i = 1; i <= k; i++) result = result * (n - k + i) / i;
-        return result;
-    }
-
     // ---------------------------------------------------------------- storage
 
     /**
-     * Which pool each mob uses, which mobs already got a generated pool (so deleted pools stay deleted), and whether
-     * old copied pools were switched to vanilla entries.
+     * Which pool each mob uses and which mobs already got a generated pool, so deleted pools stay deleted
+     * (config/cwp/data/mob_loot.json).
      */
-    static final class Data extends SavedData {
+    static final class Data extends ekuzo.crazyworldprogression.config.ConfigData {
         static final Codec<Data> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 Codec.unboundedMap(Codec.STRING, Codec.STRING).optionalFieldOf("attached", Map.of()).forGetter(data -> data.attached),
-                Codec.STRING.listOf().optionalFieldOf("generated", List.of()).forGetter(data -> List.copyOf(data.generated)),
-                Codec.BOOL.optionalFieldOf("vanilla_entries", false).forGetter(data -> data.vanillaEntries)
+                Codec.STRING.listOf().optionalFieldOf("generated", List.of()).forGetter(data -> List.copyOf(data.generated))
         ).apply(instance, Data::new));
-        private static final SavedDataType<Data> TYPE = new SavedDataType<>(CrazyWorldProgression.id("mob_loot"), Data::new, CODEC, null);
+        private static final Type<Data> TYPE = new Type<>("mob_loot", CODEC, Data::new);
         final Map<String, String> attached = new LinkedHashMap<>();
         final Set<String> generated = new LinkedHashSet<>();
-        boolean vanillaEntries;
 
         Data() { }
 
-        private Data(Map<String, String> attached, List<String> generated, boolean vanillaEntries) {
+        private Data(Map<String, String> attached, List<String> generated) {
             this.attached.putAll(attached);
             this.generated.addAll(generated);
-            this.vanillaEntries = vanillaEntries;
         }
 
-        static Data get(MinecraftServer server) { return server.overworld().getDataStorage().computeIfAbsent(TYPE); }
+        static Data get(MinecraftServer server) { return ekuzo.crazyworldprogression.config.ConfigData.get(TYPE); }
     }
 
     /** Whether a pool is a generated mob pool (kept off the main loot pool list). */

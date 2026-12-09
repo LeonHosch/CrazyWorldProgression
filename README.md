@@ -419,9 +419,7 @@ Use `/cwp portals pockets leave` to return to the position from which you entere
 
 ### Move a pocket to another world
 
-Build a pocket in singleplayer and move it to a server with **Export** in the pocket's editor (or `/cwp portals pockets export <id>`). It writes one `.cwppocket` file to the `cwp_pockets` folder next to the world folders (in the instance folder in singleplayer, the server folder on a server). The file holds the saved blocks, size and spawn, the attached MobForge scripts, the portals placed inside the pocket and the portal presets its scripts place, and the buildings, mob templates and loot pools those scripts use. Save the pocket first: leave its workshop so pending build changes are written.
-
-Copy the file into the server's `cwp_pockets` folder, then choose it under **Import** on the Create pocket page (or `/cwp portals pockets import <file>`). The workshop is rebuilt where the pocket was built, so script and portal coordinates stay correct. Nothing is overwritten: an existing pocket ID is refused, and a script, portal, building, mob template or loot pool that already exists is reused only when it is identical; otherwise the whole import is refused before anything is written. A portal preset with the same settings that stands elsewhere on the server is kept and only gets the pocket's placements.
+Build a pocket in singleplayer and move it to a server as a content pack: press **Export** in the pocket's editor (or `/cwp content export pocket <id>`). The pack in `config/cwp/export` holds the saved blocks, size and spawn, the attached MobForge scripts, the portals placed inside the pocket and the portal presets its scripts place, and the buildings, mob templates and loot pools those scripts use. Save the pocket first: leave its workshop so pending build changes are written. Put the file into the server's `config/cwp/import` folder and run `/cwp content import`, then `/cwp content import confirm`. See [content packs](docs/content-packs.md).
 
 The Pockets page in `/cwp admin` lists saved pockets. **Create** allocates a private build dimension; **Edit** opens that pocket's editor; **Delete** removes a pocket only when no portal or live instance refers to it. The **Active instances** button at the top opens a separate running-instance list. Build freely in the pocket dimension and set preferred spawn X/Y/Z in its editor or press **Use my position**. Build and spawn edits save automatically after 10 seconds of inactivity, during long build sessions, on leaving the editor, and when the server stops. CWP scans edited chunks and the previous saved footprint, captures every non-air build block, and picks a solid floor with two clear blocks above the preferred spawn. Empty generated chunks do not count as build chunks. There is no corner selection or spawn-inside-selection check. Re-entering an editor repairs an obstructed or unsupported entry point, creating an emergency platform if needed. Minecraft's dimension height and world border still apply; CWP does not impose an additional placement boundary. The 1,048,576-block template limit remains.
 
@@ -519,8 +517,6 @@ CWP generates commands from every registered currency. In these examples, `renow
 | `/cwp portals templates list` | Game master | List captured template sizes and entry offsets |
 | `/cwp portals pockets create <id>` | Game master | Create a pocket with a private build dimension |
 | `/cwp portals pockets enter <id>\|leave` | Game master | Enter one pocket's build dimension or return |
-| `/cwp portals pockets export <id>` | Game master | Write the pocket and everything it uses to `cwp_pockets/<id>.cwppocket` |
-| `/cwp portals pockets import <file>` | Game master | Import a `.cwppocket` file from `cwp_pockets`; never overwrites |
 | `/cwp portals pockets spawn <id> <x> <y> <z>` | Game master | Set the preferred spawn in that pocket's editor |
 | `/cwp workshop [menu\|list\|next\|previous\|nearest] [category]` | Game master | Workshop helper menu (also **F8**, in creative also outside workshops; F6 pocket editor, F7 script, F9 move mode), list, teleport between and identify helpers; see [workshop helpers](docs/workshop-helpers.md) |
 | `/cwp portals create <portal> <template> <shape> <plane> <width> <height> <lifetime_minutes> [color]` | Game master | Place and directly link a portal at the command source; color defaults to purple |
@@ -546,7 +542,9 @@ CWP generates commands from every registered currency. In these examples, `renow
 | `/cwp portals remove <portal>` | Game master | Expire any instance and remove the placed portal |
 | `/portal leave` | Player | Leave a temporary CWP instance through its remembered return point |
 | `/cwp sources` | Game master | Show dependent mods and resources registered with each CWP loader |
-| `/cwp reload` | Game master | Reload all YAML, reconcile removed active events, and refresh online-player stats |
+| `/cwp reload` | Game master | Reload all YAML and the files in `config/cwp/data`, reconcile removed active events, and refresh online-player stats |
+| `/cwp content export [kind] [id]` | Game master | Write a [content pack](docs/content-packs.md) to `config/cwp/export` |
+| `/cwp content import [confirm]` | Game master | Preview, then import the packs in `config/cwp/import` |
 
 Every additional command name in a currency definition is registered as an alias of its primary command.
 
@@ -565,6 +563,7 @@ Pages can request `STANDARD`, responsive `PREVIEW_CARDS`, or compact `EDITOR` pr
 ## Persistence and authority
 
 - Wallets, unlocks, claim ledgers, active events, event metadata, scheduler roll cursors, portal definitions, template metadata, and instance leases live in the world's persistent server state.
+- Definitions (loot pools, fishing, mob loot, recipes, smithing and reforge tiers) are JSON files in `config/cwp/data`; quests, NPCs and dialogs are YAML files in `config/cwp`. [Content packs](docs/content-packs.md) move all of them, with pockets, portals and buildings, between worlds.
 - Global unlocks and balances are shared by the entire server; personal values are keyed by player UUID.
 - The server validates and applies purchases atomically on its server thread.
 - The client receives dynamic tree, unlock, policy, and currency snapshots and cannot directly edit authoritative state.

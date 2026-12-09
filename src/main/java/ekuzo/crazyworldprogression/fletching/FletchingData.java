@@ -3,64 +3,44 @@ package ekuzo.crazyworldprogression.fletching;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import ekuzo.crazyworldprogression.CrazyWorldProgression;
+import ekuzo.crazyworldprogression.config.ConfigData;
 import ekuzo.crazyworldprogression.reforge.ReforgeData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.world.level.saveddata.SavedData;
-import net.minecraft.world.level.saveddata.SavedDataType;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 /**
- * World-wide fletching recipes for the fletching table, in the order the window lists them. A world gets a default
- * recipe for each ArrowType the first time it sees that type; after that recipes only change in the admin panel
- * (deleted ones stay deleted).
+ * Fletching recipes for the fletching table (config/cwp/data/fletching.json), in the order the window lists them. A
+ * default recipe is added for each ArrowType the first time it is seen; after that recipes only change in the admin
+ * panel (deleted ones stay deleted).
  */
-public final class FletchingData extends SavedData {
+public final class FletchingData extends ConfigData {
     static final Codec<FletchingData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Recipe.CODEC.listOf().optionalFieldOf("recipes", List.of()).forGetter(data -> data.recipes),
-            Codec.BOOL.optionalFieldOf("defaults", false).forGetter(data -> data.defaults),
             Codec.STRING.listOf().optionalFieldOf("known_arrows", List.of()).forGetter(data -> data.known)
     ).apply(instance, FletchingData::new));
-    /** The arrows that existed before worlds remembered which defaults they got (known_arrows). */
-    private static final List<String> FIRST_ARROWS = List.of("BROADHEAD", "BARBED", "BODKIN", "HEAVY", "PIERCING",
-            "DISRUPTION", "EXPLOSIVE");
-    private static final SavedDataType<FletchingData> TYPE = new SavedDataType<>(
-            CrazyWorldProgression.id("fletching"), FletchingData::new, CODEC, null);
+    private static final Type<FletchingData> TYPE = new Type<>("fletching", CODEC, FletchingData::new);
 
     private final List<Recipe> recipes = new ArrayList<>();
-    private boolean defaults;
-    /** Arrow types whose default recipe the world already got: a new arrow type gets one, a deleted one does not. */
+    /** Arrow types whose default recipe was already added: a new arrow type gets one, a deleted one does not. */
     private final List<String> known = new ArrayList<>();
 
     private FletchingData() { }
 
-    private FletchingData(List<Recipe> recipes, boolean defaults, List<String> known) {
+    private FletchingData(List<Recipe> recipes, List<String> known) {
         this.recipes.addAll(recipes);
-        this.defaults = defaults;
-        this.known.addAll(known.isEmpty() && defaults ? FIRST_ARROWS : known);
+        this.known.addAll(known);
     }
 
     static FletchingData get(MinecraftServer server) {
-        FletchingData data = server.overworld().getDataStorage().computeIfAbsent(TYPE);
+        FletchingData data = ConfigData.get(TYPE);
         for (ArrowType type : ArrowType.values()) {
             if (data.known.contains(type.name())) continue;
             data.recipes.add(defaultRecipe(type));
             data.known.add(type.name());
-            data.defaults = true;
-            data.setDirty();
-        }
-        // Broadhead moved from Novice to Journeyman: worlds that still have the old default recipe get the new rank.
-        if (!data.known.contains("BROADHEAD_JOURNEYMAN")) {
-            Recipe fresh = defaultRecipe(ArrowType.BROADHEAD);
-            for (int index = 0; index < data.recipes.size(); index++) {
-                Recipe recipe = data.recipes.get(index);
-                if (recipe.id().equals(fresh.id()) && recipe.rank() == 1 && recipe.costs().equals(fresh.costs()))
-                    data.recipes.set(index, fresh);
-            }
-            data.known.add("BROADHEAD_JOURNEYMAN");
             data.setDirty();
         }
         return data;

@@ -8,7 +8,6 @@ import org.slf4j.LoggerFactory;
 import org.yaml.snakeyaml.Yaml;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -17,7 +16,6 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Properties;
 import java.util.TreeSet;
 
 /**
@@ -32,7 +30,6 @@ import java.util.TreeSet;
  */
 public final class CwpConfig {
     public static final String FILE = "crazy-world-progression.yml";
-    private static final String LEGACY_PERFORMANCE_FILE = "crazy-world-progression-performance.properties";
     private static final Logger LOGGER = LoggerFactory.getLogger("crazy-world-progression");
     public static final int MAX_WORLDS = 256;
     private static CwpConfig instance;
@@ -108,8 +105,6 @@ public final class CwpConfig {
             } catch (IOException | RuntimeException exception) {
                 LOGGER.error("Could not read {}; using the defaults for anything it could not read", file, exception);
             }
-        } else {
-            importLegacyPerformance(configDir.resolve(LEGACY_PERFORMANCE_FILE));
         }
         collectRequirements();
         try {
@@ -168,28 +163,6 @@ public final class CwpConfig {
 
     private static double millis(Object value, double fallback) {
         return value instanceof Number number ? Math.max(0.0, number.doubleValue()) : fallback;
-    }
-
-    /** Takes the tick budget settings from the old performance file the first time this file is made. */
-    private void importLegacyPerformance(Path file) {
-        if (!Files.isRegularFile(file)) return;
-        Properties values = new Properties();
-        try (InputStream stream = Files.newInputStream(file)) {
-            values.load(stream);
-            tickBufferMs = legacy(values, "tick_buffer_ms", tickBufferMs);
-            minBudgetMs = legacy(values, "min_budget_ms", minBudgetMs);
-            maxBudgetMs = legacy(values, "max_budget_ms", maxBudgetMs);
-            scriptMaxMs = legacy(values, "script_max_ms", scriptMaxMs);
-            cleanupFloorMs = legacy(values, "cleanup_floor_ms", cleanupFloorMs);
-            LOGGER.info("Moved the settings of {} into {}; the old file is no longer read", LEGACY_PERFORMANCE_FILE, FILE);
-        } catch (IOException | NumberFormatException exception) {
-            LOGGER.warn("Could not read {}", file, exception);
-        }
-    }
-
-    private static double legacy(Properties values, String key, double fallback) {
-        String value = values.getProperty(key);
-        return value == null ? fallback : Math.max(0.0, Double.parseDouble(value.trim()));
     }
 
     private void collectRequirements() {

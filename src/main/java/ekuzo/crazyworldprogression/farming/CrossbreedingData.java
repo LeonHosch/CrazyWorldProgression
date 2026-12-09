@@ -2,24 +2,21 @@ package ekuzo.crazyworldprogression.farming;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
-import ekuzo.crazyworldprogression.CrazyWorldProgression;
+import ekuzo.crazyworldprogression.config.ConfigData;
 import ekuzo.crazyworldprogression.reforge.ReforgeData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.world.level.saveddata.SavedData;
-import net.minecraft.world.level.saveddata.SavedDataType;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** World-wide crossbreeding recipes: two seeds in, one result out, each pair with its own costs and odds. */
-public final class CrossbreedingData extends SavedData {
+/** Crossbreeding recipes (config/cwp/data/crossbreeding.json): two seeds in, one result out, each pair with its own costs and odds. */
+public final class CrossbreedingData extends ConfigData {
     static final Codec<CrossbreedingData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Recipe.CODEC.listOf().optionalFieldOf("recipes", List.of()).forGetter(data -> data.recipes)
     ).apply(instance, CrossbreedingData::new));
-    private static final SavedDataType<CrossbreedingData> TYPE = new SavedDataType<>(
-            CrazyWorldProgression.id("crossbreeding"), CrossbreedingData::new, CODEC, null);
+    private static final Type<CrossbreedingData> TYPE = new Type<>("crossbreeding", CODEC, CrossbreedingData::new);
 
     private final List<Recipe> recipes = new ArrayList<>();
 
@@ -28,7 +25,7 @@ public final class CrossbreedingData extends SavedData {
     private CrossbreedingData(List<Recipe> recipes) { this.recipes.addAll(recipes); }
 
     static CrossbreedingData get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(TYPE);
+        return ConfigData.get(TYPE);
     }
 
     List<Recipe> recipes() { return Collections.unmodifiableList(new ArrayList<>(recipes)); }

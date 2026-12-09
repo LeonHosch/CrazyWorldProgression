@@ -2,11 +2,9 @@ package ekuzo.crazyworldprogression.reforge;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
-import ekuzo.crazyworldprogression.CrazyWorldProgression;
+import ekuzo.crazyworldprogression.config.ConfigData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.world.level.saveddata.SavedData;
-import net.minecraft.world.level.saveddata.SavedDataType;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -14,15 +12,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** World-wide reforge (enchanting) tiers: costs, required proficiency, root pool, and their nested enchantment pools. */
-public final class ReforgeData extends SavedData {
+/** Reforge (enchanting) tiers (config/cwp/data/reforge.json): costs, required proficiency, root pool, and their nested enchantment pools. */
+public final class ReforgeData extends ConfigData {
     static final Codec<ReforgeData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Tier.CODEC.listOf().optionalFieldOf("tiers", List.of()).forGetter(data -> data.tiers),
             Codec.unboundedMap(Codec.STRING, Pool.CODEC).optionalFieldOf("pools", Map.of()).forGetter(data -> data.pools)
     ).apply(instance, ReforgeData::new));
-    private static final SavedDataType<ReforgeData> TYPE = new SavedDataType<>(
-            // Saved as "smithing" because the enchanting tiers were first stored under that name.
-            CrazyWorldProgression.id("smithing"), ReforgeData::new, CODEC, null);
+    private static final Type<ReforgeData> TYPE = new Type<>("reforge", CODEC, ReforgeData::new);
 
     private final List<Tier> tiers = new ArrayList<>();
     private final Map<String, Pool> pools = new LinkedHashMap<>();
@@ -35,7 +31,7 @@ public final class ReforgeData extends SavedData {
     }
 
     static ReforgeData get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(TYPE);
+        return ConfigData.get(TYPE);
     }
 
     List<Tier> tiers() { return Collections.unmodifiableList(new ArrayList<>(tiers)); }

@@ -120,54 +120,6 @@ public final class LootPoolService {
         }
     }
 
-    /**
-     * Moves fishing conditions to where they belong: items lose theirs, and a nested pool keeps only one. Each
-     * extra condition becomes a nested pool of its own, so the odds stay the same. Returns every pool that changed
-     * or is new, ready to be stored.
-     */
-    static List<LootPoolData.Pool> splitConditions(Map<String, LootPoolData.Pool> pools) {
-        Map<String, LootPoolData.Pool> result = new java.util.LinkedHashMap<>();
-        Set<String> taken = new HashSet<>(pools.keySet());
-        for (LootPoolData.Pool pool : pools.values()) {
-            List<LootPoolData.Entry> entries = new java.util.ArrayList<>();
-            boolean changed = false;
-            for (LootPoolData.Entry entry : pool.entries()) {
-                List<String[]> conditions = entry.conditions();
-                if (conditions.isEmpty() || entry.kind().equals("pool") && conditions.size() == 1) {
-                    entries.add(entry);
-                    continue;
-                }
-                changed = true;
-                LootPoolData.Entry current = entry.when(LootPoolData.Entry.ANY, LootPoolData.Entry.ANY,
-                        LootPoolData.Entry.ANY).withChance(10000);
-                for (int index = conditions.size() - 1; index >= 0; index--) {
-                    String[] condition = conditions.get(index);
-                    Identifier id = freeId(pool.id(), taken);
-                    String name = pool.name() + " · " + condition[1];
-                    result.put(id.toString(), new LootPoolData.Pool(id, name.length() > 80 ? name.substring(0, 80) : name,
-                            "one", List.of(current)));
-                    LootPoolData.Entry reference = new LootPoolData.Entry("pool", id,
-                            index == 0 ? entry.chance() : 10000, 1, 1, 1);
-                    current = switch (condition[0]) {
-                        case "liquid" -> reference.when(condition[1], LootPoolData.Entry.ANY, LootPoolData.Entry.ANY);
-                        case "time" -> reference.when(LootPoolData.Entry.ANY, condition[1], LootPoolData.Entry.ANY);
-                        default -> reference.when(LootPoolData.Entry.ANY, LootPoolData.Entry.ANY, condition[1]);
-                    };
-                }
-                entries.add(current);
-            }
-            if (changed) result.put(pool.id().toString(), new LootPoolData.Pool(pool.id(), pool.name(), pool.mode(), entries));
-        }
-        return List.copyOf(result.values());
-    }
-
-    private static Identifier freeId(Identifier base, Set<String> taken) {
-        for (int index = 1; ; index++) {
-            Identifier id = Identifier.parse(base.getNamespace() + ":" + base.getPath() + "/c" + index);
-            if (taken.add(id.toString())) return id;
-        }
-    }
-
     private static void requireUnusedByScripts(Identifier id) {
         for (MobScript script : MobForge.SCRIPTS.all()) {
             if (script.steps().stream().anyMatch(step -> step instanceof MobScript.LootPoolStep loot

@@ -2,11 +2,9 @@ package ekuzo.crazyworldprogression.admin;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
-import ekuzo.crazyworldprogression.CrazyWorldProgression;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.saveddata.SavedData;
-import net.minecraft.world.level.saveddata.SavedDataType;
+import ekuzo.crazyworldprogression.config.ConfigData;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -18,7 +16,7 @@ import java.util.TreeSet;
 /**
  * Your own categories for everything editable in the admin panel (pockets, portals, mobs, loot pools…). Lists
  * group their objects under these categories; each card has a Category button that opens a small page to set
- * it. Saved with the world. Any module can use it for its own lists.
+ * it. Saved in config/cwp/data/admin_categories.json. Any module can use it for its own lists.
  */
 public final class AdminCategories {
     /** Prefix of the category page; the full page ID is category|kind|object id|page to return to. */
@@ -28,13 +26,12 @@ public final class AdminCategories {
 
     private AdminCategories() { }
 
-    private static final class Data extends SavedData {
+    private static final class Data extends ConfigData {
         static final Codec<Data> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 Codec.unboundedMap(Codec.STRING, Codec.STRING).optionalFieldOf("categories", Map.of())
                         .forGetter(data -> data.categories)
         ).apply(instance, Data::new));
-        static final SavedDataType<Data> TYPE = new SavedDataType<>(CrazyWorldProgression.id("admin_categories"),
-                Data::new, CODEC, null);
+        static final Type<Data> TYPE = new Type<>("admin_categories", CODEC, Data::new);
         /** "kind|id" -> category. */
         final Map<String, String> categories = new LinkedHashMap<>();
         Data() { }
@@ -42,7 +39,7 @@ public final class AdminCategories {
     }
 
     private static Data data(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(Data.TYPE);
+        return ConfigData.get(Data.TYPE);
     }
 
     public static String get(MinecraftServer server, String kind, String id) {

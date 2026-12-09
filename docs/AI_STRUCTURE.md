@@ -25,6 +25,8 @@ Paths below are under `src/main/java/ekuzo/crazyworldprogression/` unless noted.
 | `portals/` | `PortalRegistry` slots/listeners, `PortalTemplateService` capture/reconstruction, `PortalService` runtime/re-entry/projected exits, `PortalBuildProtection` player edit gate, `PortalGroups`, definitions, data, networking. |
 | `selection/` | Generic area selector service, registry, packets, and exact-coordinate API for other integrations. Pocket capture no longer uses selection. |
 | `admin/` | Generic `AdminPanelRegistry`, CWP's module, and validated networking. |
+| `content/` | Content packs: `ContentSection` per kind (`CodecSection` JSON with `JsonPaths` links, `YamlSection` line-based YAML rewrite), `ContentSections` order/registry, `ContentPacks` export/plan/import, `ContentCommands` (`/cwp content`). Each package registers its own sections (`LootContent`, `PocketContent`, ...). |
+| `config/` | `CwpConfig` (YAML settings), `CwpModule` switches, `ConfigData` (definition files in `config/cwp/data`, flushed at tick end, reloaded by `/cwp reload` and on server stop). |
 | `command/` | Balance, currency, tree, admin, and portal command registration. |
 | `api/mobforge/` | Public registration, spawn, ability, behavior, runtime-handle, and event interfaces. |
 | `mobforge/template/`, `mobforge/script/` | YAML codecs, validation, reload/save, and script execution. |

@@ -36,28 +36,4 @@ class FishingLootCodecTest {
         assertEquals(0, oldEntry.xpPerItem());
         assertEquals(0, oldEntry.level());
     }
-
-    @Test
-    void legacyRulesShareOneLocationAndEmptyLocationPersists() {
-        FishingLootData.Rule first = new FishingLootData.Rule(Identifier.parse("cwp:first"),
-                Identifier.parse("cwp:fish"), "minecraft:river", "", "any", "any");
-        FishingLootData.Rule second = new FishingLootData.Rule(Identifier.parse("cwp:second"),
-                Identifier.parse("cwp:rare_fish"), "minecraft:river", "", "any", "night");
-        JsonArray rules = new JsonArray();
-        rules.add(FishingLootData.Rule.CODEC.encodeStart(JsonOps.INSTANCE, first).result().orElseThrow());
-        rules.add(FishingLootData.Rule.CODEC.encodeStart(JsonOps.INSTANCE, second).result().orElseThrow());
-        JsonObject oldSave = new JsonObject();
-        oldSave.add("rules", rules);
-        FishingLootData data = FishingLootData.CODEC.parse(JsonOps.INSTANCE, oldSave).result().orElseThrow();
-        assertEquals(java.util.List.of("minecraft:river"), data.locations());
-        data.remove(first.id());
-        data.remove(second.id());
-        assertEquals(java.util.List.of("minecraft:river"), data.locations());
-        var encoded = FishingLootData.CODEC.encodeStart(JsonOps.INSTANCE, data).result().orElseThrow();
-        FishingLootData reloaded = FishingLootData.CODEC.parse(JsonOps.INSTANCE, encoded)
-                .result().orElseThrow();
-        assertEquals(java.util.List.of("minecraft:river"), reloaded.locations());
-        reloaded.removeLocation("minecraft:river");
-        assertEquals(java.util.List.of(), reloaded.locations());
-    }
 }

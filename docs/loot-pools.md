@@ -1,6 +1,6 @@
 # Loot pools
 
-Open the CWP admin panel and choose **Loot Pools**. The tab works like Pockets, Portals and Buildings: click **Create**, enter a namespaced pool ID such as `cwp:raid_rewards` and a display name, and the pool opens in its editor. Pools are saved in the world, so they remain available after a restart.
+Open the CWP admin panel and choose **Loot Pools**. The tab works like Pockets, Portals and Buildings: click **Create**, enter a namespaced pool ID such as `cwp:raid_rewards` and a display name, and the pool opens in its editor. Pools are saved in `config/cwp/data/loot_pools.json`, shared by every world of the game folder.
 
 The editor lists the pool's entries. The last row adds an entry directly: type an item (a dropdown suggests items with their icons; `currency:…`, `mount:…`, `pet:…` and `vanilla:<mob>` for a mob's vanilla drops), its chance (or weight in a nested pool) and an amount such as `2` or `1-3`, then click **Add**. **+ Nested pool** adds a nested pool with that chance. Nested pools open and close in place (▸/▾): their entries appear indented, followed by a row to add to that nested pool. Nested pools can contain more nested pools, up to 16 levels deep.
 

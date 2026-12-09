@@ -410,6 +410,7 @@ public final class CwpAdminCommands {
     // Reload every YAML-backed subsystem, reconcile removed events, and refresh connected players.
     private static int reload(CommandContext<CommandSourceStack> context) {
         try {
+            ekuzo.crazyworldprogression.config.ConfigData.reload();
             BaselineStatRegistry.reload();
             SkillTreeManager.reload();
             RandomEventManager.reload();

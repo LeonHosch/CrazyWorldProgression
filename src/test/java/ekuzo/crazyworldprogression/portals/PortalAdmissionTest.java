@@ -118,16 +118,9 @@ class PortalAdmissionTest {
         lease.remove("visitors");
         assertTrue(PortalData.StoredInstance.CODEC.parse(JsonOps.INSTANCE, lease)
                 .getOrThrow().admittedPlayers().isEmpty());
-
-        JsonObject oldSave = new JsonObject();
-        JsonObject leases = new JsonObject();
-        leases.add("test:portal", lease);
-        oldSave.add("instances", leases);
-        PortalData migrated = PortalData.CODEC.parse(JsonOps.INSTANCE, oldSave).getOrThrow();
-        assertTrue(migrated.instances().containsKey("cwp:slot"));
     }
 
-    @Test void portalLocationsRoundTripAndLegacyPlacementMigrates() {
+    @Test void portalLocationsRoundTrip() {
         PortalDefinition portal = definition();
         PortalData data = new PortalData();
         data.putPortal(portal);
@@ -141,10 +134,6 @@ class PortalAdmissionTest {
         assertEquals(portal, restored.portals().get(portal.id().toString()));
         restored.removeLocation(portal.id(), "north");
         assertEquals(1, restored.locations(portal.id()).size());
-
-        saved.remove("locations");
-        PortalData legacy = PortalData.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
-        assertEquals(new PortalData.PortalLocation(portal.dimension(), portal.anchor(), ""), legacy.locations(portal.id()).get("original"));
     }
 
     @Test void legacyDestinationBecomesExitLink() {

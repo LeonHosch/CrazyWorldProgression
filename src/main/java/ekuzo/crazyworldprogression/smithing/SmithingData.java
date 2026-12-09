@@ -2,24 +2,21 @@ package ekuzo.crazyworldprogression.smithing;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
-import ekuzo.crazyworldprogression.CrazyWorldProgression;
+import ekuzo.crazyworldprogression.config.ConfigData;
 import ekuzo.crazyworldprogression.reforge.ReforgeData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.world.level.saveddata.SavedData;
-import net.minecraft.world.level.saveddata.SavedDataType;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** World-wide smithing tiers for resmithing at the anvil: per tier a failure chance and what each item costs. */
-public final class SmithingData extends SavedData {
+/** Smithing tiers for resmithing at the anvil (config/cwp/data/smithing.json): per tier a failure chance and what each item costs. */
+public final class SmithingData extends ConfigData {
     static final Codec<SmithingData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Tier.CODEC.listOf().optionalFieldOf("tiers", List.of()).forGetter(data -> data.tiers)
     ).apply(instance, SmithingData::new));
-    private static final SavedDataType<SmithingData> TYPE = new SavedDataType<>(
-            CrazyWorldProgression.id("anvil_smithing"), SmithingData::new, CODEC, null);
+    private static final Type<SmithingData> TYPE = new Type<>("smithing", CODEC, SmithingData::new);
 
     private final List<Tier> tiers = new ArrayList<>();
 
@@ -28,7 +25,7 @@ public final class SmithingData extends SavedData {
     private SmithingData(List<Tier> tiers) { this.tiers.addAll(tiers); }
 
     static SmithingData get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(TYPE);
+        return ConfigData.get(TYPE);
     }
 
     List<Tier> tiers() { return Collections.unmodifiableList(new ArrayList<>(tiers)); }

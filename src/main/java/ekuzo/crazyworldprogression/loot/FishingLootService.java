@@ -35,11 +35,8 @@ import java.util.function.Predicate;
 public final class FishingLootService {
     private FishingLootService() { }
 
-    /** The location's data, with rules from before format 2 merged into one rule per location. */
     private static FishingLootData data(MinecraftServer server) {
-        FishingLootData data = FishingLootData.get(server);
-        if (data.format < FishingLootData.FORMAT) migrate(server, data);
-        return data;
+        return FishingLootData.get(server);
     }
 
     public static List<FishingLootData.Rule> all(MinecraftServer server) {
@@ -418,87 +415,6 @@ public final class FishingLootService {
         FishingJournal.record(player, catchItems);
         awardXp(player, catchItems, ranks);
         return catchItems;
-    }
-
-    /** Result of merging format-1 rules: one rule and one new fishing pool per location, plus what changed. */
-    record Merge(List<FishingLootData.Rule> rules, List<LootPoolData.Pool> pools, List<String> notes) { }
-
-    /** Merges the rules of an older world once and logs what was merged. */
-    private static void migrate(MinecraftServer server, FishingLootData data) {
-        List<FishingLootData.Rule> rules = data.rules();
-        if (data.format < 2) {
-            Merge merge = merge(data.rules(), LootPoolService.all(server));
-            for (LootPoolData.Pool pool : merge.pools()) LootPoolData.get(server).put(pool);
-            rules = merge.rules();
-            for (String note : merge.notes())
-                ekuzo.crazyworldprogression.CrazyWorldProgression.LOGGER.info("Fishing rules merged: {}", note);
-        }
-        // Conditions only on nested pools, one each: older conditions on items become nested pools of their own.
-        List<LootPoolData.Pool> split = LootPoolService.splitConditions(LootPoolService.all(server));
-        for (LootPoolData.Pool pool : split) LootPoolData.get(server).put(pool);
-        if (!split.isEmpty()) ekuzo.crazyworldprogression.CrazyWorldProgression.LOGGER.info(
-                "Fishing conditions moved onto nested pools: {} pools changed or created", split.size());
-        data.replaceRules(rules);
-    }
-
-    /**
-     * One rule per location: each location gets a new pick-one fishing pool holding the entries of all its old
-     * rules' pools, with the old rule's conditions on each entry. Weights keep the old odds: with one rule a
-     * pick-one pool keeps its weights and an every-entry pool turns 25% into weight 25; with several rules each
-     * entry's weight is the rule's weight times its share of the rule's pool. The old pools stay as they are.
-     */
-    static Merge merge(List<FishingLootData.Rule> rules, Map<String, LootPoolData.Pool> pools) {
-        Map<String, List<FishingLootData.Rule>> byLocation = new java.util.LinkedHashMap<>();
-        for (FishingLootData.Rule rule : rules) byLocation.computeIfAbsent(rule.biome(), ignored -> new ArrayList<>()).add(rule);
-        List<FishingLootData.Rule> merged = new ArrayList<>();
-        List<LootPoolData.Pool> created = new ArrayList<>();
-        List<String> notes = new ArrayList<>();
-        java.util.Set<String> taken = new java.util.HashSet<>(pools.keySet());
-        for (Map.Entry<String, List<FishingLootData.Rule>> location : byLocation.entrySet()) {
-            List<FishingLootData.Rule> group = location.getValue();
-            boolean single = group.size() == 1;
-            List<LootPoolData.Entry> entries = new ArrayList<>();
-            for (FishingLootData.Rule rule : group) {
-                LootPoolData.Pool pool = pools.get(rule.pool().toString());
-                if (pool == null) {
-                    notes.add(location.getKey() + ": rule " + rule.id() + " pointed to a missing pool " + rule.pool());
-                    continue;
-                }
-                if (pool.mode().equals("all") && pool.entries().size() > 1)
-                    notes.add(location.getKey() + ": " + pool.id() + " gave several drops per catch; now one by weight");
-                long total = pool.entries().stream().mapToLong(LootPoolData.Entry::chance).sum();
-                String liquid = liquid(rule.liquid());
-                if (liquid == null) {
-                    notes.add(location.getKey() + ": liquid " + rule.liquid() + " is not a fishing option; now any");
-                    liquid = LootPoolData.Entry.ANY;
-                }
-                for (LootPoolData.Entry entry : pool.entries()) {
-                    long weight = single ? entry.chance()
-                            : total <= 0 ? 0 : Math.round(rule.weight() * 100.0 * entry.chance() / total);
-                    weight = Math.min(LootPoolService.MAX_WEIGHT, entry.chance() > 0 ? Math.max(1, weight) : 0);
-                    entries.add(entry.withChance((int) weight).when(liquid, rule.time(), rule.weather()));
-                }
-            }
-            if (entries.size() > 128) {
-                notes.add(location.getKey() + ": only the first 128 of " + entries.size() + " entries were kept");
-                entries = new ArrayList<>(entries.subList(0, 128));
-            }
-            Identifier poolId = poolId(location.getKey(), taken);
-            taken.add(poolId.toString());
-            created.add(new LootPoolData.Pool(poolId, poolName(location.getKey()), "one", entries));
-            merged.add(new FishingLootData.Rule(group.getFirst().id(), poolId, location.getKey(), "", "any", "any", 100));
-            if (!single) notes.add(location.getKey() + ": merged " + group.size() + " rules into " + poolId);
-        }
-        return new Merge(merged, created, notes);
-    }
-
-    /** An old rule's liquid as an entry condition; null when it has no equivalent. */
-    private static String liquid(String old) {
-        return switch (old) {
-            case "", "#minecraft:water", "#c:water", "minecraft:water" -> LootPoolData.Entry.ANY;
-            case "minecraft:lava", "minecraft:flowing_lava", "#minecraft:lava" -> "lava";
-            default -> null;
-        };
     }
 
     /**

@@ -36,3 +36,9 @@ jobs:
         with:
           name: Artifacts
           path: CrazyWorldProgression/build/libs/
+      - name: capture test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Test reports
+          path: CrazyWorldProgression/build/reports/tests/

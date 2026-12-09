@@ -67,8 +67,6 @@ public final class MobForgeCommand {
 				.executes(context -> scriptInfo(context.getSource(), StringArgumentType.getString(context, "script")))));
 		script.then(Commands.literal("run").then(Commands.argument("script", StringArgumentType.word()).suggests(MobForgeCommand::suggestScripts)
 				.executes(context -> runScript(context.getSource(), StringArgumentType.getString(context, "script")))));
-		script.then(Commands.literal("convert").then(Commands.argument("script", StringArgumentType.word()).suggests(MobForgeCommand::suggestScripts)
-				.executes(context -> convertScript(context.getSource(), StringArgumentType.getString(context, "script")))));
 		script.then(Commands.literal("purge").then(Commands.argument("script", StringArgumentType.word()).suggests(MobForgeCommand::suggestScripts)
 				.executes(context -> purgeScript(context.getSource(), StringArgumentType.getString(context, "script")))));
 		script.then(Commands.literal("editor").executes(context -> openScriptEditor(context.getSource(), null))
@@ -135,17 +133,6 @@ public final class MobForgeCommand {
 		int spawnSteps = (int) found.get().steps().stream().filter(MobScript.SpawnStep.class::isInstance).count();
 		int active = MobForge.SCRIPT_EXECUTOR.activeRuns(id);
 		source.sendSystemMessage(Component.literal(id + " — " + found.get().steps().size() + " steps, " + spawnSteps + " spawn steps, " + active + " active runs"));
-		return 1;
-	}
-	private static int convertScript(CommandSourceStack source, String id) {
-		if (MobForge.SCRIPTS.get(id).isEmpty()) { source.sendFailure(Component.literal("Unknown MobForge script: " + id)); return 0; }
-		try {
-			MobForge.SCRIPTS.convert(id);
-		} catch (Exception exception) {
-			source.sendFailure(Component.literal("Could not convert " + id + ": " + exception.getMessage()));
-			return 0;
-		}
-		source.sendSuccess(() -> Component.literal("Converted " + id + " to the new script style. The old file is in config/mobforge/scripts/converted."), true);
 		return 1;
 	}
 	private static int runScript(CommandSourceStack source, String id) {

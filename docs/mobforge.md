@@ -1,6 +1,6 @@
 # MobForge
 
-For the current Python-like `.mfs` script format, see the [scripting manual](mobforge-scripting.md). Existing YAML scripts remain readable and convert to `.mfs` when saved through the admin editor.
+For the current Python-like `.mfs` script format, see the [scripting manual](mobforge-scripting.md). Only `.mfs` scripts load; the older YAML and step formats were removed in CWP 0.7.
 
 MobForge is the mob encounter system built into Crazy World Progression for Minecraft 26.2. Install the CWP JAR on the client and server; no separate MobForge JAR is needed. For template-defined mobs, YAML files in `config/mobforge/templates/` are the single source of truth. Open `/cwp admin` → **MobForge** to create and edit mob templates and scripts, spawn registered mobs, run scripts, and inspect content-mod registrations. The in-game script editor is a text editor for the Python-like `.mfs` files; the server validates every save.
 

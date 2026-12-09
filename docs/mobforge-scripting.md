@@ -24,9 +24,9 @@ if var("charge") >= 1:
 
 - `script <id>` starts a file. Empty lines and `#` comments are allowed.
 - Commands use named arguments: `mob_spawn(template="raid_zombie", count=3, location={"x":0,"y":64,"z":0})`.
-- Use four spaces per indentation level. `if <condition>:`, `else:`, and `while <condition>:` define blocks. A block needs at least one command. The text format adds the matching end steps automatically.
+- Indent blocks with tabs (the editor saves tabs) or with spaces, but not both in one file. `if <condition>:`, `elif <condition>:`, `else:`, `while <condition>:` and `for` define blocks. A block needs at least one statement.
 - `while` accepts `max_iterations=<1..100000>` after the condition. The default is 1000. Each completed iteration yields until the next server tick, so live player, mob, portal, and redstone checks can change. An infinite true condition eventually reaches the configured cap and cancels that run.
-- Scripts execute at most 256 operations per tick and wait across ticks. A run's variables, kill counts, watches, and portal counters belong to that run in that instance.
+- Scripts run a bounded number of instructions per tick and continue on the next tick. A run's variables, kill counts, watches, and portal counters belong to that run in that instance.
 - Strings use quotes. Numeric and boolean values use `3`, `2.5`, `true`, or `false`. Positions use `{"x":0,"y":64,"z":0}`. For `variable` and `event`, `value` is a quoted whole number or `"true"`/`"false"`.
 
 ## Conditions
@@ -196,7 +196,7 @@ When every party member is down, or a `wipe()` step runs, the encounter fails: a
 
 Use the **MobForge** or **Pocket → Mob scripts** section in `/cwp admin` to create, edit, and save scripts in the in-game text editor. You can also modify `config/mobforge/scripts/<id>.mfs` and run `/mobforge reload` to load it. Failed files are logged with their filename; the server keeps other valid scripts.
 
-Existing `.yml` and `.yaml` scripts still load. Saving one from the in-game editor converts it to `.mfs` and removes its old YAML file after the new file is written and validated. Keep a copy before editing an existing script by hand. Mob templates and other CWP configuration files still use their own formats.
+Only `.mfs` files in this language load. Since CWP 0.7 the older step format (blocks closed by end steps, YAML scripts) and its converter are gone; rewrite such a script in this language. Mob templates and other CWP configuration files use their own formats.
 
 ## In-game editor
 
@@ -220,4 +220,4 @@ The editor colors the source: commands, conditions, input names, strings, number
 
 ## Renamed steps
 
-Most older scripts still load, but the editor and saved scripts use the new names: `event_box` is now `eventbox`, `wait_until` is now `wait`, `portal_location` is now `portal`, `spawn` and `spawn_mobs` are now `mob_spawn`, and `set_phase` is now `mob_phase`. Replace any `sleep(duration="5s")` with `wait(duration="5s")`; the old `sleep` command no longer loads. `spawn_entity(id=…, at=…, save_as=…)` can no longer be added, but old scripts that use it still run: its `save_as` name works like a `mob_spawn` tag. Both `portal` and `building` use `action="add"` or `action="delete"`. The old `spawn`/`despawn` (building) and `remove`/`clear` (portal) values are still accepted and are converted to `add`/`delete`.
+The editor and saved scripts use these names: `event_box` is now `eventbox`, `wait_until` is now `wait`, `portal_location` is now `portal`, `spawn` and `spawn_mobs` are now `mob_spawn`, and `set_phase` is now `mob_phase`. Replace any `sleep(duration="5s")` with `wait(duration="5s")`; the old `sleep` command no longer loads. `spawn_entity(id=…, at=…, save_as=…)` still runs, but use `mob_spawn` with a tag instead. Both `portal` and `building` use `action="add"` or `action="delete"`. The old `spawn`/`despawn` (building) and `remove`/`clear` (portal) values are still accepted and are converted to `add`/`delete`.

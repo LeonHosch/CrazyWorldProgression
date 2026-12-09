@@ -26,7 +26,7 @@ class MobScriptCodeTest {
         MobScript script = code.decode(source);
         String replaced = code.replaceSteps(source, java.util.Map.of(
                 0, new MobScript.EventBoxStep("gate", new MobScript.Position(1, 64, 0), new MobScript.Position(3, 66, 2)),
-                2, new MobScript.BuildingStep(net.minecraft.resources.Identifier.parse("cwp:wall"), "add",
+                1, new MobScript.BuildingStep(net.minecraft.resources.Identifier.parse("cwp:wall"), "add",
                         new MobScript.Position(5, 65, 5), "replace")));
         String[] lines = replaced.split("\n", -1);
         assertEquals("# arena entrance", lines[1]);
@@ -35,10 +35,8 @@ class MobScriptCodeTest {
         assertEquals(source.split("\n", -1)[3], lines[3]);
         MobScript moved = code.decode(replaced);
         assertEquals(new MobScript.Position(1, 64, 0), ((MobScript.EventBoxStep) moved.steps().get(0)).min());
-        assertEquals("replace", ((MobScript.BuildingStep) moved.steps().get(2)).mode());
+        assertEquals("replace", ((MobScript.BuildingStep) moved.steps().get(1)).mode());
         assertEquals(script.steps().size(), moved.steps().size());
-        assertThrows(IllegalArgumentException.class, () -> code.replaceSteps(source,
-                java.util.Map.of(3, new MobScript.ElseStep())));
     }
 
     @Test void achievementUnlockSupportsPlayerListsAndRoundTrips() {
@@ -49,7 +47,7 @@ class MobScriptCodeTest {
                 """);
         assertEquals(new MobScript.AchievementStep(net.minecraft.resources.Identifier.parse("echelon-core:mysteries/root"),
                 "entered"), script.steps().getFirst());
-        assertEquals(script, code.decode(code.encode(script)));
+        assertEquals(script.steps(), code.decode(code.encode(script)).steps());
     }
 
     @Test void soundLocationIsOptional() {
@@ -61,7 +59,7 @@ class MobScriptCodeTest {
         assertEquals(new MobScript.SoundStep(net.minecraft.resources.Identifier.parse("minecraft:music_disc.pigstep"),
                 null), script.steps().getFirst());
         assertEquals(new MobScript.Position(1, 64, 2), ((MobScript.SoundStep) script.steps().get(1)).location());
-        assertEquals(script, code.decode(code.encode(script)));
+        assertEquals(script.steps(), code.decode(code.encode(script)).steps());
     }
 
     @Test void soundStopStopsOneOrEverySound() {
@@ -73,7 +71,7 @@ class MobScriptCodeTest {
         assertEquals(java.util.List.of(
                 new MobScript.StopSoundStep(net.minecraft.resources.Identifier.parse("minecraft:music_disc.pigstep")),
                 new MobScript.StopSoundStep(null)), script.steps());
-        assertEquals(script, code.decode(code.encode(script)));
+        assertEquals(script.steps(), code.decode(code.encode(script)).steps());
     }
 
     @Test void savedLootPoolSupportsPlayerListVariables() {
@@ -85,7 +83,7 @@ class MobScriptCodeTest {
                 """);
         assertEquals(new MobScript.LootPoolStep(net.minecraft.resources.Identifier.parse("cwp:raid_rewards"),
                 "entrants"), script.steps().getFirst());
-        assertEquals(script, code.decode(code.encode(script)));
+        assertEquals(script.steps(), code.decode(code.encode(script)).steps());
     }
 
     @Test void developmentRaidScriptParsesAndKeepsItsSequence() throws Exception {
@@ -105,7 +103,7 @@ class MobScriptCodeTest {
                 net.minecraft.resources.Identifier.parse("echelon-core:mysteries/raidmaster"), ""), steps.get(end + 2));
         assertTrue(indexOf(steps, MobScript.BuildingStep.class) > end);
         assertInstanceOf(MobScript.PortalLocationStep.class, steps.getLast());
-        assertEquals(script, code.decode(code.encode(script)));
+        assertEquals(script.steps(), code.decode(code.encode(script)).steps());
     }
 
     @Test void nestedChecksAndCommandsRoundTrip() {
@@ -124,9 +122,9 @@ class MobScriptCodeTest {
                 """;
         MobScript parsed = code.decode(source);
         assertEquals("raid_example", parsed.id());
-        assertEquals(11, parsed.steps().size());
-        assertEquals(parsed, code.decode(code.encode(parsed)));
-        assertInstanceOf(MobScript.LoopStep.class, parsed.steps().get(2));
+        assertTrue(parsed.usesLanguage());
+        // The commands written out in full; if and while are run by the script itself.
+        assertEquals(6, parsed.steps().size());
         assertInstanceOf(MobScript.FinishInstanceStep.class, parsed.steps().getLast());
     }
 
@@ -136,7 +134,6 @@ class MobScriptCodeTest {
 		assertThrows(IllegalArgumentException.class, () -> code.decode("script mixed\nwait(duration=\"1s\", condition=\"true\")\n"));
         assertThrows(IllegalArgumentException.class, () -> code.decode("script test\nif kills(\"add\") > 1:\n"));
         assertThrows(IllegalArgumentException.class, () -> code.decode("script test\nelse:\n    wait(duration=\"1s\")\n"));
-        // A plain while (no max_iterations) is a Python-style loop now.
         assertTrue(code.decode("script test\nwhile var(\"x\") < 1:\n  wait(duration=\"1s\")\n").usesLanguage());
     }
 
@@ -149,13 +146,12 @@ class MobScriptCodeTest {
                 else:
                     wait(duration="2t")
                 """);
-        assertEquals(script, code.decode(code.encode(script)));
+        assertEquals(2, script.steps().size());
         assertThrows(IllegalArgumentException.class, () -> ScriptCondition.validate("unknown('x')"));
     }
 
-    @Test void legacyYamlConvertsWithoutLosingStepFields() {
-        MobScriptYaml yaml = new MobScriptYaml();
-        MobScript original = yaml.decode("""
+    @Test void commandsSurviveTextRoundTripWithAllFields() {
+        MobScript original = StepsYaml.decode("""
                 id: legacy
                 steps:
                   - spawn:
@@ -166,12 +162,11 @@ class MobScriptCodeTest {
                       ai: {mode: target_player, combat: true, player: Alice, range: 32, aggressive: true}
                   - wait_until: {condition: '${kills.raid_add >= 6}', timeout: 5m}
                 """);
-        assertEquals(original, code.decode(code.encode(original)));
+        assertEquals(original.steps(), code.decode(code.encode(original)).steps());
     }
 
     @Test void everySupportedStepSurvivesTextRoundTrip() {
-        MobScriptYaml yaml = new MobScriptYaml();
-        MobScript all = yaml.decode("""
+        MobScript all = StepsYaml.decode("""
                 id: all_steps
                 steps:
                   - spawn: {template: raid_zombie, location: {x: 1, y: 64, z: 2}, offset: {x: 1, y: 0, z: 1}, count: 2}
@@ -188,18 +183,11 @@ class MobScriptCodeTest {
                   - event: {condition: '${kills.raid_add}', variable: charge, operation: increment, value: '1'}
                   - event_box: {name: plate, min: {x: 0, y: 64, z: 0}, max: {x: 2, y: 66, z: 2}}
                   - redstone_sensor: {name: switch, position: {x: 3, y: 64, z: 3}}
-                  - if: '${box.plate >= 2}'
                   - wait: {duration: 1t}
-                  - else: true
-                  - wait: {duration: 2t}
-                  - end_if: true
-                  - loop: {condition: '${kills.raid_add < 6}', max_iterations: 100}
-                  - wait: {duration: 1t}
-                  - end_loop: true
                   - portal_location: {portal: 'cwp:gate', action: add, location: main, position: {x: 3, y: 64, z: 4}}
                   - finish_instance: true
                 """);
-        assertEquals(all, code.decode(code.encode(all)));
+        assertEquals(all.steps(), code.decode(code.encode(all)).steps());
     }
 
     @Test void encounterBuildingMobAndEffectStepsRoundTrip() {
@@ -220,7 +208,7 @@ class MobScriptCodeTest {
                 building(build_id="cwp:wall", action="despawn", location={"x":3,"y":64,"z":4})
                 encounter_end()
                 """);
-        assertEquals(script, code.decode(code.encode(script)));
+        assertEquals(script.steps(), code.decode(code.encode(script)).steps());
         assertInstanceOf(MobScript.EventBoxStep.class, script.steps().get(2));
         assertEquals("mobs", ((MobScript.EventBoxStep) script.steps().get(2)).mode());
         assertEquals("entered", ((MobScript.EventBoxStep) script.steps().get(3)).playerVariable());
@@ -248,7 +236,7 @@ class MobScriptCodeTest {
                 building(build_id="cwp:bridge", action="spawn", location={"x":5,"y":64,"z":5})
                 building(build_id="cwp:bridge", action="despawn", location={"x":5,"y":64,"z":5})
                 """);
-        assertEquals(current, legacy);
+        assertEquals(current.steps(), legacy.steps());
         var deleteAll = (MobScript.PortalLocationStep) current.steps().get(4);
         assertTrue(deleteAll.deletesAll());
         assertFalse(((MobScript.PortalLocationStep) current.steps().get(3)).deletesAll());
@@ -257,7 +245,7 @@ class MobScriptCodeTest {
         assertTrue(written.contains("eventbox(") && written.contains("wait(") && written.contains("portal("), written);
         assertFalse(written.contains("event_box") || written.contains("wait_until") || written.contains("portal_location")
                 || written.contains("spawn") || written.contains("remove") || written.contains("clear"), written);
-        assertEquals(current, code.decode(written));
+        assertEquals(current.steps(), code.decode(written).steps());
     }
 
     private static int indexOf(java.util.List<MobScript.Step> steps, Class<?> type) {

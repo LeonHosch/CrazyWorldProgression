@@ -16,7 +16,7 @@ import java.util.Set;
 /**
  * The game functions Python-style scripts can call: every MobForge command (mob_spawn, wait, message, ...), the
  * checks known from conditions (kills, dead, players_in, ...) and log. Also checks a program on load: unknown
- * function names and commands whose inputs are all written out are reported with their line, as the older format did.
+ * function names and commands whose inputs are all written out are reported with their line.
  */
 public final class ScriptCommands {
 	/** MobForge commands, including older names that still load. */

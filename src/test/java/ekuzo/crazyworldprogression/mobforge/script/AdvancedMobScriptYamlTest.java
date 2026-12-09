@@ -35,15 +35,15 @@ class AdvancedMobScriptYamlTest {
                       event: example:guardian_enraged
                 """;
         MobScriptYaml codec = new MobScriptYaml();
-        MobScript script = codec.decode(yaml);
+        MobScript script = StepsYaml.decode(yaml);
         assertEquals(6, script.steps().size());
-        assertEquals(script, codec.decode(codec.encode(script)));
+        assertEquals(script, StepsYaml.decode(codec.encode(script)));
     }
 
     @Test void rejectsUnsupportedExpressionsAndUnnamespacedMobIds() {
         assertThrows(IllegalArgumentException.class, () -> ScriptCondition.validate("${guardian.class.forName('x')}"));
         assertThrows(IllegalArgumentException.class, () -> ScriptCondition.validate("${guardian.health_percent <= 5}"));
-        assertThrows(IllegalArgumentException.class, () -> new MobScriptYaml().decode("""
+        assertThrows(IllegalArgumentException.class, () -> StepsYaml.decode("""
                 id: bad
                 steps:
                   - spawn_entity: {id: guardian, at: origin, save_as: guardian}

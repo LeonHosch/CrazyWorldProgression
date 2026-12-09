@@ -46,17 +46,14 @@ final class AdminScriptEditor {
         if (!scriptId.equals(NEW_SCRIPT))
             actions.add(new AdminPanelRegistry.AdminAction("script.delete", "Delete script", true));
         actions.add(AdminPanelRegistry.AdminAction.wide("script.save", "Save script", false));
-        if (MobForge.SCRIPTS.get(scriptId).filter(script -> !script.usesLanguage()).isPresent())
-            actions.add(new AdminPanelRegistry.AdminAction("script.convert", "Convert to new style", false));
         actions.add(AdminPanelRegistry.AdminAction.navigate("Back", backPage));
         List<AdminPanelRegistry.AdminEntry> rows = List.of(
                 row("Script", "Source code", "Tab completes commands and their inputs; an unmatched Tab indents. "
-                                + "New-style scripts are saved with tabs.",
+                                + "Scripts are saved with tabs.",
                         List.of(new AdminPanelRegistry.AdminField("script_source", "Source", "", source,
                                 MAX_SOURCE_LENGTH, valueLists(player.level().getServer()))), List.of()),
-                row("Actions", "Save", "The server validates every step before saving. Change the ID in the first "
-                        + "line to save a copy. Convert rewrites the saved file in the new style (tabs, elif, "
-                        + "functions) and keeps the old file in scripts/converted.", List.of(), actions));
+                row("Actions", "Save", "The server validates every command before saving. Change the ID in the first "
+                        + "line to save a copy.", List.of(), actions));
         return new AdminPanelRegistry.AdminPage(pageId, scriptId.equals(NEW_SCRIPT) ? "New MobForge script"
                 : "Edit MobForge script", subtitle, tabs, rows, AdminPanelRegistry.PageLayout.CODE);
     }
@@ -75,25 +72,14 @@ final class AdminScriptEditor {
                 throw new IllegalArgumentException("Script ID already exists: " + script.id());
             if (pocketId != null) PocketEditorService.ensureEditor(player.level().getServer(), pocketId);
             String saved = source;
-            if (script.usesLanguage()) {
-                String tabbed = ekuzo.crazyworldprogression.mobforge.script.ScriptEditorText.spacesToTabs(source);
-                try { if (!tabbed.equals(source) && CODE.decode(tabbed).usesLanguage()) saved = tabbed; }
-                catch (IllegalArgumentException keepSpaces) { /* save as written */ }
-            }
+            String tabbed = ekuzo.crazyworldprogression.mobforge.script.ScriptEditorText.spacesToTabs(source);
+            try { if (!tabbed.equals(source)) { CODE.decode(tabbed); saved = tabbed; } }
+            catch (IllegalArgumentException keepSpaces) { /* save as written */ }
             try { MobForge.SCRIPTS.saveSource(saved); }
             catch (IOException exception) { throw new IllegalStateException("Could not save script: " + exception.getMessage(), exception); }
             if (pocketId != null) PocketEditorService.attachScript(player.level().getServer(), pocketId, script.id());
             return AdminPanelRegistry.ActionResult.success((copy ? "Saved a copy as MobForge script "
                     : "Saved MobForge script ") + script.id(), backPage);
-        }
-        if (actionId.equals("script.convert")) {
-            if (scriptId.equals(NEW_SCRIPT) || MobForge.SCRIPTS.get(scriptId).isEmpty())
-                throw new IllegalArgumentException("Save the script before converting it");
-            if (pocketId != null) PocketEditorService.ensureEditor(player.level().getServer(), pocketId);
-            try { MobForge.SCRIPTS.convert(scriptId); }
-            catch (IOException exception) { throw new IllegalStateException("Could not convert script: " + exception.getMessage(), exception); }
-            return AdminPanelRegistry.ActionResult.success("Converted " + scriptId
-                    + " to the new style (unsaved edits were not included); the old file is in scripts/converted", pageId);
         }
         if (actionId.equals("script.delete")) {
             if (scriptId.equals(NEW_SCRIPT) || MobForge.SCRIPTS.get(scriptId).isEmpty())

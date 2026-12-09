@@ -30,13 +30,13 @@ class MobSpawnTagTest {
                 spawn_mobs(mob_id="minecraft:zombie", location={"x":1,"y":64,"z":1}, tag="boss")
                 set_phase(mob="boss", phase="enraged")
                 """);
-        assertEquals(current, legacy);
+        assertEquals(current.steps(), legacy.steps());
         assertEquals("adds", ((MobScript.SpawnStep) current.steps().get(0)).tag());
         assertEquals("boss", ((MobScript.SpawnMobsStep) current.steps().get(1)).tag());
         String written = code.encode(legacy);
         assertTrue(written.contains("mob_spawn(") && written.contains("mob_phase("), written);
         assertFalse(written.contains("spawn_mobs") || written.contains("set_phase") || written.contains("\nspawn("), written);
-        assertEquals(current, code.decode(written));
+        assertEquals(current.steps(), code.decode(written).steps());
     }
 
     @Test void mobSpawnNeedsExactlyOneOfTemplateOrMobId() {

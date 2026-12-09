@@ -12,10 +12,16 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PocketScriptTranslationTest {
+	/** Every command moved as it is when it runs. */
+	private static MobScript translate(MobScript script, BlockPos delta) {
+		return new MobScript(script.id(), script.steps().stream()
+				.map(step -> PocketEditorService.translate(step, delta)).toList());
+	}
+
 	@Test void movesFinishInstanceSpawnIntoTheInstance() {
 		MobScript script = new MobScript("finale", List.of(
 				new MobScript.FinishInstanceStep(new MobScript.Position(10, 64, 12))));
-		MobScript moved = PocketEditorService.translate(script, new BlockPos(100, 4, -10));
+		MobScript moved = translate(script, new BlockPos(100, 4, -10));
 		assertEquals(new MobScript.Position(110, 68, 2),
 				((MobScript.FinishInstanceStep) moved.steps().getFirst()).spawn());
 	}
@@ -26,7 +32,7 @@ class PocketScriptTranslationTest {
         MobScript.SpawnStep spawn = new MobScript.SpawnStep("guard",
                 new MobScript.Position(10, 65, 11), MobScript.Offset.NONE, 2, ai);
         MobScript.WaitDurationStep wait = new MobScript.WaitDurationStep(20);
-        MobScript result = PocketEditorService.translate(new MobScript("wave", List.of(spawn, wait)),
+        MobScript result = translate(new MobScript("wave", List.of(spawn, wait)),
                 new BlockPos(-8, 4, 6));
 
         MobScript.SpawnStep moved = (MobScript.SpawnStep) result.steps().getFirst();
@@ -43,7 +49,7 @@ class PocketScriptTranslationTest {
                 new MobScript.RedstoneStep("switch", new MobScript.Position(12, 65, 12)),
                 new MobScript.PortalLocationStep(Identifier.parse("cwp:gate"), "add", "arena",
                         new MobScript.Position(13, 65, 13))));
-        MobScript moved = PocketEditorService.translate(script, new BlockPos(100, 4, -10));
+        MobScript moved = translate(script, new BlockPos(100, 4, -10));
         assertEquals(new MobScript.Position(110, 68, 0),
                 ((MobScript.EventBoxStep) moved.steps().getFirst()).min());
         assertEquals("entered", ((MobScript.EventBoxStep) moved.steps().getFirst()).playerVariable());
@@ -56,16 +62,15 @@ class PocketScriptTranslationTest {
 
     @Test void movesDirectPowerChecksBuildingsAndEffectsIntoTheInstance() {
         MobScript script = new MobScript("arena", List.of(
-                new MobScript.IfStep("powered(10, 64, 12) and kills('minecraft:zombie') >= 2"),
+                new MobScript.WaitUntilStep("powered(10, 64, 12) and kills('minecraft:zombie') >= 2", 20),
                 new MobScript.BuildingStep(Identifier.parse("cwp:wall"), "spawn",
                         new MobScript.Position(11, 64, 13)),
                 new MobScript.ExplosionStep(new MobScript.Position(12, 65, 14), 2),
                 new MobScript.SoundStep(Identifier.parse("minecraft:block.note_block.pling"),
-                        new MobScript.Position(13, 66, 15)),
-                new MobScript.EndIfStep()));
-        MobScript moved = PocketEditorService.translate(script, new BlockPos(100, 4, -10));
+                        new MobScript.Position(13, 66, 15))));
+        MobScript moved = translate(script, new BlockPos(100, 4, -10));
         assertEquals("powered(110, 68, 2) and kills('minecraft:zombie') >= 2",
-                ((MobScript.IfStep) moved.steps().getFirst()).condition());
+                ((MobScript.WaitUntilStep) moved.steps().getFirst()).condition());
         assertEquals(new MobScript.Position(111, 68, 3),
                 ((MobScript.BuildingStep) moved.steps().get(1)).location());
         assertEquals(new MobScript.Position(112, 69, 4),

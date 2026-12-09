@@ -111,27 +111,24 @@ public final class MobScriptExecutor {
 		java.util.Objects.requireNonNull(script, "script");
 		java.util.Objects.requireNonNull(level, "script world");
 		java.util.Objects.requireNonNull(anchors, "script anchors");
+		if (!script.usesLanguage()) throw new IllegalArgumentException("Script " + script.id() + " has no program");
 		UUID id = UUID.randomUUID();
 		ActiveRun created = new ActiveRun(id, script, level, Map.copyOf(anchors), encounterId, pocketInstanceId,
 				groundSpawns, delta == null ? BlockPos.ZERO : delta, variables, playerVariables);
 		int resume = Math.max(0, Math.min(resumeEncounters, encounterCount(script)));
 		if (resume > 0) {
 			// Jump straight past the checkpoint's encounter_end; its spawn becomes the starting point.
-			created.step = resumeStepIndex(script, resume);
 			created.encountersCompleted = resume;
 			created.suppressRewards = true;
-			created.resumeFrom = (MobScript.EncounterEndStep) script.steps().get(created.step - 1);
-		}
-		if (script.usesLanguage()) {
 			// Written-out commands keep the positions they were written with; the checkpoint's spawn moves too.
-			if (created.resumeFrom != null) created.resumeFrom = (MobScript.EncounterEndStep)
-					ekuzo.crazyworldprogression.portals.PocketEditorService.translate(created.resumeFrom, script.offset());
-			ScriptInstance instance = new ScriptInstance(script.program(), name -> vmNative(created, name));
-			instance.output(text -> MobForge.LOGGER.info("[script {}] {}", script.id(), text));
-			// Raid checkpoints: how many encounters are already done; the script skips them with if checkpoint < n.
-			instance.globals().put("checkpoint", (long) resume);
-			created.vm = instance.start().host(created);
+			created.resumeFrom = (MobScript.EncounterEndStep) ekuzo.crazyworldprogression.portals.PocketEditorService
+					.translate(script.steps().get(resumeStepIndex(script, resume) - 1), script.offset());
 		}
+		ScriptInstance instance = new ScriptInstance(script.program(), name -> vmNative(created, name));
+		instance.output(text -> MobForge.LOGGER.info("[script {}] {}", script.id(), text));
+		// Raid checkpoints: how many encounters are already done; the script skips them with if checkpoint < n.
+		instance.globals().put("checkpoint", (long) resume);
+		created.vm = instance.start().host(created);
 		(ticking ? pending : active).put(id, created);
 		MobForge.LOGGER.info("Started MobForge script {} (run {}).", script.id(), id);
 		return id;
@@ -143,7 +140,6 @@ public final class MobScriptExecutor {
 	 * answers for them and the function gets their name when it takes an input.
 	 */
 	public UUID callFunction(MobScript script, ServerLevel level, String function, ServerPlayer speaker) {
-		if (!script.usesLanguage()) throw new IllegalArgumentException("Script " + script.id() + " is not a Python-style script");
 		Map<String, Vec3> anchors = speaker == null ? Map.of() : Map.of("origin", speaker.position());
 		UUID id = start(script, level, anchors, null, null, false, 0, BlockPos.ZERO, null, null);
 		ActiveRun run = (ticking ? pending : active).get(id);
@@ -318,7 +314,7 @@ public final class MobScriptExecutor {
 				}
 			} catch (RuntimeException exception) {
 				iterator.remove();
-				MobForge.LOGGER.warn("Canceled MobForge script {} (run {}) in {} at step {}: {}", run.script.id(), run.id, run.level.dimension().identifier(), run.step, exception.getMessage(), exception);
+				MobForge.LOGGER.warn("Canceled MobForge script {} (run {}) in {}: {}", run.script.id(), run.id, run.level.dimension().identifier(), exception.getMessage(), exception);
 				ScriptSignals.failed(run.id, run.script.id(), run.level, exception.getMessage());
 			}
 		}
@@ -441,45 +437,7 @@ public final class MobScriptExecutor {
 				return false;
 			run.awaiting = null;
 		}
-		if (run.vm != null) return advanceVm(run, context);
-		int operations = 0;
-		while (run.step < run.script.steps().size()) {
-			if (++operations > 256) return false;
-			if (canceled.contains(run.id)) return true;
-			MobScript.Step step = run.script.steps().get(run.step);
-			if (run.suppressRewards && rewardStep(step)) {
-				run.step++;
-				continue;
-			}
-			if (step instanceof MobScript.IfStep test) {
-				run.step = ScriptCondition.evaluate(test.condition(), run.handles, context)
-						? run.step + 1 : run.flow.falseJump.get(run.step);
-			} else if (step instanceof MobScript.ElseStep) {
-				run.step = run.flow.endJump.get(run.step);
-			} else if (step instanceof MobScript.EndIfStep) {
-				run.step++;
-			} else if (step instanceof MobScript.LoopStep loop) {
-				if (!ScriptCondition.evaluate(loop.condition(), run.handles, context)) {
-					run.loopCounts.remove(run.step);
-					run.step = run.flow.falseJump.get(run.step);
-				} else {
-					int count = run.loopCounts.merge(run.step, 1, Integer::sum);
-					if (count > loop.maxIterations()) throw new IllegalStateException("Loop exceeded max iterations at step " + (run.step + 1));
-					run.step++;
-				}
-			} else if (step instanceof MobScript.EndLoopStep) {
-				run.step = run.flow.loopBack.get(run.step);
-				run.wakeTick = clock + 1;
-				return false;
-			} else {
-				int index = run.step;
-				Outcome outcome = perform(run, step, context, index);
-				if (outcome == Outcome.RETRY) return false;
-				run.step = index + 1;
-				if (outcome == Outcome.PAUSE) return false;
-			}
-		}
-		return run.watches.isEmpty();
+		return advanceVm(run, context);
 	}
 
 	// ---- Python-style scripts (script/lang VM) ----
@@ -1659,7 +1617,6 @@ public final class MobScriptExecutor {
 		private final UUID pocketInstanceId;
 		private final boolean groundSpawns;
 		private final Map<String, ScriptEntityHandle> handles = new HashMap<>();
-		private final MobScriptFlow flow;
 		/** Shared with the runs this run started with run_script (and with the run that started this one). */
 		private final Map<String, Long> variables;
 		private final Map<String, Set<UUID>> playerVariables;
@@ -1677,7 +1634,6 @@ public final class MobScriptExecutor {
 		private final Map<String, BlockPos> redstone = new HashMap<>();
 		private final Map<String, Long> kills = new HashMap<>();
 		private final Map<Identifier, Long> portalUses = new HashMap<>();
-		private final Map<Integer, Integer> loopCounts = new HashMap<>();
 		private final Map<Integer, Watch> watches = new HashMap<>();
 		private final Map<String, MobScript.AreaStep> areas = new LinkedHashMap<>();
 		/** Per area: players on its list who are outside, and the tick they left. */
@@ -1691,7 +1647,6 @@ public final class MobScriptExecutor {
 		/** Per stack ID, the effect that shows the stacks (to take it off again). */
 		private final Map<String, Identifier> stackEffects = new HashMap<>();
 		private long startClock = -1;
-		private int step;
 		private MobScript.EncounterEndStep resumeFrom;
 		private int encountersCompleted;
 		private boolean suppressRewards;
@@ -1713,7 +1668,6 @@ public final class MobScriptExecutor {
 			this.pocketInstanceId = pocketInstanceId; this.groundSpawns = groundSpawns; this.delta = delta;
 			this.variables = variables == null ? new HashMap<>() : variables;
 			this.playerVariables = playerVariables == null ? new HashMap<>() : playerVariables;
-			this.flow = MobScriptFlow.compile(script.steps());
 		}
 		private ScriptCondition.Context context(long clock, java.util.function.Predicate<String> running) {
 			if (startClock < 0) startClock = clock;

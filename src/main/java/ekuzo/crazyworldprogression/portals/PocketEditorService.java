@@ -490,12 +490,12 @@ public final class PocketEditorService {
         }
     }
 
-    /** The script with every position moved by {@code delta} (pocket instances, scripts placed in the world). */
+    /**
+     * The script moved by {@code delta} (pocket instances, scripts placed in the world); its commands move their
+     * positions when they run (see MobScriptExecutor).
+     */
     public static MobScript translate(MobScript script, BlockPos delta) {
-        // Python-style scripts move their positions when a command runs (see MobScriptExecutor).
-        if (script.usesLanguage()) return script.moved(delta);
-        List<MobScript.Step> steps = script.steps().stream().map(step -> translate(step, delta)).toList();
-        return new MobScript(script.id(), steps);
+        return script.moved(delta);
     }
 
     /** One step moved by {@code delta}; steps without positions are returned as they are. */
@@ -508,10 +508,6 @@ public final class PocketEditorService {
                 return (MobScript.Step) new MobScript.MobHideStep(hide.tag(), hide.hidden(), shifted(hide.location(), delta));
             if (step instanceof MobScript.RedstoneStep sensor) return (MobScript.Step) new MobScript.RedstoneStep(
                     sensor.name(), shifted(sensor.position(), delta));
-            if (step instanceof MobScript.IfStep test) return (MobScript.Step) new MobScript.IfStep(
-                    shiftPowerChecks(test.condition(), delta));
-            if (step instanceof MobScript.LoopStep loop) return (MobScript.Step) new MobScript.LoopStep(
-                    shiftPowerChecks(loop.condition(), delta), loop.maxIterations());
             if (step instanceof MobScript.WaitUntilStep wait) return (MobScript.Step) new MobScript.WaitUntilStep(
                     shiftPowerChecks(wait.condition(), delta), wait.timeoutTicks());
             if (step instanceof MobScript.EventStep event) return (MobScript.Step) new MobScript.EventStep(

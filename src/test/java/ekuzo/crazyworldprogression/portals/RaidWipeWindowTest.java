@@ -31,6 +31,6 @@ class RaidWipeWindowTest {
         assertInstanceOf(MobScript.WipeStep.class, script.steps().get(2));
         String written = code.encode(script);
         assertTrue(written.contains("wipe()"), written);
-        assertEquals(script, code.decode(written));
+        assertEquals(script.steps(), code.decode(written).steps());
     }
 }

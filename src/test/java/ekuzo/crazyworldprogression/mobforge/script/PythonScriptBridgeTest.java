@@ -36,9 +36,9 @@ class PythonScriptBridgeTest {
 		assertEquals(List.of(new MobScript.WaitDurationStep(40)), script.steps());
 	}
 
-	@Test void oldStepScriptsStayOnTheStepExecutor() {
+	@Test void plainCommandScriptsRunOnTheScriptVm() {
 		MobScript script = code.decode("script x\nwait(duration=\"1s\")\n");
-		assertFalse(script.usesLanguage());
+		assertTrue(script.usesLanguage());
 		assertEquals(1, script.steps().size());
 	}
 

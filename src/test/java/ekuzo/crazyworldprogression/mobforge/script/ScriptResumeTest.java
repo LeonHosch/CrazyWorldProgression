@@ -30,7 +30,7 @@ class ScriptResumeTest {
         String written = code.encode(script);
         assertTrue(written.contains("encounter_end(spawn="), written);
         assertTrue(written.contains("encounter_end()"), written);
-        assertEquals(script, code.decode(written));
+        assertEquals(script.steps(), code.decode(written).steps());
     }
 
     @Test void aCheckpointJumpsRightPastItsEncounterEnd() {

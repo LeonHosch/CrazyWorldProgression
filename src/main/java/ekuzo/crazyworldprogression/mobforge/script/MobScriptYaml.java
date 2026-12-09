@@ -4,9 +4,6 @@ import ekuzo.crazyworldprogression.mobforge.template.MobTemplate;
 import net.minecraft.resources.Identifier;
 import org.snakeyaml.engine.v2.api.Dump;
 import org.snakeyaml.engine.v2.api.DumpSettings;
-
-import org.snakeyaml.engine.v2.api.Load;
-import org.snakeyaml.engine.v2.api.LoadSettings;
 import org.snakeyaml.engine.v2.common.FlowStyle;
 
 import java.util.ArrayList;
@@ -16,21 +13,13 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/**
+ * Reads one script command from its name and inputs (as the Python-style scripts call them) and writes commands back
+ * as name/input maps, which {@link MobScriptCode#encode} turns into source lines.
+ */
 public final class MobScriptYaml {
 	private static final Pattern DURATION = Pattern.compile("([0-9]+(?:\\.[0-9]+)?)\\s*(ms|t|ticks?|s|sec(?:onds?)?|m|min(?:utes?)?)?", Pattern.CASE_INSENSITIVE);
-	private final Load loader = new Load(LoadSettings.builder().setLabel("MobForge script").setCodePointLimit(1_000_000).build());
 	private final Dump dumper = new Dump(DumpSettings.builder().setDefaultFlowStyle(FlowStyle.BLOCK).setIndent(2).build());
-
-	public MobScript decode(String yaml) {
-		Map<String, Object> root = map(loader.loadFromString(yaml), "root");
-		String id = string(root.get("id"), "id");
-		Object rawSteps = root.get("steps");
-		if (!(rawSteps instanceof List<?> steps)) throw new IllegalArgumentException("steps must be a list");
-		List<MobScript.Step> decoded = new ArrayList<>();
-		for (int i = 0; i < steps.size(); i++) decoded.add(step(steps.get(i), "steps[" + i + "]"));
-		MobScriptFlow.compile(decoded);
-		return new MobScript(id, decoded);
-	}
 
 	/** Command names that take no inputs and are written as {@code name()}. */
 	static final java.util.Set<String> BARE_COMMANDS = java.util.Set.of("finish_instance", "encounter_start", "encounter_end", "wipe");
@@ -41,11 +30,7 @@ public final class MobScriptYaml {
 	 */
 	public MobScript.Step command(String name, Map<String, Object> inputs) {
 		Object body = inputs.isEmpty() && BARE_COMMANDS.contains(name) ? (Object) true : inputs;
-		MobScript.Step step = step(Map.of(name, body), name);
-		if (step instanceof MobScript.IfStep || step instanceof MobScript.ElseStep || step instanceof MobScript.EndIfStep
-				|| step instanceof MobScript.LoopStep || step instanceof MobScript.EndLoopStep)
-			throw new IllegalArgumentException(name + " is not a command; use if and while");
-		return step;
+		return step(Map.of(name, body), name);
 	}
 
 	private MobScript.Step step(Object value, String field) {
@@ -72,11 +57,6 @@ public final class MobScriptYaml {
 		if (step.containsKey("mob_hide")) return mobHide(map(step.get("mob_hide"), field + ".mob_hide"), field);
 		if (step.containsKey("event_box")) return eventBox(map(step.get("event_box"), field + ".event_box"), field);
 		if (step.containsKey("redstone_sensor")) return redstone(map(step.get("redstone_sensor"), field + ".redstone_sensor"), field);
-		if (step.containsKey("if")) return new MobScript.IfStep(condition(step.get("if"), field + ".if"));
-		if (step.containsKey("else")) return new MobScript.ElseStep();
-		if (step.containsKey("end_if")) return new MobScript.EndIfStep();
-		if (step.containsKey("loop")) return loop(map(step.get("loop"), field + ".loop"), field);
-		if (step.containsKey("end_loop")) return new MobScript.EndLoopStep();
 		if (step.containsKey("portal")) return portalLocation(map(step.get("portal"), field + ".portal"), field);
 		if (step.containsKey("portal_location")) return portalLocation(map(step.get("portal_location"), field + ".portal_location"), field);
 		if (step.containsKey("building")) return building(map(step.get("building"), field + ".building"), field);
@@ -106,62 +86,7 @@ public final class MobScriptYaml {
 		if (step.size() == 1 && step.containsKey("shuffle")) return shuffle(map(step.get("shuffle"), field + ".shuffle"), field + ".shuffle");
 		if (step.size() == 1 && step.containsKey("sequence")) return sequence(map(step.get("sequence"), field + ".sequence"), field + ".sequence");
 		if (step.size() == 1 && step.containsKey("stop_script")) return stopScript(map(step.get("stop_script"), field + ".stop_script"), field + ".stop_script");
-		if (!step.containsKey("type") && step.size() == 1)
-			throw new IllegalArgumentException(field + ": unknown command " + step.keySet().iterator().next());
-		String type = string(step.get("type"), field + ".type");
-		return switch (type) {
-			case "mob_spawn" -> mobSpawn(step, field);
-			case "spawn" -> spawn(step, field);
-			case "spawn_mobs" -> spawnMobs(step, field);
-			case "spawn_entity" -> spawnEntity(step, field);
-			case "wait", "wait_until" -> waitUntil(step, field);
-			case "mob_cast" -> cast(step, field);
-			case "mob_phase", "set_phase" -> setPhase(step, field);
-			case "trigger" -> trigger(step, field);
-			case "reward_currency" -> rewardCurrency(step, field);
-			case "reward_item" -> rewardItem(step, field);
-			case "reward_loot" -> rewardLoot(step, field);
-			case "loot" -> loot(step, field);
-			case "skill_xp" -> skillXp(step, field);
-			case "achievement" -> achievement(step, field);
-			case "variable" -> variable(step, field);
-			case "event" -> event(step, field);
-			case "eventbox", "event_box" -> eventBox(step, field);
-			case "redstone_sensor" -> redstone(step, field);
-			case "if" -> new MobScript.IfStep(condition(step.get("condition"), field + ".condition"));
-			case "else" -> new MobScript.ElseStep();
-			case "end_if" -> new MobScript.EndIfStep();
-			case "loop" -> loop(step, field);
-			case "end_loop" -> new MobScript.EndLoopStep();
-			case "portal", "portal_location" -> portalLocation(step, field);
-			case "building" -> building(step, field);
-			case "particles" -> particles(step, field);
-			case "explosion" -> explosion(step, field);
-			case "distances" -> distances(step, field);
-			case "sound" -> sound(step, field);
-			case "sound_stop" -> soundStop(step, field);
-			case "effect" -> effect(step, field);
-			case "finish_instance" -> finishInstance(step, field);
-			case "encounter_start" -> encounterStart(step, field);
-			case "wipe" -> new MobScript.WipeStep();
-			case "encounter_end" -> encounterEnd(step, field);
-			case "area" -> area(step, field);
-			case "replace_blocks" -> replaceBlocks(step, field);
-			case "aura" -> aura(step, field);
-			case "message" -> message(step, field);
-			case "mob_despawn" -> new MobScript.DespawnStep(name(step.get("mob"), field + ".mob"));
-			case "players" -> players(step, field);
-			case "teleport" -> teleport(step, field);
-			case "set_block" -> setBlock(step, field);
-			case "kill" -> kill(step, field);
-			case "boat" -> boat(step, field);
-			case "run_script" -> runScript(step, field);
-			case "stop_script" -> stopScript(step, field);
-			case "shuffle" -> shuffle(step, field);
-			case "revive_point" -> revivePoint(step, field);
-			case "sequence" -> sequence(step, field);
-			default -> throw new IllegalArgumentException(field + ".type is unknown: " + type);
-		};
+		throw new IllegalArgumentException(field + ": unknown command " + (step.size() == 1 ? step.keySet().iterator().next() : step.keySet()));
 	}
 	private static String condition(Object value, String field) {
 		String expression = string(value, field);
@@ -352,10 +277,6 @@ public final class MobScriptYaml {
 		String name = string(value.get("name"), field + ".name");
 		if (!name.matches("[a-z][a-z0-9_]*")) throw new IllegalArgumentException("Invalid redstone sensor name");
 		return new MobScript.RedstoneStep(name, position(map(value.get("position"), field + ".position"), field + ".position"));
-	}
-	private MobScript.Step loop(Map<String, Object> value, String field) {
-		int limit = integer(value.getOrDefault("max_iterations", 1000), field + ".max_iterations");
-		return new MobScript.LoopStep(condition(value.get("condition"), field + ".condition"), limit);
 	}
 	private MobScript.Step portalLocation(Map<String, Object> value, String field) {
 		String action = string(value.get("action"), field + ".action");
@@ -771,11 +692,6 @@ public final class MobScriptYaml {
 				steps.add(Map.of("mob_hide", body));
 			}
 			else if (step instanceof MobScript.RedstoneStep sensor) steps.add(Map.of("redstone_sensor", Map.of("name", sensor.name(), "position", position(sensor.position().x(), sensor.position().y(), sensor.position().z()))));
-			else if (step instanceof MobScript.IfStep test) steps.add(Map.of("if", test.condition()));
-			else if (step instanceof MobScript.ElseStep) steps.add(Map.of("else", true));
-			else if (step instanceof MobScript.EndIfStep) steps.add(Map.of("end_if", true));
-			else if (step instanceof MobScript.LoopStep loop) steps.add(Map.of("loop", Map.of("condition", loop.condition(), "max_iterations", loop.maxIterations())));
-			else if (step instanceof MobScript.EndLoopStep) steps.add(Map.of("end_loop", true));
 			else if (step instanceof MobScript.PortalLocationStep portal) {
 				Map<String, Object> body = new LinkedHashMap<>();
 				body.put("portal", portal.portalId().toString()); body.put("action", portal.action());

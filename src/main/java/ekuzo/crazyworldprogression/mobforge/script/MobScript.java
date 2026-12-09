@@ -6,10 +6,10 @@ import net.minecraft.resources.Identifier;
 import java.util.List;
 
 /**
- * A loaded script. Scripts in the older step format have {@code steps}; scripts that use the Python-style language
- * (functions, variables, for, elif, ...) have a compiled {@code program} and no steps. {@code offset} is how far a
- * program script was moved from where it was written (pocket instances, events placed in the world); step scripts are
- * moved by rewriting their steps instead.
+ * A loaded script: its compiled {@code program}, and as {@code steps} the commands written out in full in the source
+ * (for previews, the workshop helpers and dependency checks). {@code offset} is how far the script was moved from
+ * where it was written (pocket instances, events placed in the world). A script without a program only holds commands
+ * to be written as source ({@link MobScriptCode#encode}); it cannot run.
  */
 public record MobScript(String id, List<Step> steps, ekuzo.crazyworldprogression.script.lang.Program program,
                         net.minecraft.core.BlockPos offset) {
@@ -36,7 +36,7 @@ public record MobScript(String id, List<Step> steps, ekuzo.crazyworldprogression
 		return new MobScript(id, steps, program, offset.offset(delta));
 	}
 
-	public sealed interface Step permits SpawnStep, SpawnMobsStep, WaitDurationStep, SpawnEntityStep, WaitUntilStep, MobCastStep, SetPhaseStep, TriggerStep, RewardCurrencyStep, RewardItemStep, RewardLootStep, LootPoolStep, SkillXpStep, AchievementStep, VariableStep, EventStep, EventBoxStep, RedstoneStep, IfStep, ElseStep, EndIfStep, LoopStep, EndLoopStep, PortalLocationStep, BuildingStep, ParticleStep, ExplosionStep, SoundStep, StopSoundStep, DistancesStep, EffectStep, EncounterStartStep, EncounterEndStep, FinishInstanceStep, WipeStep, AreaStep, ReplaceBlocksStep, AuraStep, MessageStep, DespawnStep, MobHideStep, PlayersStep, TeleportStep, SetBlockStep, KillStep, BoatStep, RunScriptStep, StopScriptStep, ShuffleStep, SequenceStep, RevivePointStep { }
+	public sealed interface Step permits SpawnStep, SpawnMobsStep, WaitDurationStep, SpawnEntityStep, WaitUntilStep, MobCastStep, SetPhaseStep, TriggerStep, RewardCurrencyStep, RewardItemStep, RewardLootStep, LootPoolStep, SkillXpStep, AchievementStep, VariableStep, EventStep, EventBoxStep, RedstoneStep, PortalLocationStep, BuildingStep, ParticleStep, ExplosionStep, SoundStep, StopSoundStep, DistancesStep, EffectStep, EncounterStartStep, EncounterEndStep, FinishInstanceStep, WipeStep, AreaStep, ReplaceBlocksStep, AuraStep, MessageStep, DespawnStep, MobHideStep, PlayersStep, TeleportStep, SetBlockStep, KillStep, BoatStep, RunScriptStep, StopScriptStep, ShuffleStep, SequenceStep, RevivePointStep { }
 	public record Position(double x, double y, double z) { }
 	public record Offset(double x, double y, double z) {
 		public static final Offset NONE = new Offset(0, 0, 0);
@@ -143,12 +143,6 @@ public record MobScript(String id, List<Step> steps, ekuzo.crazyworldprogression
 	/** A delivery box: takes effect {@code removeEffect} off players inside and adds 1 to {@code variable} each time. */
 	public record Delivery(Identifier removeEffect, String variable) { }
 	public record RedstoneStep(String name, Position position) implements Step { }
-	public record IfStep(String condition) implements Step { }
-	public record ElseStep() implements Step { }
-	public record EndIfStep() implements Step { }
-	/** Rechecks condition at the end, with a hard iteration cap. */
-	public record LoopStep(String condition, int maxIterations) implements Step { }
-	public record EndLoopStep() implements Step { }
 	/**
 	 * Add or delete a named location of an existing portal preset in this instance (script step "portal").
 	 * Action is "add" or "delete"; deleting with an empty location deletes every location of the preset.

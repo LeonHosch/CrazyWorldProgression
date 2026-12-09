@@ -59,7 +59,7 @@ class RaidScriptStepsTest {
         assertEquals(new MobScript.StopScriptStep("ice_hell_1"), steps.get(17));
         assertEquals(new MobScript.RevivePointStep("hell", new MobScript.Position(0, 64, 9)), steps.get(18));
         assertEquals(new MobScript.RevivePointStep("hell", null), steps.get(19));
-        assertEquals(script, code.decode(code.encode(script)));
+        assertEquals(script.steps(), code.decode(code.encode(script)).steps());
     }
 
     @Test void invalidArgumentsAreRejected() {

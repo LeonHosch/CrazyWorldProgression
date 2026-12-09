@@ -1,7 +1,6 @@
-# Automatically build the project and run any configured tests for every push
-# and submitted pull request. This can help catch issues that only occur on
-# certain platforms or Java versions, and provides a first line of defence
-# against bad commits.
+# Builds the project and runs its tests on every push and pull request. CrazyWorldProgression and EchelonCore are
+# checked out side by side, as on the developer machine: EchelonCore's Gradle build includes ../CrazyWorldProgression,
+# and some CWP tests read EchelonCore's content.
 
 name: build
 on: [pull_request, push]
@@ -10,8 +9,15 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - name: checkout repository
+      - name: checkout CrazyWorldProgression
         uses: actions/checkout@v6
+        with:
+          path: CrazyWorldProgression
+      - name: checkout EchelonCore
+        uses: actions/checkout@v6
+        with:
+          repository: LeonHosch/EchelonCore
+          path: EchelonCore
       - name: validate gradle wrapper
         uses: gradle/actions/wrapper-validation@v6
       - name: setup jdk
@@ -20,11 +26,13 @@ jobs:
           java-version: '25'
           distribution: 'microsoft'
       - name: make gradle wrapper executable
+        working-directory: CrazyWorldProgression
         run: chmod +x ./gradlew
       - name: build
+        working-directory: CrazyWorldProgression
         run: ./gradlew build
       - name: capture build artifacts
         uses: actions/upload-artifact@v7
         with:
           name: Artifacts
-          path: build/libs/
+          path: CrazyWorldProgression/build/libs/

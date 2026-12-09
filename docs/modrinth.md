@@ -82,7 +82,21 @@ CWP is in beta (0.x). Expect changes before 1.0.
 
 ---
 
-## 2. Version 0.6.2 changelog
+## 2. Version 0.7.0 changelog
+
+```markdown
+- MobForge scripts are written in a Python-style language (`.mfs`) and run on a script VM: functions, loops, conditions, variables; the old YAML step format is gone
+- NPCs (`cwp:npc`): definitions, modes, downed and revive, commands, admin page and script functions
+- Quests: chains, branching steps and outcomes, kill/dungeon/talk/escort/harvest/deliver/reach steps, shared requirements, reputation, dailies, clan quests, party credit, journal tracker
+- Dialogs: YAML dialog trees with script conditions and actions and a dialog window
+- Journal: a Completions section with quests, reputation, dungeons and raids
+- Content packs: `/cwp content export` and `/cwp content import` move everything built for a server (pockets, scripts, mobs, loot pools, quests, fishing, ...) as `.cwppack` files; taken IDs are renumbered, a backup is made first
+- Definitions (loot pools, fishing, mob loot, recipes, smithing and reforge tiers) are JSON files in `config/cwp/data`, shared by all worlds
+- Scripts can let players break and place certain blocks in protected areas
+- Server buildup mode (`/cwp buildup on|off`): no mobs spawn, blocks change only in build mode, noon, clear weather, no damage or hunger
+```
+
+## Version 0.6.2 changelog
 
 ```markdown
 - Admin panel: flat new look without the module column; F6 opens it everywhere (inside a workshop: the workshop's pocket editor)
@@ -152,9 +166,9 @@ First public beta.
 
 | Field | Value |
 |---|---|
-| File | `crazy-world-progression-0.6.2.jar` (not the `-sources` jar) |
-| Version number | `0.6.2` |
-| Version title | `0.6.2` |
+| File | `crazy-world-progression-0.7.0.jar` (not the `-sources` jar) |
+| Version number | `0.7.0` |
+| Version title | `0.7.0` |
 | Release channel | **Beta** |
 | Loaders | Fabric |
 | Game versions | 26.2 |

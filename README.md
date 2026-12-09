@@ -64,7 +64,7 @@ Use the same CWP and content-mod versions on the client and server.
 
 Every part of CWP can be switched on or off in `config/crazy-world-progression.yml`, which also sets how many instance and workshop worlds exist and the tick time budget. A mod that only needs, say, skill trees can turn everything else off. See [configuration](docs/configuration.md).
 
-MobForge is built into the CWP JAR. Remove the old `mobforge-<version>.jar` from client and server `mods` folders when upgrading; keep existing `config/mobforge/templates/` and `config/mobforge/scripts/` files. The **MobForge** tab in `/cwp admin` edits scripts directly in the admin panel, including all supported step types; mobs are edited there too (also opened by `/mobforge editor`), and the `/mobforge` commands remain available. Scripts now save as Python-like `.mfs` files; existing YAML scripts still load. See the [scripting manual](docs/mobforge-scripting.md) and [MobForge commands](docs/mobforge.md).
+MobForge is built into the CWP JAR. Remove the old `mobforge-<version>.jar` from client and server `mods` folders when upgrading; keep existing `config/mobforge/templates/` and `config/mobforge/scripts/` files. The **MobForge** tab in `/cwp admin` edits scripts directly in the admin panel, including all supported step types; mobs are edited there too (also opened by `/mobforge editor`), and the `/mobforge` commands remain available. Scripts are Python-like `.mfs` files; YAML scripts no longer load (rewrite them in the script language). See the [scripting manual](docs/mobforge-scripting.md) and [MobForge commands](docs/mobforge.md).
 
 Content mods can also register custom MobForge definitions, abilities, and behaviors through the [MobForge developer API](docs/mobforge-api.md). The [architecture rules](docs/architecture.md) keep content and framework responsibilities separate.
 
@@ -592,7 +592,7 @@ Clone the repository and run commands from its root:
 .\gradlew.bat runServer
 ```
 
-Build output is written to `build/libs/crazy-world-progression-0.6.2.jar`. The dedicated-server run requires accepting the EULA in `run/eula.txt` after its first launch.
+Build output is written to `build/libs/crazy-world-progression-0.7.0.jar`. The dedicated-server run requires accepting the EULA in `run/eula.txt` after its first launch.
 
 The repository includes the Gradle wrapper, so a separate Gradle installation is not required. A Java 25 JDK must be available.
 

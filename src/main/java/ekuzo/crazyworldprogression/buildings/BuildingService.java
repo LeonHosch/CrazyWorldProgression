@@ -377,7 +377,7 @@ public final class BuildingService {
         return index >= volume ? -1 : index;
     }
 
-    private static Identifier structureId(Identifier id) {
+    static Identifier structureId(Identifier id) {
         return Identifier.fromNamespaceAndPath(id.getNamespace(), "cwp_buildings/" + id.getPath());
     }
     private static BuildingInfo view(BuildingData.Building value) {

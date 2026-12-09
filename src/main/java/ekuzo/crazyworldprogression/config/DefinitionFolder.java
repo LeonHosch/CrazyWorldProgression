@@ -32,6 +32,7 @@ public final class DefinitionFolder<T> {
     private final Function<T, String> idOf;
     private volatile Map<String, T> definitions = Map.of();
     private volatile List<String> problems = List.of();
+    private volatile Map<String, Path> files = Map.of();
 
     public DefinitionFolder(String kind, Path directory, Function<Map<String, Object>, T> parser, Function<T, String> idOf) {
         this.kind = kind;
@@ -43,6 +44,7 @@ public final class DefinitionFolder<T> {
     /** Reads every .yml/.yaml file again; returns how many loaded. */
     public synchronized int reload() {
         Map<String, T> loaded = new LinkedHashMap<>();
+        Map<String, Path> loadedFiles = new LinkedHashMap<>();
         List<String> failed = new ArrayList<>();
         try {
             Files.createDirectories(directory);
@@ -55,6 +57,7 @@ public final class DefinitionFolder<T> {
                     T definition = parse(Files.readString(file, StandardCharsets.UTF_8), baseName(file));
                     String id = idOf.apply(definition);
                     if (loaded.putIfAbsent(id, definition) != null) throw new IllegalArgumentException("duplicate id " + id);
+                    loadedFiles.put(id, file);
                 } catch (RuntimeException exception) {
                     failed.add(file.getFileName() + ": " + message(exception));
                 }
@@ -63,6 +66,7 @@ public final class DefinitionFolder<T> {
             failed.add("Could not read " + directory + ": " + exception.getMessage());
         }
         definitions = Map.copyOf(loaded);
+        this.files = Map.copyOf(loadedFiles);
         problems = List.copyOf(failed);
         for (String problem : failed) ekuzo.crazyworldprogression.CrazyWorldProgression.LOGGER.warn("Could not load {} {}", kind, problem);
         return loaded.size();
@@ -89,6 +93,9 @@ public final class DefinitionFolder<T> {
     public List<String> problems() { return problems; }
 
     public Path directory() { return directory; }
+
+    /** The file a definition was loaded from at the last reload, or null (also for definitions made in code). */
+    public Path file(String id) { return id == null ? null : files.get(id); }
 
     /** For tests and content mods that build definitions in code. */
     public synchronized void put(T definition) {

@@ -147,6 +147,9 @@ public class CrazyWorldProgression implements ModInitializer {
 			ekuzo.crazyworldprogression.dialog.DialogService.initialize();
 		}
 
+		// Content packs: export and import of everything built for the server (/cwp content).
+		ekuzo.crazyworldprogression.content.ContentPacks.initialize();
+
 		// Load authoritative YAML only when a server starts, so remote clients never depend on local copies.
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
 			BaselineStatRegistry.reload();

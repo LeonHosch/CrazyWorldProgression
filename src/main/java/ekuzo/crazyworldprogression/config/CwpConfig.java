@@ -45,6 +45,7 @@ public final class CwpConfig {
     private double tickBufferMs = 10.0, minBudgetMs = 2.0, maxBudgetMs = 30.0, scriptMaxMs = 30.0, cleanupFloorMs = 1.0;
     private boolean replaceBuildings = false;
     private int builderLevel = 2;
+    private int contentBackupsKept = 10;
 
     private CwpConfig() {
         for (CwpModule module : CwpModule.values()) modules.put(module, true);
@@ -91,6 +92,9 @@ public final class CwpConfig {
      * false (the default) when they place only the building's own blocks and leave the air out.
      */
     public boolean replaceBuildings() { return replaceBuildings; }
+
+    /** content.keep_backups: how many backups made before content imports are kept (older ones are deleted). */
+    public int contentBackupsKept() { return contentBackupsKept; }
 
     /** permissions.builder: 1 when level-1 operators also get the builder role (op1), else 2 (op2, the default). */
     public int builderLevel() { return builderLevel; }
@@ -143,6 +147,9 @@ public final class CwpConfig {
             String builder = String.valueOf(permissions.get("builder")).trim().toLowerCase(Locale.ROOT);
             if (builder.equals("op1") || builder.equals("op2")) builderLevel = builder.equals("op1") ? 1 : 2;
             else LOGGER.warn("permissions.builder in {} must be op1 or op2, not {}", FILE, builder);
+        }
+        if (root.get("content") instanceof Map<?, ?> content) {
+            if (content.get("keep_backups") instanceof Number keep) contentBackupsKept = Math.max(1, Math.min(1000, keep.intValue()));
         }
         if (root.get("buildings") instanceof Map<?, ?> buildings && buildings.get("placement_mode") != null) {
             String mode = String.valueOf(buildings.get("placement_mode")).trim().toLowerCase(Locale.ROOT);
@@ -262,8 +269,15 @@ public final class CwpConfig {
                 # op2 (the default): only the role and admins. op1: operators of level 1 get the builder role too.
                 permissions:
                   builder: op%d
+
+                # Content packs (/cwp content): everything built for the server, without player progress, as .cwppack files.
+                # Exports go to config/cwp/export; files dropped into config/cwp/import are imported with /cwp content import.
+                # Before an import writes anything, everything is saved into config/cwp/export/backups.
+                content:
+                  # How many of those backups to keep; older ones are deleted.
+                  keep_backups: %d
                 """, MAX_WORLDS, instances, workshops, tickBufferMs, minBudgetMs, maxBudgetMs, scriptMaxMs, cleanupFloorMs,
-                replaceBuildings ? "replace" : "skip_air", builderLevel));
+                replaceBuildings ? "replace" : "skip_air", builderLevel, contentBackupsKept));
         return out.toString();
     }
 

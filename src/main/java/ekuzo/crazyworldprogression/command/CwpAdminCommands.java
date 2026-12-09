@@ -74,6 +74,7 @@ public final class CwpAdminCommands {
                 .then(ekuzo.crazyworldprogression.requirements.ServerStatCommands.branch())
                 .then(PortalCommands.adminBranch())
                 .then(ekuzo.crazyworldprogression.portals.WorkshopHelpers.commandBranch())
+                .then(ekuzo.crazyworldprogression.content.ContentCommands.branch())
                 .then(Commands.literal("sources").executes(CwpAdminCommands::sources))
                 .then(Commands.literal("reload").executes(CwpAdminCommands::reload))
                 .then(Commands.literal("wipe").executes(context -> {

@@ -103,6 +103,19 @@ permissions:
 
 Builders get the role with `/cwp builder add <player>` and build in build mode (`/build`). Admins (operator level 2 or higher) are always builders and are the only ones allowed in the real creative and spectator modes. `op2` (default): only the role and admins. `op1`: operators of level 1 get the builder role too. See [builders and build mode](workshop-helpers.md#builders-and-build-mode).
 
+## Server buildup mode
+
+Not in the config file: an admin switches it with `/cwp buildup on|off` (or **Turn on/off** on the admin panel's CWP status page) while the server runs; `/cwp buildup` shows its state. It is saved in `config/cwp/data/buildup.json` (`active` and `saved_rules`, the game rule values from before) and applied again after a restart. Like the other files there it belongs to the game folder, so in singleplayer it holds for every world.
+
+While it is on:
+
+- **No mobs spawn.** No mob is added to any world: natural spawns, new chunks and structures, spawners and trial spawners, breeding, raids and patrols, MobForge scripts, spawn eggs and `/summon`. Exceptions: CWP NPCs, and mobs a builder in build mode places with a spawn egg. Mobs already there stay.
+- **Blocks change only in build mode** (`/build`), for admins too. Everyone else cannot break or place blocks, use items on blocks (buckets, flint and steel, fire charges, bone meal, hoes, shovels, axes, ...), trample farmland, or hit or use armor stands, item frames, paintings and other non-living entities. Chests, doors, buttons and other blocks that work with an empty hand still work.
+- **Easier building:** explosions and fire change no block (with the `world_boundary` part on), time stands at noon, the weather is clear, random ticks are off, inventories are kept, and players take no damage (except the void and `/kill`) and stay fed.
+- Every player sees the boss bar **Server-Aufbau aktiv**.
+
+Game rules it sets (and puts back on `off`): `spawn_mobs`, `spawn_monsters`, `spawn_patrols`, `spawn_wandering_traders`, `spawn_wardens`, `spawn_phantoms`, `spawner_blocks_work`, `raids`, `advance_time`, `advance_weather`, `mob_griefing`, `tnt_explodes` off; `fire_spread_radius_around_player` and `random_tick_speed` 0; `keep_inventory` on. Time and weather are not put back: the clock and weather run on from noon and clear.
+
 ## Buildings
 
 ```yaml

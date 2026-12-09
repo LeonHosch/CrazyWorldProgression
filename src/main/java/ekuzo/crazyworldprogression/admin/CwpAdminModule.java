@@ -334,6 +334,10 @@ public final class CwpAdminModule {
             entries.add(in("Parts · config/" + CwpConfig.FILE + " (restart to change)", new AdminPanelRegistry.AdminEntry(
                     part.getKey().key(), part.getValue() + " · " + part.getKey().description(),
                     part.getKey().enabled() ? GOOD : NORMAL, List.of())));
+        boolean buildup = ekuzo.crazyworldprogression.build.BuildupMode.active();
+        entries.add(new AdminPanelRegistry.AdminEntry("Server buildup mode",
+                ekuzo.crazyworldprogression.build.BuildupMode.describe(), buildup ? WARNING : NORMAL,
+                List.of(new AdminPanelRegistry.AdminAction("buildup.toggle", buildup ? "Turn off" : "Turn on", false))));
         entries.add(new AdminPanelRegistry.AdminEntry("Reload framework data",
                 "Reload baseline stats, skill-tree YAML and random-event YAML, then refresh online players.",
                 NORMAL, List.of(new AdminPanelRegistry.AdminAction("reload", "Reload", false))));
@@ -1192,6 +1196,13 @@ public final class CwpAdminModule {
         if (pageId.startsWith(MOB_EDIT)) return AdminMobEditor.action(player, pageId,
                 pageId.substring(MOB_EDIT.length()), actionId, values, MOB_MOBS);
         if (actionId.equals("reload")) return reload(server);
+        if (actionId.equals("buildup.toggle")) {
+            if (!ekuzo.crazyworldprogression.CwpPermissions.isAdmin(player))
+                return AdminPanelRegistry.ActionResult.failure("Only admins switch the server buildup mode.");
+            boolean on = !ekuzo.crazyworldprogression.build.BuildupMode.active();
+            ekuzo.crazyworldprogression.build.BuildupMode.set(server, on);
+            return AdminPanelRegistry.ActionResult.success("Server buildup mode " + (on ? "on" : "off; game rules restored"));
+        }
         if (actionId.equals("mob.reload")) {
             var templates = MobForge.TEMPLATES.reload();
             var scripts = MobForge.SCRIPTS.reload();

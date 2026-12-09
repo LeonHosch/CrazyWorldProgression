@@ -495,6 +495,9 @@ CWP generates commands from every registered currency. In these examples, `renow
 | `/skill` | Player | Open the skill-tree screen |
 | `/cwp admin` | Game master | Open the administration panel: **Moderate** (players, instances, events, kingdom, Veil), **Build** (pockets, portals, buildings, mobs and scripts, loot pools, currencies, skill trees, anomalies, advancements) and **Logs** (recent server log, status pages) |
 | `/cwp` or `/cwp status` | Game master | Show loaded currencies, trees, stat functions, events, handlers, active events, and blackout state |
+| `/cwp buildup` | Game master | Show whether the server buildup mode is on |
+| `/cwp buildup on` | Game master | Server buildup mode: no mobs spawn, blocks change only in build mode, noon, clear weather, no damage or hunger, boss bar for everyone; the game rules it changes are saved. Also on the admin panel's CWP status page. See [buildup mode](docs/configuration.md#server-buildup-mode) |
+| `/cwp buildup off` | Game master | End buildup mode and restore the saved game rules |
 | `/cwp performance` | Game master | Tick time (average, 95th percentile, slowest), CWP's own block work per priority, waiting builds/cleanups/saves/scripts, and the slowest worlds with their entity and chunk counts. The admin panel shows the same under Logs → Performance |
 | `/cwp help` | Game master | Show the available CWP administration branches |
 | `/cwp events` | Game master | Summarize the random-event scheduler |

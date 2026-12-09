@@ -103,6 +103,7 @@ public class CrazyWorldProgression implements ModInitializer {
 			ekuzo.crazyworldprogression.storage.StorageNetworking.initialize();
 		}
 		ekuzo.crazyworldprogression.build.BuildMode.initialize();
+		ekuzo.crazyworldprogression.build.BuildupMode.initialize();
 		ekuzo.crazyworldprogression.creative.TestKits.initialize();
 		ekuzo.crazyworldprogression.currency.SandboxWallets.initialize();
 		if (CwpModule.FLETCHING.enabled()) ekuzo.crazyworldprogression.fletching.Fletching.initialize();

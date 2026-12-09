@@ -29,8 +29,10 @@ public final class AreaProtection {
 
     public static void registerSpawnGuard(SpawnGuard guard) { SPAWN_GUARDS.add(guard); }
 
-    /** Protected by a restriction or a registered guard. */
+    /** Protected by a restriction or a registered guard, or everywhere while the server buildup mode is on. */
     public static boolean protects(ServerLevel level, BlockPos pos) {
+        // Server buildup mode: explosions and fire change no block anywhere.
+        if (ekuzo.crazyworldprogression.build.BuildupMode.active()) return true;
         if (RestrictionService.protectsBlock(level, pos)) return true;
         for (BlockGuard guard : BLOCK_GUARDS) if (guard.protects(level, pos)) return true;
         return false;

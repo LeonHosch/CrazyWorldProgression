@@ -49,6 +49,10 @@ public final class BuildCommands {
                 .then(Commands.literal("trusted").executes(BuildCommands::trusted))
                 .then(Commands.literal("mine").executes(BuildCommands::mine)));
         dispatcher.register(Commands.literal("cwp").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                .then(Commands.literal("buildup").executes(BuildCommands::buildupStatus)
+                        .then(Commands.literal("on").executes(context -> buildup(context, true)))
+                        .then(Commands.literal("off").executes(context -> buildup(context, false)))));
+        dispatcher.register(Commands.literal("cwp").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                 .then(Commands.literal("builder")
                         .then(Commands.literal("add").then(Commands.argument("players", GameProfileArgument.gameProfile())
                                 .executes(context -> role(context, true))
@@ -180,6 +184,22 @@ public final class BuildCommands {
                     true);
         }
         return changed;
+    }
+
+    /** /cwp buildup: whether the server buildup mode is on. */
+    private static int buildupStatus(CommandContext<CommandSourceStack> context) {
+        context.getSource().sendSuccess(() -> Component.literal("Server buildup mode: " + BuildupMode.describe()), false);
+        return BuildupMode.active() ? 1 : 0;
+    }
+
+    /** /cwp buildup on|off. */
+    private static int buildup(CommandContext<CommandSourceStack> context, boolean on) {
+        boolean changed = BuildupMode.set(context.getSource().getServer(), on);
+        String message = !changed ? "Server buildup mode is already " + (on ? "on." : "off.")
+                : on ? "Server buildup mode on: no mobs spawn, blocks change only in build mode (/build)."
+                : "Server buildup mode off: game rules restored.";
+        context.getSource().sendSuccess(() -> Component.literal(message), changed);
+        return changed ? 1 : 0;
     }
 
     private static int list(CommandContext<CommandSourceStack> context) {

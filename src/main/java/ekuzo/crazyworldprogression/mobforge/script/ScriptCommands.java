@@ -40,7 +40,7 @@ public final class ScriptCommands {
 	public static final Set<String> GAME = Set.of("npc_spawn", "npc_mode", "npc_set", "npc_despawn", "npc_downed",
 			"npc_arrived", "npc_pos", "quest_progress", "quest_players", "quest_start", "quest_set_step", "quest_fail", "quest_step",
 			"quest_active", "quest_done", "quest_complete", "quest_deliver", "skill", "has_advancement", "has_achievement", "stat",
-			"set_stat", "reputation", "add_reputation", "allow_break", "allow_place", "deny_break", "deny_place");
+			"set_stat", "reputation", "add_reputation", "allow_break", "allow_place", "deny_break", "deny_place", "play_effect");
 	/** The input a command's single input without a name stands for, as in wait("2s") or message("Hallo"). */
 	private static final Map<String, String> FIRST_INPUT = Map.ofEntries(
 			Map.entry("wait", "duration"), Map.entry("message", "text"), Map.entry("mob_despawn", "mob"),
@@ -134,6 +134,7 @@ public final class ScriptCommands {
 		for (Ast.Call call : calls) {
 			if (!(call.function() instanceof Ast.Name name)) continue;
 			String id = name.id();
+			if (!bound.contains(id)) checkEffect(call, id);
 			if (bound.contains(id) || CHECKS.contains(id) || OTHER.contains(id) || GAME.contains(id)
 					|| Builtins.names().contains(id)) continue;
 			if (!COMMANDS.contains(id)) throw new ScriptError(call.line(), "unknown command " + id);
@@ -159,6 +160,23 @@ public final class ScriptCommands {
 			}
 		}
 		return placed;
+	}
+
+	/** Effect ids written out in npc_spawn/npc_despawn (effect=) and play_effect must exist. */
+	private static void checkEffect(Ast.Call call, String id) {
+		Ast.Expr effect = null;
+		if (id.equals("play_effect") && !call.args().isEmpty()) effect = call.args().getFirst();
+		if (id.equals("npc_spawn") || id.equals("npc_despawn") || id.equals("play_effect"))
+			for (int i = 0; i < call.keywords().size(); i++)
+				if (call.keywords().get(i).equals("effect")) effect = call.keywordValues().get(i);
+		if (effect == null) return;
+		Object value = constant(effect);
+		if (value == NOT_CONSTANT) return;
+		try {
+			ekuzo.crazyworldprogression.api.effects.VisualEffects.check(value);
+		} catch (IllegalArgumentException exception) {
+			throw new ScriptError(call.line(), id + "() " + exception.getMessage());
+		}
 	}
 
 	/** A value written out in full (numbers, text, lists, dicts, pos(...)), else NOT_CONSTANT. */

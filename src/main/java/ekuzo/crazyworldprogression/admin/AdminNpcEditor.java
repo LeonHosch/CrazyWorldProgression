@@ -109,7 +109,7 @@ final class AdminNpcEditor {
                 return AdminPanelRegistry.ActionResult.success("Revived " + npc.label());
             }
             case "npc.remove" -> {
-                npc.discard();
+                Npcs.remove(npc);
                 return AdminPanelRegistry.ActionResult.success("Removed " + npc.label());
             }
             default -> throw new IllegalArgumentException("Unknown NPC action");

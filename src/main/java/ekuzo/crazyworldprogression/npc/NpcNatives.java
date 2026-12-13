@@ -1,5 +1,6 @@
 package ekuzo.crazyworldprogression.npc;
 
+import ekuzo.crazyworldprogression.api.effects.VisualEffects;
 import ekuzo.crazyworldprogression.mobforge.script.ScriptHost;
 import ekuzo.crazyworldprogression.mobforge.script.ScriptNatives;
 import ekuzo.crazyworldprogression.script.lang.Arguments;
@@ -22,6 +23,9 @@ import java.util.UUID;
  * if npc_arrived("miller"): ...
  * p = npc_pos("miller")          # {x, y, z} of the first NPC under the tag, or None; same frame as pos()
  * npc_despawn("miller")
+ * npc_spawn("miller", pos(10, 64, 3), effect="lightning")     # shows up after the effect (default: spawn_effect)
+ * npc_despawn("miller", effect={"id": "portal", "count": 120}) # also: delay (ticks), radius, sound; "none" for none
+ * play_effect("totem", pos(10, 64, 3), count=40)              # an effect on its own (radius=, sound= too)
  * </pre>
  * Positions are moved by the run's pocket offset like every other position. A tag works with dead() and alive();
  * a tag nothing was spawned under also finds NPCs in the script's world that carry it as an entity tag (/tag).
@@ -34,13 +38,26 @@ public final class NpcNatives {
         ScriptNatives.register("npc_mode", NpcNatives::mode);
         ScriptNatives.register("npc_set", NpcNatives::set);
         ScriptNatives.register("npc_despawn", (host, args) -> {
-            args.allowOnly(1, "tag");
+            args.allowOnly(1, "tag", "effect");
             int count = 0;
             for (NpcEntity npc : npcs(host, args.requireString(0, "tag"))) {
-                npc.discard();
+                if (npc.vanishing()) continue;
+                if (args.has("effect")) Npcs.remove(npc, VisualEffects.Use.parse(args.get(-1, "effect")));
+                else Npcs.remove(npc);
                 count++;
             }
             return (long) count;
+        });
+        ScriptNatives.register("play_effect", (host, args) -> {
+            args.allowOnly(2, "effect", "location", "count", "radius", "sound");
+            VisualEffects.Use use = VisualEffects.Use.parse(args.require(0, "effect"));
+            if (use == null) return null;
+            Vec3 at = host.position(args.require(1, "location"), "play_effect() location");
+            VisualEffects.Params params = use.params();
+            params = new VisualEffects.Params((int) args.getDouble(-1, "count", params.count()),
+                    args.getDouble(-1, "radius", params.radius()), args.getString(-1, "sound", params.sound()));
+            new VisualEffects.Use(use.id(), params, -1).play(host.level(), at);
+            return null;
         });
         ScriptNatives.register("npc_downed", (host, args) -> {
             args.allowOnly(1, "tag");
@@ -66,13 +83,15 @@ public final class NpcNatives {
     }
 
     private static Object spawn(ScriptHost host, Arguments args) {
-        args.allowOnly(4, "npc", "location", "tag", "mode", "yaw", "target", "player");
+        args.allowOnly(4, "npc", "location", "tag", "mode", "yaw", "target", "player", "effect");
         NpcDefinition definition = Npcs.definition(args.requireString(0, "npc"));
         Vec3 at = host.position(args.require(1, "location"), "npc_spawn() location");
         String tag = args.getString(2, "tag", null);
         String mode = args.getString(3, "mode", definition.mode());
         NpcSettings settings = NpcSettings.preset(mode, definition.settings());
-        NpcEntity npc = Npcs.spawn(host.level(), definition, at, (float) args.getDouble(-1, "yaw", 0), tag, settings);
+        VisualEffects.Use effect = args.has("effect") ? VisualEffects.Use.parse(args.get(-1, "effect"))
+                : Npcs.effect(definition.spawnEffect());
+        NpcEntity npc = Npcs.spawn(host.level(), definition, at, (float) args.getDouble(-1, "yaw", 0), tag, settings, effect);
         npc.configure(settings, target(host, args), player(host, args, settings));
         if (tag != null) host.tag(tag, npc);
         return tag;

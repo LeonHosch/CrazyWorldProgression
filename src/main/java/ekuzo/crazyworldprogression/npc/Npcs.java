@@ -130,9 +130,15 @@ public final class Npcs {
 
     // ---- spawning and finding ----
 
-    /** Spawns a copy of the definition; {@code settings} null uses the definition's mode. */
+    /** Spawns a copy of the definition with its spawn effect; {@code settings} null uses the definition's mode. */
     public static NpcEntity spawn(ServerLevel level, NpcDefinition definition, Vec3 position, float yaw, String tag,
                                   NpcSettings settings) {
+        return spawn(level, definition, position, yaw, tag, settings, effect(definition.spawnEffect()));
+    }
+
+    /** Spawns a copy of the definition; {@code effect} (null for none) plays first, the NPC shows up after its delay. */
+    public static NpcEntity spawn(ServerLevel level, NpcDefinition definition, Vec3 position, float yaw, String tag,
+                                  NpcSettings settings, ekuzo.crazyworldprogression.api.effects.VisualEffects.Use effect) {
         NpcEntity npc = TYPE.create(level, EntitySpawnReason.COMMAND);
         if (npc == null) throw new IllegalStateException("Could not create an NPC");
         npc.snapTo(position.x, position.y, position.z, yaw, 0);
@@ -145,8 +151,57 @@ public final class Npcs {
             npc.scriptTag(tag);
             npc.addTag(tag);
         }
+        if (effect != null) npc.appearAfter(effect.play(level, position));
         if (!level.addFreshEntity(npc)) throw new IllegalStateException("The world refused the NPC");
         return npc;
+    }
+
+    /** Removes the NPC with its definition's despawn effect. */
+    public static void remove(NpcEntity npc) {
+        NpcDefinition definition = DEFINITIONS.get(npc.definitionId());
+        remove(npc, definition == null ? null : effect(definition.despawnEffect()));
+    }
+
+    /** Removes the NPC; {@code effect} (null for none) plays first, the NPC goes after its delay. */
+    public static void remove(NpcEntity npc, ekuzo.crazyworldprogression.api.effects.VisualEffects.Use effect) {
+        if (npc.vanishing() || npc.isRemoved()) return;
+        npc.vanishAfter(effect != null && npc.level() instanceof ServerLevel level ? effect.play(level, npc.position()) : 0);
+    }
+
+    /** An effect id of a definition (checked when it loaded); null for none or one that is gone. */
+    public static ekuzo.crazyworldprogression.api.effects.VisualEffects.Use effect(String id) {
+        try {
+            return ekuzo.crazyworldprogression.api.effects.VisualEffects.Use.parse(id);
+        } catch (IllegalArgumentException exception) {
+            CrazyWorldProgression.LOGGER.warn("NPC effect: {}", exception.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * The entity type id a definition's body looks like: a MobForge definition's type, a template's entity, or an
+     * entity type itself; empty for none, for an unknown one (logged) and for cwp:npc.
+     */
+    public static String bodyTypeId(String body) {
+        if (body == null || body.isBlank()) return "";
+        net.minecraft.resources.Identifier id = net.minecraft.resources.Identifier.tryParse(body.contains(":") ? body : "minecraft:" + body);
+        EntityType<?> type = null;
+        if (id != null) {
+            var mob = ekuzo.crazyworldprogression.mobforge.MobForge.mobs().get(id);
+            if (mob.isPresent()) type = mob.get().entityType();
+            else {
+                var template = ekuzo.crazyworldprogression.mobforge.MobForge.TEMPLATES.get(body.contains(":") ? id.getPath() : body);
+                if (template.isPresent() && (!body.contains(":") || id.getNamespace().equals(CrazyWorldProgression.MOD_ID))) {
+                    net.minecraft.resources.Identifier entity = net.minecraft.resources.Identifier.tryParse(template.get().entity());
+                    type = entity == null ? null : BuiltInRegistries.ENTITY_TYPE.getOptional(entity).orElse(null);
+                } else type = BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
+            }
+        }
+        if (type == null || type == TYPE) {
+            if (type == null) CrazyWorldProgression.LOGGER.warn("NPC body {} is no entity type, MobForge mob or template", body);
+            return "";
+        }
+        return BuiltInRegistries.ENTITY_TYPE.getKey(type).toString();
     }
 
     public static NpcDefinition definition(String id) {

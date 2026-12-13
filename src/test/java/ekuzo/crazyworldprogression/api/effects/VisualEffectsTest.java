@@ -88,11 +88,11 @@ class VisualEffectsTest {
     @Test void npcFilesNameEffectsAndBodies() {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("id", "witch");
-        fields.put("body", "echeloncore:brazier_witch");
+        fields.put("body", "echelon-core:brazier_witch");
         fields.put("spawn_effect", "lightning");
         fields.put("despawn_effect", "none");
         NpcDefinition definition = NpcDefinition.parse(fields);
-        assertEquals("echeloncore:brazier_witch", definition.body());
+        assertEquals("echelon-core:brazier_witch", definition.body());
         assertEquals("lightning", definition.spawnEffect());
         assertEquals("", definition.despawnEffect());
         fields.put("spawn_effect", "lightnin");

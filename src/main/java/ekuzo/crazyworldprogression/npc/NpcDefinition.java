@@ -18,7 +18,7 @@ import java.util.Map;
  * reputation: true                              # players collect reputation with it (0 to 1000),
  *                                               # or {min: -100, max: 500} for other bounds
  * health: 40
- * body: echeloncore:brazier_witch                # optional: looks like this mob (entity id, MobForge
+ * body: echelon-core:brazier_witch                # optional: looks like this mob (entity id, MobForge
  *                                               # definition or template); skin and equipment are not shown
  * spawn_effect: lightning                       # optional: played where it appears (see VisualEffects)
  * despawn_effect: poof                          # optional: played where it is removed
@@ -69,7 +69,7 @@ public record NpcDefinition(String id, String name, String skin, boolean slim, S
             throw new IllegalArgumentException("skin must be a texture id such as mymod:textures/entity/npc/guard.png");
         String body = DefinitionFolder.string(fields, "body", "").trim().toLowerCase(java.util.Locale.ROOT);
         if (!body.isEmpty() && !body.matches("([a-z0-9_.\\-]+:)?[a-z0-9_.\\-/]+"))
-            throw new IllegalArgumentException("body must be an entity id such as echeloncore:brazier_witch");
+            throw new IllegalArgumentException("body must be an entity id such as echelon-core:brazier_witch");
         String spawnEffect = effect(fields, "spawn_effect"), despawnEffect = effect(fields, "despawn_effect");
         return new NpcDefinition(id, DefinitionFolder.string(fields, "name", id), skin,
                 DefinitionFolder.bool(fields, "slim", false), DefinitionFolder.string(fields, "dialog", "").trim(),

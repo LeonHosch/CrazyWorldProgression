@@ -41,6 +41,8 @@ import java.util.WeakHashMap;
 public final class NpcRenderer extends HumanoidMobRenderer<NpcEntity, AvatarRenderState, PlayerModel> {
     private static final Map<NpcEntity, Entity> BODIES = new WeakHashMap<>();
     private static int nextBodyId = -3_000_000;
+    /** Body types that could not be drawn, logged once each; those NPCs keep the player look. */
+    private static final java.util.Set<EntityType<?>> BROKEN = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** The player look, plus the mob look of a body. */
     public static final class State extends AvatarRenderState {
@@ -104,7 +106,14 @@ public final class NpcRenderer extends HumanoidMobRenderer<NpcEntity, AvatarRend
         Entity body = npc.isInvisible() ? null : body(npc);
         if (body != null) {
             follow(body, npc);
-            npcState.body = entityRenderDispatcher.extractEntity(body, partialTick);
+            try {
+                npcState.body = entityRenderDispatcher.extractEntity(body, partialTick);
+            } catch (RuntimeException exception) {
+                broken(body.getType(), exception.toString());
+                BODIES.remove(npc);
+                if (fall > 0) state.deathTime = Math.max(1.01F, fall);
+                return;
+            }
             npcState.body.nameTag = null;
             npcState.body.lightCoords = state.lightCoords;
         } else if (fall > 0) state.deathTime = Math.max(1.01F, fall);
@@ -119,12 +128,17 @@ public final class NpcRenderer extends HumanoidMobRenderer<NpcEntity, AvatarRend
             return null;
         }
         if (body != null && body.getType() == type) return body;
+        if (BROKEN.contains(type)) return null;
         try {
             body = type.create(npc.level(), EntitySpawnReason.LOAD);
         } catch (RuntimeException exception) {
-            body = null;
+            broken(type, exception.toString());
+            return null;
         }
-        if (body == null) return null;
+        if (body == null) {
+            broken(type, "the type cannot be created on the client");
+            return null;
+        }
         // Only the client knows the copy, so it gets an id the server never hands out.
         body.setId(nextBodyId--);
         body.setSilent(true);
@@ -132,6 +146,11 @@ public final class NpcRenderer extends HumanoidMobRenderer<NpcEntity, AvatarRend
         body.setOldPosAndRot();
         BODIES.put(npc, body);
         return body;
+    }
+
+    private static void broken(EntityType<?> type, String why) {
+        if (BROKEN.add(type)) ekuzo.crazyworldprogression.CrazyWorldProgression.LOGGER.warn(
+                "NPC body {} cannot be drawn, using the player look: {}", net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type), why);
     }
 
     /** Puts the copy where the NPC is, turned and moving the same way. */

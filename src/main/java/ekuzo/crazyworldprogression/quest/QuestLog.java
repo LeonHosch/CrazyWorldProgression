@@ -94,6 +94,50 @@ public record QuestLog(Map<String, Entry> quests, String tracked, Map<String, St
 
     public QuestLog track(String quest) { return new QuestLog(quests, quest == null ? "" : quest, vars); }
 
+    /** Prefix of the vars that keep a search step's finds: search.QUEST.STEP = the found finds' numbers ("0,2"). */
+    public static final String SEARCH = "search.";
+
+    public static String searchKey(String quest, String step) { return SEARCH + quest + "." + step; }
+
+    /**
+     * The finds (their numbers in the step's list) found on the quest's search step: none unless the quest is active on
+     * that step with progress above 0 (a step entered anew starts at 0, so older finds do not count).
+     */
+    public java.util.Set<Integer> found(String quest, String step) { return found(entry(quest), vars.get(searchKey(quest, step)), step); }
+
+    /** The finds of a stored value for an entry (see {@link #found(String, String)}). */
+    public static java.util.Set<Integer> found(Entry entry, String stored, String step) {
+        java.util.Set<Integer> found = new java.util.TreeSet<>();
+        if (entry == null || !entry.active() || !entry.step().equals(step) || entry.progress() <= 0 || stored == null) return found;
+        for (String part : stored.split(",")) {
+            try {
+                if (!part.isBlank()) found.add(Integer.parseInt(part.trim()));
+            } catch (NumberFormatException ignored) { }
+        }
+        return found;
+    }
+
+    public static String foundValue(java.util.Collection<Integer> found) {
+        return String.join(",", found.stream().sorted().map(String::valueOf).toList());
+    }
+
+    /** This log without search finds of steps it is no longer on (the step moved on, the quest ended or was reset). */
+    public QuestLog withoutStaleSearches() {
+        Map<String, String> kept = new LinkedHashMap<>();
+        boolean dropped = false;
+        for (var var : vars.entrySet()) {
+            if (var.getKey().startsWith(SEARCH) && !current(var.getKey())) dropped = true;
+            else kept.put(var.getKey(), var.getValue());
+        }
+        return dropped ? new QuestLog(quests, tracked, kept) : this;
+    }
+
+    private boolean current(String searchKey) {
+        for (var quest : quests.entrySet())
+            if (quest.getValue().active() && searchKey.equals(searchKey(quest.getKey(), quest.getValue().step()))) return true;
+        return false;
+    }
+
     public QuestLog var(String name, String value) {
         Map<String, String> copy = new LinkedHashMap<>(vars);
         if (value == null) copy.remove(name); else copy.put(name, value);

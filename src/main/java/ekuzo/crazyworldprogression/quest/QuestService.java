@@ -65,6 +65,16 @@ public final class QuestService {
         net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.AFTER.register((level, player, pos, state, blockEntity) -> {
             if (player instanceof ServerPlayer serverPlayer) harvested(serverPlayer, pos, state);
         });
+        net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
+            if (player instanceof ServerPlayer serverPlayer && hand == net.minecraft.world.InteractionHand.MAIN_HAND)
+                usedBlock(serverPlayer, hit.getBlockPos());
+            return net.minecraft.world.InteractionResult.PASS;
+        });
+        net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
+            if (player instanceof ServerPlayer serverPlayer && hand == net.minecraft.world.InteractionHand.MAIN_HAND)
+                usedEntity(serverPlayer, entity);
+            return net.minecraft.world.InteractionResult.PASS;
+        });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> server.execute(() -> joined(handler.player)));
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             QuestGuide.forget(handler.player);
@@ -111,7 +121,8 @@ public final class QuestService {
     /** The player's own saved quest log (clan quests only as the completions they were rewarded for). */
     public static QuestLog log(ServerPlayer player) { return player.getAttachedOrCreate(LOG); }
 
-    static void save(ServerPlayer player, QuestLog log) { player.setAttached(LOG, log); }
+    /** Saves the player's log; finds of search steps they are no longer on are dropped with it. */
+    static void save(ServerPlayer player, QuestLog log) { player.setAttached(LOG, log.withoutStaleSearches()); }
 
     /**
      * The player's quests as they stand: their own log with their clan's quests laid over it (the clan's status, step
@@ -729,7 +740,104 @@ public final class QuestService {
         if (DEFINITIONS.all().isEmpty() || !ekuzo.crazyworldprogression.skills.SkillXp.grownProduce(pos, state)) return;
         var id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
         Set<String> ids = Set.of(id.toString(), id.getPath());
-        credit(Set.of(player), QuestDefinition.Type.HARVEST, step -> QuestLogic.killMatches(step.target(), ids), 1);
+        String dimension = player.level().dimension().identifier().toString();
+        credit(Set.of(player), QuestDefinition.Type.HARVEST, step -> QuestLogic.killMatches(step.target(), ids)
+                && step.inArea(dimension, pos.getX() + 0.5, pos.getZ() + 0.5), 1);
+    }
+
+    /**
+     * Collect steps: the player picked up {@code count} of an item (QuestPickupMixin). Counts for them alone, and with
+     * an area only while they are inside it.
+     */
+    public static void pickedUp(ServerPlayer player, net.minecraft.world.item.ItemStack stack, int count) {
+        if (DEFINITIONS.all().isEmpty() || count <= 0 || stack.isEmpty()) return;
+        String dimension = player.level().dimension().identifier().toString();
+        double x = player.getX(), z = player.getZ();
+        credit(Set.of(player), QuestDefinition.Type.COLLECT,
+                step -> counts(step, stack) && step.inArea(dimension, x, z), count);
+        List<String> tags = stack.typeHolder().tags().map(tag -> tag.location().toString()).toList();
+        String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+        searched(Set.of(player), dimension, x, z, find -> find.kind().equals("item")
+                && QuestLogic.itemMatches(find.target(), id, tags));
+    }
+
+    // ---- search steps ----
+
+    /** A search step's find: right-clicking a block (blocks by id, with or without minecraft:). */
+    private static void usedBlock(ServerPlayer player, net.minecraft.core.BlockPos pos) {
+        if (DEFINITIONS.all().isEmpty() || current(player, QuestDefinition.Type.SEARCH).isEmpty()) return;
+        var id = BuiltInRegistries.BLOCK.getKey(player.level().getBlockState(pos).getBlock());
+        Set<String> ids = Set.of(id.toString(), id.getPath());
+        searched(Set.of(player), player.level().dimension().identifier().toString(), pos.getX() + 0.5, pos.getZ() + 0.5,
+                find -> find.kind().equals("block") && QuestLogic.killMatches(find.target(), ids));
+    }
+
+    /**
+     * A search step's find: right-clicking an entity that is no living mob (armor stands, item frames, displays) or an
+     * NPC. Living mobs count when they are killed (see {@link #killed}).
+     */
+    private static void usedEntity(ServerPlayer player, Entity entity) {
+        if (DEFINITIONS.all().isEmpty() || current(player, QuestDefinition.Type.SEARCH).isEmpty()) return;
+        if (entity instanceof LivingEntity && !(entity instanceof NpcEntity)
+                && !(entity instanceof net.minecraft.world.entity.decoration.ArmorStand)) return;
+        Set<String> ids = killIds(entity);
+        searched(Set.of(player), entity.level().dimension().identifier().toString(), entity.getX(), entity.getZ(),
+                find -> find.kind().equals("entity") && QuestLogic.killMatches(find.target(), ids));
+    }
+
+    /** The finds (numbers in the step's list) the player (for a clan quest: their clan) found on a search step. */
+    public static Set<Integer> found(ServerPlayer player, QuestDefinition quest, QuestDefinition.Step step) {
+        String key = QuestLog.searchKey(quest.id(), step.id());
+        if (quest.clan()) {
+            SocialData.Clan clan = clan(player);
+            if (clan == null) return Set.of();
+            ClanQuestData data = ClanQuestData.get(player.level().getServer());
+            return QuestLog.found(data.entry(clan.id(), quest.id()), data.search(clan.id(), key), step.id());
+        }
+        return log(player).found(quest.id(), step.id());
+    }
+
+    /**
+     * Something happened at (x, z) that may be a find: each player on a search step whose area holds it, with a find
+     * of that step not found yet that {@code matches}, finds it (the first such find): it is kept (per player, or for a
+     * clan quest per clan) and the step moves on by one.
+     */
+    static void searched(Set<ServerPlayer> players, String dimension, double x, double z,
+                         Predicate<QuestDefinition.Find> matches) {
+        Set<String> clans = new HashSet<>();
+        for (ServerPlayer player : players) {
+            for (Current current : current(player, QuestDefinition.Type.SEARCH)) {
+                QuestDefinition quest = current.quest();
+                QuestDefinition.Step step = current.step();
+                if (!step.inArea(dimension, x, z)) continue;
+                Set<Integer> found = new java.util.TreeSet<>(found(player, quest, step));
+                int index = -1;
+                for (int i = 0; i < step.finds().size(); i++)
+                    if (!found.contains(i) && matches.test(step.finds().get(i))) {
+                        index = i;
+                        break;
+                    }
+                if (index < 0) continue;
+                found.add(index);
+                String key = QuestLog.searchKey(quest.id(), step.id());
+                List<ServerPlayer> told;
+                if (quest.clan()) {
+                    SocialData.Clan clan = clan(player);
+                    if (clan == null || !clans.add(clan.id() + "|" + quest.id())) continue;
+                    ClanQuestData.get(player.level().getServer()).setSearch(clan.id(), key, QuestLog.foundValue(found));
+                    told = online(player.level().getServer(), clan);
+                } else {
+                    // Kept before the progress, so the journal sent with it already shows the find.
+                    save(player, log(player).var(key, QuestLog.foundValue(found)));
+                    told = List.of(player);
+                }
+                if (!progress(player, quest.id(), step.id(), 1)) continue;
+                Component message = Component.literal("Found: ").withStyle(ChatFormatting.GOLD)
+                        .append(Component.literal(step.finds().get(index).name()).withStyle(ChatFormatting.YELLOW))
+                        .append(Component.literal(" (" + found.size() + "/" + step.count() + ")").withStyle(ChatFormatting.GRAY));
+                for (ServerPlayer member : told) member.sendOverlayMessage(message);
+            }
+        }
     }
 
     /**
@@ -745,7 +853,11 @@ public final class QuestService {
         if (inInstance(level)) for (ServerPlayer player : level.players()) if (!player.isSpectator()) players.add(player);
         if (players.isEmpty()) return;
         Set<String> ids = killIds(entity);
-        credit(players, QuestDefinition.Type.KILL, step -> QuestLogic.killMatches(step.target(), ids), 1);
+        String dimension = level.dimension().identifier().toString();
+        double x = entity.getX(), z = entity.getZ();
+        credit(players, QuestDefinition.Type.KILL, step -> QuestLogic.killMatches(step.target(), ids)
+                && step.inArea(dimension, x, z), 1);
+        searched(players, dimension, x, z, find -> find.kind().equals("entity") && QuestLogic.killMatches(find.target(), ids));
     }
 
     /** Every name a kill step may use for this entity. */

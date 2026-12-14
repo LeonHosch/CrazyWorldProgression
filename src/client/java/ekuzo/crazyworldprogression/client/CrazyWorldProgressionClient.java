@@ -45,6 +45,7 @@ public class CrazyWorldProgressionClient implements ClientModInitializer {
 			EncounterBannerClient.initialize();
 			PortalClientRenderer.initialize();
 			WaypointClient.initialize();
+			if (CwpModule.ROADS.enabled()) ekuzo.crazyworldprogression.client.roads.RouteClient.initialize();
 			PortalPlayerVisibility.initialize();
 			BuildingPreviewRenderer.initialize();
 			WorkshopHelperClient.initialize();

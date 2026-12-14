@@ -83,6 +83,30 @@ import java.util.Set;
  *     type: reach              # done when the player is within radius of location
  *     location: {x: 120, y: 64, z: -40, dimension: overworld, radius: 4}
  *                              # any step may have a location (or an npc): the journal can guide there
+ *   - id: herbs
+ *     text: Find 3 moonpetals in the old forest
+ *     type: collect            # picking the item up (item or #tag, like deliver) counts
+ *     item: minecraft:allium
+ *     count: 3
+ *     area: {x: 300, z: -120, radius: 60, dimension: overworld}
+ *                              # any step may have an area: shown on maps as the place to search; kill, harvest and
+ *                              # collect steps with an area only count there. A box: area: {from: {x: 0, z: 0}, to: {x: 50, z: 80}}
+ *                              # shown_at: {x: 320, z: -90} inside area: moves only the circle (or box) drawn on maps
+ *                              # and the guide's target, so the map need not give the exact spot away; what counts
+ *                              # stays where x/z (or from/to) say
+ *   - id: ruins
+ *     text: Investigate the ruins
+ *     type: search             # several finds in one area (area required); the step's count is the number of finds,
+ *     area: {x: 410, z: 75, radius: 40, shown_at: {x: 430, z: 60}}   # each counts once ("Found: Diary (1/3)")
+ *     finds:                   # each with a name and exactly one of:
+ *       - name: Diary
+ *         item: minecraft:writable_book   #   item (id or #tag): picking it up inside the area
+ *       - name: Skeleton
+ *         block: minecraft:skeleton_skull #   block: right-clicking such a block inside the area
+ *       - name: Sword
+ *         entity: minecraft:armor_stand   #   entity (id, MobForge template or tag, like kill steps): killing it inside
+ *                              #   the area, or right-clicking it when it is not a living mob (armor stands, item
+ *                              #   frames, NPCs)
  *   - id: bread
  *     text: Bring the guard 5 bread
  *     type: deliver            # the NPC's dialog gets an option to hand the items in (taken from the inventory)
@@ -165,7 +189,42 @@ public record QuestDefinition(String id, String title, String description, List<
     /** A daily quest (of the pool {@link #daily}). */
     public boolean isDaily() { return !daily.isEmpty(); }
 
-    public enum Type { TALK, KILL, DUNGEON_PHASE, DEFEND, ESCORT, SCRIPT, REACH, DELIVER, HARVEST }
+    public enum Type { TALK, KILL, DUNGEON_PHASE, DEFEND, ESCORT, SCRIPT, REACH, DELIVER, HARVEST, COLLECT, SEARCH }
+
+    /**
+     * An area a step happens in (shown on maps as where to search): a circle ({@code round}, radius {@code sizeX}) or a
+     * box from (minX, minZ) to (maxX, maxZ) as {@code x, z, sizeX, sizeZ} = its corner and size. Any height.
+     * {@code shownX, shownZ} (NaN: not set) is where maps and the guide show its middle instead of the real one.
+     */
+    public record Area(String dimension, boolean round, double x, double z, double sizeX, double sizeZ,
+                       double shownX, double shownZ) {
+        public Area(String dimension, boolean round, double x, double z, double sizeX, double sizeZ) {
+            this(dimension, round, x, z, sizeX, sizeZ, Double.NaN, Double.NaN);
+        }
+
+        /** Whether shown_at moves the area on maps. */
+        public boolean moved() { return !Double.isNaN(shownX) && !Double.isNaN(shownZ); }
+
+        /** The area as maps show it: the same size, its middle at shown_at (itself when not moved). */
+        public Area shown() {
+            if (!moved()) return this;
+            return round ? new Area(dimension, true, shownX, shownZ, sizeX, sizeZ)
+                    : new Area(dimension, false, shownX - sizeX / 2, shownZ - sizeZ / 2, sizeX, sizeZ);
+        }
+
+        public boolean contains(String dimension, double px, double pz) {
+            if (!this.dimension.equals(dimension)) return false;
+            if (round) {
+                double dx = px - x, dz = pz - z;
+                return dx * dx + dz * dz <= sizeX * sizeX;
+            }
+            return px >= x && px < x + sizeX && pz >= z && pz < z + sizeZ;
+        }
+
+        public double centerX() { return round ? x : x + sizeX / 2; }
+
+        public double centerZ() { return round ? z : z + sizeZ / 2; }
+    }
 
     /** Item qualities a deliver step can ask for at least (min_quality), lowest first. */
     public static final List<String> QUALITIES = List.of("miserable", "normal", "fine", "superior", "perfect");
@@ -192,19 +251,29 @@ public record QuestDefinition(String id, String title, String description, List<
         }
     }
 
+    /** One find of a search step: its shown name and what finds it ({@code kind} item, block or entity, and the id). */
+    public record Find(String name, String kind, String target) {
+        public static final List<String> KINDS = List.of("item", "block", "entity");
+    }
+
     /**
      * {@code target} is the entity or template of kill steps, {@code dungeon} the portal or pocket of dungeon_phase
      * steps, the item (or #tag) of deliver steps, the crop of harvest steps; {@code minQuality} the lowest quality a deliver
  * step takes ("" any); {@code completeOnOpen} only matters for talk steps. {@code next} names the step
-     * after this one ("" the next in the list, "end" the end of the quest, with {@code outcome}).
+     * after this one ("" the next in the list, "end" the end of the quest, with {@code outcome}). {@code finds} are
+     * a search step's finds (its count is their number).
      */
     public record Step(String id, String text, Type type, String npc, String target, String dungeon, int encounter,
                        int count, String resetTo, boolean completeOnOpen, List<Reward> rewards, Location location,
-                       String next, String outcome, String minQuality) {
+                       String next, String outcome, String minQuality, Area area, List<Find> finds) {
         public Step {
             rewards = List.copyOf(rewards);
             minQuality = minQuality == null ? "" : minQuality;
+            finds = finds == null ? List.of() : List.copyOf(finds);
         }
+
+        /** Whether an event at this place counts for the step: anywhere without an area, else inside it. */
+        public boolean inArea(String dimension, double x, double z) { return area == null || area.contains(dimension, x, z); }
 
         public String typeName() { return type.name().toLowerCase(Locale.ROOT); }
     }
@@ -333,7 +402,7 @@ public record QuestDefinition(String id, String title, String description, List<
         try {
             type = Type.valueOf(DefinitionFolder.string(fields, "type", "script").trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException exception) {
-            throw new IllegalArgumentException(where + ": type must be talk, kill, dungeon_phase, defend, escort, reach, deliver, harvest or script");
+            throw new IllegalArgumentException(where + ": type must be talk, kill, dungeon_phase, defend, escort, reach, deliver, harvest, collect, search or script");
         }
         String npc = DefinitionFolder.string(fields, "npc", "").trim();
         if ((type == Type.TALK || type == Type.DEFEND || type == Type.ESCORT || type == Type.DELIVER) && npc.isEmpty())
@@ -341,9 +410,10 @@ public record QuestDefinition(String id, String title, String description, List<
         String target = DefinitionFolder.string(fields, "entity", DefinitionFolder.string(fields, "template",
                 DefinitionFolder.string(fields, "mob", DefinitionFolder.string(fields, "item",
                         DefinitionFolder.string(fields, "block", DefinitionFolder.string(fields, "crop", "")))))).trim();
-        if (type == Type.DELIVER && target.isEmpty()) throw new IllegalArgumentException(where + ": a deliver step needs item");
+        if ((type == Type.DELIVER || type == Type.COLLECT) && target.isEmpty())
+            throw new IllegalArgumentException(where + ": a " + type.name().toLowerCase(Locale.ROOT) + " step needs item");
         if (type == Type.HARVEST && target.isEmpty()) throw new IllegalArgumentException(where + ": a harvest step needs crop");
-        if ((type == Type.DELIVER || type == Type.HARVEST) && !target.contains(":"))
+        if ((type == Type.DELIVER || type == Type.HARVEST || type == Type.COLLECT) && !target.contains(":"))
             target = target.startsWith("#") ? "#minecraft:" + target.substring(1) : "minecraft:" + target;
         String minQuality = DefinitionFolder.string(fields, "min_quality", "").trim().toLowerCase(Locale.ROOT);
         if (!minQuality.isEmpty() && !QUALITIES.contains(minQuality))
@@ -360,11 +430,90 @@ public record QuestDefinition(String id, String title, String description, List<
             throw new IllegalArgumentException(where + ": complete must be open or action");
         Location location = location(fields.get("location"), where);
         if (type == Type.REACH && location == null) throw new IllegalArgumentException(where + ": a reach step needs location");
+        Area area = area(fields.get("area"), where);
+        List<Find> finds = List.of();
+        if (type == Type.SEARCH) {
+            if (area == null) throw new IllegalArgumentException(where + ": a search step needs area");
+            finds = finds(fields.get("finds"), where);
+            count = finds.size();
+        } else if (fields.containsKey("finds")) {
+            throw new IllegalArgumentException(where + ": only search steps have finds");
+        }
         return new Step(id, DefinitionFolder.string(fields, "text", id), type, npc, target, dungeon, encounter, count,
                 DefinitionFolder.string(fields, "reset_to", "").trim().toLowerCase(Locale.ROOT), complete.equals("open"),
                 rewards(fields.get("rewards"), where + " rewards"), location,
                 DefinitionFolder.string(fields, "next", "").trim().toLowerCase(Locale.ROOT),
-                DefinitionFolder.string(fields, "outcome", "").trim().toLowerCase(Locale.ROOT), minQuality);
+                DefinitionFolder.string(fields, "outcome", "").trim().toLowerCase(Locale.ROOT), minQuality, area, finds);
+    }
+
+    /** finds: a list of {name, and one of item (id or #tag), block (id) or entity (id, template or tag)}. */
+    static List<Find> finds(Object value, String where) {
+        if (value == null) throw new IllegalArgumentException(where + ": a search step needs finds (a list of things to find)");
+        List<Object> raw = DefinitionFolder.list(value, where + " finds");
+        if (raw.isEmpty()) throw new IllegalArgumentException(where + ": a search step needs at least one find");
+        List<Find> finds = new ArrayList<>();
+        Set<String> names = new HashSet<>();
+        for (int i = 0; i < raw.size(); i++) {
+            String at = where + " find " + (i + 1);
+            Map<String, Object> fields = DefinitionFolder.map(raw.get(i), at);
+            String name = DefinitionFolder.string(fields, "name", "").trim();
+            if (name.isEmpty()) throw new IllegalArgumentException(at + ": a find needs a name");
+            if (!names.add(name.toLowerCase(Locale.ROOT))) throw new IllegalArgumentException(at + ": the find " + name + " is listed twice");
+            String kind = null;
+            for (String candidate : Find.KINDS) if (fields.containsKey(candidate)) {
+                if (kind != null) throw new IllegalArgumentException(at + " (" + name + "): only one of item, block or entity");
+                kind = candidate;
+            }
+            if (kind == null) throw new IllegalArgumentException(at + " (" + name + "): a find needs one of item, block or entity");
+            String target = DefinitionFolder.string(fields, kind, "").trim();
+            if (target.isEmpty() || target.equals("#")) throw new IllegalArgumentException(at + " (" + name + "): " + kind + " needs an id");
+            if (!kind.equals("entity")) {
+                if (target.startsWith("#") && kind.equals("block"))
+                    throw new IllegalArgumentException(at + " (" + name + "): block takes a block id, not a tag");
+                if (!target.contains(":")) target = target.startsWith("#") ? "#minecraft:" + target.substring(1) : "minecraft:" + target;
+            }
+            finds.add(new Find(name, kind, target));
+        }
+        return finds;
+    }
+
+    /**
+     * area: {x, z, radius, dimension} (a circle) or {from: {x, z}, to: {x, z}, dimension} (a box), or null; either may
+     * have shown_at: {x, z}, where maps show its middle.
+     */
+    static Area area(Object value, String where) {
+        if (value == null) return null;
+        Map<String, Object> fields = DefinitionFolder.map(value, where + " area");
+        double shownX = Double.NaN, shownZ = Double.NaN;
+        if (fields.get("shown_at") != null) {
+            Map<String, Object> shown = DefinitionFolder.map(fields.get("shown_at"), where + " area shown_at");
+            if (!(shown.get("x") instanceof Number) || !(shown.get("z") instanceof Number))
+                throw new IllegalArgumentException(where + ": area shown_at needs numbers x and z");
+            shownX = num(shown, "x");
+            shownZ = num(shown, "z");
+        }
+        Area plain = plainArea(fields, where);
+        return new Area(plain.dimension(), plain.round(), plain.x(), plain.z(), plain.sizeX(), plain.sizeZ(), shownX, shownZ);
+    }
+
+    private static Area plainArea(Map<String, Object> fields, String where) {
+        String dimension = DefinitionFolder.string(fields, "dimension", "minecraft:overworld").trim();
+        if (!dimension.contains(":")) dimension = "minecraft:" + dimension;
+        if (fields.containsKey("from") || fields.containsKey("to")) {
+            Map<String, Object> from = DefinitionFolder.map(fields.get("from"), where + " area from");
+            Map<String, Object> to = DefinitionFolder.map(fields.get("to"), where + " area to");
+            for (Map<String, Object> corner : List.of(from, to))
+                for (String axis : List.of("x", "z"))
+                    if (!(corner.get(axis) instanceof Number)) throw new IllegalArgumentException(where + ": area needs from and to with x and z");
+            double minX = Math.min(num(from, "x"), num(to, "x")), maxX = Math.max(num(from, "x"), num(to, "x"));
+            double minZ = Math.min(num(from, "z"), num(to, "z")), maxZ = Math.max(num(from, "z"), num(to, "z"));
+            return new Area(dimension, false, minX, minZ, maxX - minX + 1, maxZ - minZ + 1);
+        }
+        for (String axis : List.of("x", "z"))
+            if (!(fields.get(axis) instanceof Number)) throw new IllegalArgumentException(where + ": area needs numbers x and z and a radius");
+        double radius = DefinitionFolder.decimal(fields, "radius", 0);
+        if (radius <= 0) throw new IllegalArgumentException(where + ": area radius must be above 0");
+        return new Area(dimension, true, num(fields, "x"), num(fields, "z"), radius, radius);
     }
 
     /** location: {x, y, z, dimension (default the overworld), radius (default 5)}, or null; y may be left out (any height). */

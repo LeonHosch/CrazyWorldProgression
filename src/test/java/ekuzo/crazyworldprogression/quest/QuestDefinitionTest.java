@@ -164,4 +164,136 @@ class QuestDefinitionTest {
         assertThrows(IllegalArgumentException.class, () -> FOLDER.parse(
                 "requirements:\n  - quest: a\nsteps:\n  - id: go\n", "a"), "requires itself");
     }
+
+    @Test
+    void collectStepWithArea() {
+        QuestDefinition quest = FOLDER.parse("""
+                steps:
+                  - id: herbs
+                    type: collect
+                    item: allium
+                    count: 3
+                    area: {x: 100, z: -50, radius: 20}
+                  - id: camp
+                    type: kill
+                    entity: minecraft:zombie
+                    area: {from: {x: 0, z: 0}, to: {x: 9, z: 19}, dimension: the_nether}
+                """, "search");
+        QuestDefinition.Step herbs = quest.step("herbs");
+        assertEquals(QuestDefinition.Type.COLLECT, herbs.type());
+        assertEquals("minecraft:allium", herbs.target());
+        assertTrue(herbs.inArea("minecraft:overworld", 110, -50));
+        assertFalse(herbs.inArea("minecraft:overworld", 130, -50));
+        assertFalse(herbs.inArea("minecraft:the_nether", 100, -50));
+        QuestDefinition.Step camp = quest.step("camp");
+        assertTrue(camp.inArea("minecraft:the_nether", 9.5, 19.5));
+        assertFalse(camp.inArea("minecraft:the_nether", 10, 5));
+        assertEquals(5, camp.area().centerX());
+        assertTrue(quest.step("herbs").area().round());
+        assertThrows(IllegalArgumentException.class, () -> FOLDER.parse("steps:\n  - type: collect\n", "bad"));
+        assertThrows(IllegalArgumentException.class, () -> FOLDER.parse("steps:\n  - type: script\n    area: {x: 1, z: 2}\n", "bad"));
+    }
+
+    @Test
+    void areaShownAt() {
+        QuestDefinition quest = FOLDER.parse("""
+                steps:
+                  - id: herbs
+                    type: collect
+                    item: allium
+                    area: {x: 100, z: -50, radius: 20, shown_at: {x: 115, z: -40}}
+                  - id: camp
+                    type: script
+                    area: {from: {x: 0, z: 0}, to: {x: 9, z: 19}, shown_at: {x: 50, z: 50}}
+                  - id: plain
+                    type: script
+                    area: {x: 1, z: 2, radius: 3}
+                """, "shown");
+        QuestDefinition.Area herbs = quest.step("herbs").area();
+        assertTrue(herbs.moved());
+        // What counts stays at x/z; only the shown circle moves.
+        assertEquals(100, herbs.centerX());
+        assertTrue(quest.step("herbs").inArea("minecraft:overworld", 85, -50));
+        assertEquals(115, herbs.shown().centerX());
+        assertEquals(-40, herbs.shown().centerZ());
+        assertEquals(20, herbs.shown().sizeX());
+        QuestDefinition.Area camp = quest.step("camp").area().shown();
+        assertEquals(50, camp.centerX());
+        assertEquals(50, camp.centerZ());
+        assertEquals(10, camp.sizeX());
+        assertEquals(20, camp.sizeZ());
+        QuestDefinition.Area plain = quest.step("plain").area();
+        assertFalse(plain.moved());
+        assertSame(plain, plain.shown());
+        assertThrows(IllegalArgumentException.class, () -> FOLDER.parse(
+                "steps:\n  - type: script\n    area: {x: 1, z: 2, radius: 3, shown_at: {x: 4}}\n", "bad"), "shown_at without z");
+    }
+
+    @Test
+    void searchStep() {
+        QuestDefinition quest = FOLDER.parse("""
+                steps:
+                  - id: ruins
+                    text: Investigate the ruins
+                    type: search
+                    area: {x: 410, z: 75, radius: 40}
+                    finds:
+                      - name: Diary
+                        item: writable_book
+                      - name: Skeleton
+                        block: minecraft:skeleton_skull
+                      - name: Sword
+                        entity: minecraft:armor_stand
+                      - name: Herbs
+                        item: "#flowers"
+                """, "ruins");
+        QuestDefinition.Step ruins = quest.step("ruins");
+        assertEquals(QuestDefinition.Type.SEARCH, ruins.type());
+        assertEquals(4, ruins.count());
+        assertEquals(List.of(new QuestDefinition.Find("Diary", "item", "minecraft:writable_book"),
+                new QuestDefinition.Find("Skeleton", "block", "minecraft:skeleton_skull"),
+                new QuestDefinition.Find("Sword", "entity", "minecraft:armor_stand"),
+                new QuestDefinition.Find("Herbs", "item", "#minecraft:flowers")), ruins.finds());
+        assertTrue(quest.step("ruins").inArea("minecraft:overworld", 420, 80));
+        assertEquals(List.of(), rescue().step("wolves").finds());
+    }
+
+    @Test
+    void searchStepErrors() {
+        String finds = "    finds:\n      - name: Diary\n        item: writable_book\n";
+        assertDoesNotThrow(() -> FOLDER.parse("steps:\n  - type: search\n    area: {x: 1, z: 2, radius: 3}\n" + finds, "ok"));
+        IllegalArgumentException noArea = assertThrows(IllegalArgumentException.class,
+                () -> FOLDER.parse("steps:\n  - type: search\n" + finds, "bad"));
+        assertTrue(noArea.getMessage().contains("needs area"), noArea.getMessage());
+        IllegalArgumentException noFinds = assertThrows(IllegalArgumentException.class,
+                () -> FOLDER.parse("steps:\n  - type: search\n    area: {x: 1, z: 2, radius: 3}\n", "bad"));
+        assertTrue(noFinds.getMessage().contains("needs finds"), noFinds.getMessage());
+        String area = "steps:\n  - type: search\n    area: {x: 1, z: 2, radius: 3}\n    finds:\n";
+        assertThrows(IllegalArgumentException.class, () -> FOLDER.parse(area + "      - item: stick\n", "bad"), "no name");
+        assertThrows(IllegalArgumentException.class, () -> FOLDER.parse(area + "      - name: Stick\n", "bad"), "no kind");
+        assertThrows(IllegalArgumentException.class, () -> FOLDER.parse(
+                area + "      - name: Stick\n        item: stick\n        block: stone\n", "bad"), "two kinds");
+        assertThrows(IllegalArgumentException.class, () -> FOLDER.parse(
+                area + "      - name: Stick\n        item: stick\n      - name: stick\n        item: stone\n", "bad"), "name twice");
+        assertThrows(IllegalArgumentException.class, () -> FOLDER.parse(
+                "steps:\n  - type: kill\n    entity: zombie\n" + finds, "bad"), "finds on a kill step");
+    }
+
+    @Test
+    void searchFindsInTheLog() {
+        QuestLog log = QuestLog.EMPTY.with("ruins_quest", new QuestLog.Entry(QuestLog.Status.ACTIVE, "ruins", 2, 0))
+                .var(QuestLog.searchKey("ruins_quest", "ruins"), "0,2")
+                .var(QuestLog.searchKey("ruins_quest", "old"), "1")
+                .var("other", "x");
+        assertEquals(java.util.Set.of(0, 2), log.found("ruins_quest", "ruins"));
+        QuestLog clean = log.withoutStaleSearches();
+        assertEquals(java.util.Set.of("search.ruins_quest.ruins", "other"), clean.vars().keySet());
+        // A step entered anew (progress 0) has found nothing yet.
+        QuestLog fresh = clean.with("ruins_quest", new QuestLog.Entry(QuestLog.Status.ACTIVE, "ruins", 0, 0));
+        assertTrue(fresh.found("ruins_quest", "ruins").isEmpty());
+        // Done: the finds go.
+        QuestLog done = clean.with("ruins_quest", new QuestLog.Entry(QuestLog.Status.COMPLETED, "", 0, 1));
+        assertEquals(java.util.Set.of("other"), done.withoutStaleSearches().vars().keySet());
+        assertEquals("0,1,3", QuestLog.foundValue(List.of(3, 0, 1)));
+    }
 }

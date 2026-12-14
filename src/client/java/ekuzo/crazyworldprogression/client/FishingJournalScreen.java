@@ -103,13 +103,15 @@ final class FishingJournalScreen extends Screen {
     private record Quest(String id, String title, String description, String status, String chain, int order, String giver,
                          String start, boolean repeatable, boolean daily, boolean clan, int completions, List<String> doneSteps,
                          String step, int progress, int count, int number, int steps, boolean guide, String outcome,
-                         List<String> rewards) {
+                         List<String> rewards, List<Find> finds) {
         boolean active() { return status.equals("active"); }
         /** Not started yet: shown as "???". */
         boolean secret() { return title.isEmpty(); }
         /** 0 active, 1 available or failed, 2 done: the order of the list. */
         int group() { return active() ? 0 : status.equals("done") ? 2 : 1; }
     }
+    /** One find of an active search step. */
+    private record Find(String name, boolean found) { }
     private record Collectible(boolean unlocked, String id, String rarity, int color, String entity, boolean selected,
                                List<String> stats) { }
     private record Fish(String state, ItemStack item, int level, List<String> when) { }
@@ -216,6 +218,7 @@ final class FishingJournalScreen extends Screen {
      * reputation category follows when the player has reputation with anyone.
      */
     private static void readQuests(JsonObject root) {
+        ekuzo.crazyworldprogression.client.map.QuestMapData.read(root);
         trackedQuest = root.get("tracked").getAsString();
         autoGuide = root.get("autoguide").getAsBoolean();
         List<Quest> quests = new ArrayList<>();
@@ -231,7 +234,7 @@ final class FishingJournalScreen extends Screen {
                     active ? quest.get("progress").getAsInt() : 0, active ? quest.get("count").getAsInt() : 0,
                     active ? quest.get("number").getAsInt() : 0, active ? quest.get("steps").getAsInt() : 0,
                     quest.has("guide") && quest.get("guide").getAsBoolean(),
-                    quest.has("outcome") ? quest.get("outcome").getAsString() : "", strings(quest, "rewards")));
+                    quest.has("outcome") ? quest.get("outcome").getAsString() : "", strings(quest, "rewards"), finds(quest)));
         }
         quests.sort(java.util.Comparator.comparingInt(Quest::group)
                 .thenComparing(quest -> !quest.id().equals(trackedQuest))
@@ -255,6 +258,16 @@ final class FishingJournalScreen extends Screen {
             categories.add(new Category("reputation", Component.translatable(KEY + "category.reputation"), null, null,
                     List.copyOf(reputation)));
         cachedQuests = List.copyOf(categories);
+    }
+
+    /** The finds of an active search step (none for other steps). */
+    private static List<Find> finds(JsonObject quest) {
+        List<Find> finds = new ArrayList<>();
+        if (quest.has("finds")) for (JsonElement element : quest.getAsJsonArray("finds")) {
+            JsonObject find = element.getAsJsonObject();
+            finds.add(new Find(find.get("name").getAsString(), find.get("found").getAsBoolean()));
+        }
+        return finds;
     }
 
     private static List<String> strings(JsonObject object, String key) {
@@ -705,6 +718,9 @@ final class FishingJournalScreen extends Screen {
         if (quest.active()) {
             String progress = quest.count() > 1 ? " (" + quest.progress() + "/" + quest.count() + ")" : "";
             add.accept(Component.literal("» " + quest.step() + progress), INK);
+            // A search step: what to find, found ones ticked.
+            for (Find find : quest.finds())
+                add.accept(Component.literal((find.found() ? "   ✔ " : "   · ") + find.name()), find.found() ? INK_SOFT : INK);
             add.accept(Component.translatable(KEY + "quest.step", quest.number()), INK_SOFT);
         }
         if (!quest.outcome().isBlank()) add.accept(Component.literal(quest.outcome()).withStyle(net.minecraft.ChatFormatting.ITALIC), INK);

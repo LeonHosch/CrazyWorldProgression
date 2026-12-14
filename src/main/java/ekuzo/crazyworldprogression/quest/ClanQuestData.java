@@ -19,7 +19,7 @@ import java.util.UUID;
 
 /**
  * Clan quests, saved with the world: per clan and quest the shared progress (a quest log entry), the members who took
- * part, and per player the clan quests completed while they were offline (their rewards wait for them).
+ * part, the finds of the current search step (like the quest log's search vars, see QuestLog#SEARCH), and per player the clan quests completed while they were offline (their rewards wait for them).
  */
 public final class ClanQuestData extends SavedData {
     private record Stored(UUID clan, String quest, QuestLog.Entry entry, List<UUID> participants) {
@@ -37,7 +37,13 @@ public final class ClanQuestData extends SavedData {
                 Map<String, List<String>> pending = new HashMap<>();
                 data.pending.forEach((player, quests) -> pending.put(player.toString(), List.copyOf(quests)));
                 return pending;
-            })
+            }),
+            Codec.unboundedMap(Codec.STRING, Codec.unboundedMap(Codec.STRING, Codec.STRING)).optionalFieldOf("searches", Map.of())
+                    .forGetter(data -> {
+                        Map<String, Map<String, String>> searches = new HashMap<>();
+                        data.searches.forEach((clan, values) -> searches.put(clan.toString(), Map.copyOf(values)));
+                        return searches;
+                    })
     ).apply(instance, ClanQuestData::new));
     private static final SavedDataType<ClanQuestData> TYPE = new SavedDataType<>(CrazyWorldProgression.id("clan_quests"),
             ClanQuestData::new, CODEC, null);
@@ -45,10 +51,12 @@ public final class ClanQuestData extends SavedData {
     private final Map<UUID, Map<String, QuestLog.Entry>> entries = new HashMap<>();
     private final Map<UUID, Map<String, Set<UUID>>> participants = new HashMap<>();
     private final Map<UUID, List<String>> pending = new HashMap<>();
+    private final Map<UUID, Map<String, String>> searches = new HashMap<>();
 
     private ClanQuestData() { }
 
-    private ClanQuestData(List<Stored> stored, Map<String, List<String>> pending) {
+    private ClanQuestData(List<Stored> stored, Map<String, List<String>> pending, Map<String, Map<String, String>> searches) {
+        searches.forEach((clan, values) -> this.searches.put(UUID.fromString(clan), new HashMap<>(values)));
         for (Stored entry : stored) {
             entries.computeIfAbsent(entry.clan(), ignored -> new LinkedHashMap<>()).put(entry.quest(), entry.entry());
             participants.computeIfAbsent(entry.clan(), ignored -> new HashMap<>()).put(entry.quest(), new LinkedHashSet<>(entry.participants()));
@@ -81,6 +89,21 @@ public final class ClanQuestData extends SavedData {
             entries.getOrDefault(clan, new HashMap<>()).remove(quest);
             participants.getOrDefault(clan, new HashMap<>()).remove(quest);
         } else entries.computeIfAbsent(clan, ignored -> new LinkedHashMap<>()).put(quest, entry);
+        // Finds of search steps the clan is no longer on are forgotten.
+        Map<String, String> clanSearches = searches.get(clan);
+        if (clanSearches != null) {
+            String keep = entry != null && entry.active() ? QuestLog.searchKey(quest, entry.step()) : null;
+            clanSearches.keySet().removeIf(key -> key.startsWith(QuestLog.SEARCH + quest + ".") && !key.equals(keep));
+            if (clanSearches.isEmpty()) searches.remove(clan);
+        }
+        setDirty();
+    }
+
+    /** The clan's stored finds of a search step (QuestLog.searchKey), or null. */
+    String search(UUID clan, String key) { return searches.getOrDefault(clan, Map.of()).get(key); }
+
+    void setSearch(UUID clan, String key, String value) {
+        searches.computeIfAbsent(clan, ignored -> new HashMap<>()).put(key, value);
         setDirty();
     }
 

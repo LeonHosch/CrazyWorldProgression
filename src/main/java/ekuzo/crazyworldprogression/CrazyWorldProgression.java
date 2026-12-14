@@ -151,6 +151,8 @@ public class CrazyWorldProgression implements ModInitializer {
 			ekuzo.crazyworldprogression.dialog.DialogService.initialize();
 		}
 
+		if (CwpModule.ROADS.enabled()) ekuzo.crazyworldprogression.roads.RoadService.initialize();
+
 		// Content packs: export and import of everything built for the server (/cwp content).
 		ekuzo.crazyworldprogression.content.ContentPacks.initialize();
 

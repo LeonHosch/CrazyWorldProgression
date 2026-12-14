@@ -6,6 +6,7 @@
     "PackRepositoryWorldsMixin",
     "BuildModeDropMixin",
     "BuildModePickupMixin",
+    "QuestPickupMixin",
     "BossEncounterTargetMixin",
     "BuildupBlockUseMixin",
     "BuildupFarmlandMixin",

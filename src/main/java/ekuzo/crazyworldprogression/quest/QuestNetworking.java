@@ -174,6 +174,19 @@ public final class QuestNetworking {
                 item.addProperty("count", step == null ? 0 : step.count());
                 item.addProperty("number", path.size() + 1);
                 item.addProperty("steps", quest.steps().size());
+                item.add("map", mapInfo(player, quest, step));
+                if (step != null && step.type() == QuestDefinition.Type.SEARCH) {
+                    // A search step's finds, each with whether it was found.
+                    java.util.Set<Integer> found = QuestService.found(player, quest, step);
+                    JsonArray finds = new JsonArray();
+                    for (int i = 0; i < step.finds().size(); i++) {
+                        JsonObject find = new JsonObject();
+                        find.addProperty("name", step.finds().get(i).name());
+                        find.addProperty("found", found.contains(i));
+                        finds.add(find);
+                    }
+                    item.add("finds", finds);
+                }
             }
             item.addProperty("guide", status != QuestLogic.JournalStatus.DONE && QuestGuide.target(player, quest.id()) != null);
             item.add("done_steps", done);
@@ -198,6 +211,37 @@ public final class QuestNetworking {
         });
         root.add("reputation", reputation);
         return root.toString();
+    }
+
+    /**
+     * Where an active quest leads on maps: {@code goal} (dimension, x, z, label: the guide's target) and {@code area}
+     * (dimension, round, x, z, size_x, size_z: the step's area to search, where maps show it: moved by shown_at).
+     * Either may be missing.
+     */
+    private static JsonObject mapInfo(ServerPlayer player, QuestDefinition quest, QuestDefinition.Step step) {
+        JsonObject map = new JsonObject();
+        QuestGuide.Target target = QuestGuide.target(player, quest.id());
+        if (target != null) {
+            JsonObject goal = new JsonObject();
+            goal.addProperty("dimension", target.dimension());
+            goal.addProperty("x", target.x());
+            goal.addProperty("y", target.y());
+            goal.addProperty("z", target.z());
+            goal.addProperty("label", target.label());
+            map.add("goal", goal);
+        }
+        if (step != null && step.area() != null) {
+            QuestDefinition.Area area = step.area().shown();
+            JsonObject shape = new JsonObject();
+            shape.addProperty("dimension", area.dimension());
+            shape.addProperty("round", area.round());
+            shape.addProperty("x", area.x());
+            shape.addProperty("z", area.z());
+            shape.addProperty("size_x", area.sizeX());
+            shape.addProperty("size_z", area.sizeZ());
+            map.add("area", shape);
+        }
+        return map;
     }
 
     /** Rewards as players read them (NPC names instead of ids for reputation). */

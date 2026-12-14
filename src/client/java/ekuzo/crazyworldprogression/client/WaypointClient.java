@@ -39,6 +39,8 @@ public final class WaypointClient {
     public record Waypoint(Identifier dimension, double x, double y, double z) { }
 
     private static Waypoint active;
+    /** Where the arrow points for a goal (a route planner points along its route); by default the goal itself. */
+    private static java.util.function.Function<Waypoint, Vec3> steering = waypoint -> new Vec3(waypoint.x(), waypoint.y(), waypoint.z());
     private static final int SIDES = 12;
     private static final double HUD_DEPTH = 2.0;
     private static final double ARRIVAL_DISTANCE_SQUARED = 10.0 * 10.0;
@@ -81,6 +83,9 @@ public final class WaypointClient {
     }
 
     public static Waypoint active() { return active; }
+
+    /** Lets a route planner choose where the arrow points on the way to the goal. */
+    public static void setSteering(java.util.function.Function<Waypoint, Vec3> steer) { steering = steer; }
 
     public static void clear() { active = null; }
 
@@ -126,7 +131,7 @@ public final class WaypointClient {
         Vec3 anchor = camera.add(forward.scale(HUD_DEPTH)).add(up.scale(heightFromCenter));
 
         // Aim from the arrow's actual rendered position, including toward or away from the camera.
-        Vec3 destination = new Vec3(waypoint.x(), waypoint.y(), waypoint.z()).subtract(anchor);
+        Vec3 destination = steering.apply(waypoint).subtract(anchor);
         Vec3 axis = destination.lengthSqr() < 0.0001 ? forward : destination.normalize();
         Vec3 reference = Math.abs(axis.dot(right)) < 0.95 ? right : up;
         Vec3 cross = reference.subtract(axis.scale(axis.dot(reference))).normalize();

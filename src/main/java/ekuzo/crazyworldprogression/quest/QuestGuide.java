@@ -46,7 +46,17 @@ public final class QuestGuide {
         QuestDefinition.Step step = stepId == null ? null : quest.step(stepId);
         if (step == null) return null;
         if (step.location() != null) return at(player, step.location(), step.text());
-        return step.npc().isEmpty() ? null : nearest(player, step.npc());
+        if (!step.npc().isEmpty()) {
+            Target npc = nearest(player, step.npc());
+            if (npc != null || step.area() == null) return npc;
+        }
+        // A step with only an area: the middle of the area as maps show it (shown_at moves it; the map shows the whole
+        // area to search).
+        if (step.area() != null) {
+            QuestDefinition.Area shown = step.area().shown();
+            return new Target(shown.dimension(), shown.centerX(), player.getY(), shown.centerZ(), step.text());
+        }
+        return null;
     }
 
     private static Target startTarget(ServerPlayer player, QuestDefinition quest) {

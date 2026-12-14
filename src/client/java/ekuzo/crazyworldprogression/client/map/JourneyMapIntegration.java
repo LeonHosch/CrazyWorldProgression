@@ -39,7 +39,9 @@ import java.util.Objects;
  *   <li>fog over everything a content mod marks as not mappable (MapData.setFogProvider);</li>
  *   <li>the landmarks a content mod provides (MapData.setLandmarkProvider, for example boss encounters) the player
  *       has been near, as their outline and icon with name and detail; greyed out while inactive;</li>
- *   <li>"Navigate here" in the fullscreen map's right-click menu, which points CWP's coordinate guide there.</li>
+ *   <li>"Navigate here" in the fullscreen map's right-click menu, which points CWP's coordinate guide there;</li>
+ *   <li>roads, the route the guide follows, and active quests' goals and search areas ({@link JourneyMapLayers}),
+ *       in the colors and icons of {@link MapStyle}.</li>
  * </ul>
  * Pocket instances and pocket editors reuse their dimensions, so after the player leaves one (or disconnects inside
  * one) its JourneyMap data is deleted from the client ({@link #clearDimension}); the next pocket in that slot starts
@@ -55,6 +57,7 @@ public final class JourneyMapIntegration implements IClientPlugin {
     private static final int INACTIVE_COLOR = 0x8A8A8A;
     private static final Identifier PORTAL_ICON = CrazyWorldProgression.id("textures/map/portal.png");
     private IClientAPI api;
+    private JourneyMapLayers layers;
     private String shown = "";
     private String landmarksShown = "";
     private final List<Displayable> landmarkOverlays = new ArrayList<>();
@@ -68,6 +71,7 @@ public final class JourneyMapIntegration implements IClientPlugin {
     @Override
     public void initialize(IClientAPI api) {
         this.api = api;
+        this.layers = new JourneyMapLayers(api);
         // Only players on the radar: every other entity is hidden.
         ClientEventRegistry.ENTITY_RADAR_UPDATE_EVENT.subscribe(MOD_ID, event -> {
             if (event.getType() == EntityRadarUpdateEvent.EntityType.MOB) event.cancel();
@@ -88,8 +92,10 @@ public final class JourneyMapIntegration implements IClientPlugin {
 
     /** Twice a second: redraws the overlays when zones, discoveries, the fog or the dimension changed. */
     private void refresh(Minecraft client) {
-        if (client.level == null || client.player == null || client.player.tickCount % 10 != 0) return;
+        if (client.level == null || client.player == null) return;
         ResourceKey<Level> dimension = client.level.dimension();
+        layers.tick(client, dimension);
+        if (client.player.tickCount % 10 != 0) return;
         MapData.Fog fog = MapData.fog(dimension);
         String state = MapData.version() + "|" + dimension.identifier() + "|" + fog + "|" + MapData.portals().size();
         if (state.equals(shown)) {
@@ -98,6 +104,7 @@ public final class JourneyMapIntegration implements IClientPlugin {
         }
         shown = state;
         api.removeAll(MOD_ID);
+        layers.forget();
         landmarkOverlays.clear();
         landmarksShown = "";
         refreshLandmarks(dimension);

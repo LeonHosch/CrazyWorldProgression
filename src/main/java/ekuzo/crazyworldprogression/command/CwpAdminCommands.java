@@ -75,6 +75,7 @@ public final class CwpAdminCommands {
                 .then(PortalCommands.adminBranch())
                 .then(ekuzo.crazyworldprogression.portals.WorkshopHelpers.commandBranch())
                 .then(ekuzo.crazyworldprogression.content.ContentCommands.branch())
+                .then(ekuzo.crazyworldprogression.roads.RoadService.commandBranch())
                 .then(Commands.literal("sources").executes(CwpAdminCommands::sources))
                 .then(Commands.literal("reload").executes(CwpAdminCommands::reload))
                 .then(Commands.literal("wipe").executes(context -> {
@@ -418,6 +419,10 @@ public final class CwpAdminCommands {
                     ? ", " + ekuzo.crazyworldprogression.npc.Npcs.reload(context.getSource().getServer()) + " NPCs, "
                     + ekuzo.crazyworldprogression.quest.QuestService.reload(context.getSource().getServer()) + " quests, "
                     + ekuzo.crazyworldprogression.dialog.DialogService.reload(context.getSource().getServer()) + " dialogs" : "";
+            if (ekuzo.crazyworldprogression.config.CwpModule.ROADS.enabled()) {
+                ekuzo.crazyworldprogression.roads.RoadSettings.reload();
+                story += ", roads";
+            }
             int portalRequirements = ekuzo.crazyworldprogression.portals.PortalRequirements.reload();
             story += ", requirements for " + portalRequirements + " portal(s)";
             int removedEvents = RandomEventService.reconcileDefinitions(context.getSource().getServer());

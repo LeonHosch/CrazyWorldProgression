@@ -1,5 +1,6 @@
 package ekuzo.crazyworldprogression.roads;
 
+import java.math.BigDecimal;
 import ekuzo.crazyworldprogression.CrazyWorldProgression;
 import ekuzo.crazyworldprogression.config.DefinitionFolder;
 import ekuzo.crazyworldprogression.npc.Npcs;
@@ -136,4 +137,51 @@ public final class RoadSettings {
     }
 
     private static int clamp(int value, int min, int max) { return Math.max(min, Math.min(max, value)); }
+
+    /** The values as roads.yml (with the same explanations as the default file); {@link #parse} reads it back. */
+    public static String render(Values values) {
+        StringBuilder blocks = new StringBuilder();
+        values.blocks().entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .forEach(entry -> blocks.append("  ").append(entry.getKey()).append(": ").append(entry.getValue()).append('\n'));
+        if (values.blocks().isEmpty()) blocks.append("  {}\n");
+        String penalty = BigDecimal.valueOf(values.offroadPenalty()).stripTrailingZeros().toPlainString();
+        if (!penalty.contains(".")) penalty += ".0";
+        return TEMPLATE.substring(0, TEMPLATE.indexOf("# Mount speed"))
+                + "# Mount speed in percent on every block that is not listed under blocks (100: unchanged).\n"
+                + "default_speed: " + values.defaultSpeed() + "\n\n"
+                + "# The blocks that count as road, each with the mount speed on it in percent.\n"
+                + "blocks:" + (values.blocks().isEmpty() ? " {}\n" : "\n" + blocks)
+                + "\n"
+                + "# What counts as a real road: single road blocks, small patches and squares are not shown or routed over.\n"
+                + "detection:\n"
+                + "  # A road must stretch at least this many blocks along its longer side ...\n"
+                + "  min_length: " + values.minLength() + "\n"
+                + "  # ... and consist of at least this many road blocks.\n"
+                + "  min_blocks: " + values.minBlocks() + "\n"
+                + "  # Gaps of up to this many blocks (a door, a bridge of other blocks) still connect road pieces.\n"
+                + "  bridge_gap: " + values.bridgeGap() + "\n\n"
+                + "# The route planner (the guide arrow and the route on the map).\n"
+                + "routing:\n"
+                + "  # How much worse walking off-road is than its speed alone says. Higher: routes keep to roads more.\n"
+                + "  offroad_penalty: " + penalty + "\n"
+                + "  # Blocks away from the route before it is planned again.\n"
+                + "  reroute_distance: " + values.rerouteDistance() + "\n"
+                + "  # How far around the start and the goal roads are looked for.\n"
+                + "  entry_range: " + values.entryRange() + "\n";
+    }
+
+    /**
+     * Writes the values to roads.yml (checked by reading them back first) and applies them at once, as a reload
+     * would: the road network is checked again and players get the new settings.
+     */
+    public static Values save(Values changed) throws IOException {
+        String yaml = render(changed);
+        Values checked = parse(yaml);
+        Path file = file();
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, yaml, StandardCharsets.UTF_8);
+        values = checked;
+        version++;
+        return checked;
+    }
 }

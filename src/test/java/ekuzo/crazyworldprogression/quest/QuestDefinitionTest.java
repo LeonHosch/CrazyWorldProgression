@@ -296,4 +296,74 @@ class QuestDefinitionTest {
         assertEquals(java.util.Set.of("other"), done.withoutStaleSearches().vars().keySet());
         assertEquals("0,1,3", QuestLog.foundValue(List.of(3, 0, 1)));
     }
+
+    @Test
+    void placedFinds() {
+        QuestDefinition quest = FOLDER.parse("""
+                steps:
+                  - id: ruins
+                    type: search
+                    area: {x: 0, z: 0, radius: 40}
+                    finds:
+                      - name: Diary
+                        item: writable_book
+                        at: {x: 3, y: 64, z: -5.5}
+                        pages: ["Day one", "Day two"]
+                      - name: Sword
+                        item: iron_sword
+                        at: {x: 10, y: 65, z: 2}
+                        on: wall
+                        facing: west
+                        keep: true
+                      - name: Skull
+                        block: skeleton_skull
+                """, "ruins");
+        List<QuestDefinition.Find> finds = quest.step("ruins").finds();
+        assertEquals(new QuestDefinition.Placed(3, 64, -6, false, "", false, List.of("Day one", "Day two"), ""), finds.get(0).placed());
+        assertEquals(new QuestDefinition.Placed(10, 65, 2, true, "west", true, List.of(), ""), finds.get(1).placed());
+        assertNull(finds.get(2).placed());
+        // Where the items sit: on the floor in the middle; on the wall side opposite the facing.
+        assertArrayEquals(new double[] {3.5, 64.035, -5.5}, QuestProps.position(finds.get(0).placed()), 1e-9);
+        assertArrayEquals(new double[] {10.96, 65.5, 2.5}, QuestProps.position(finds.get(1).placed()), 1e-9);
+        assertEquals(90F, QuestProps.yaw("west"));
+    }
+
+    @Test
+    void placedFindErrors() {
+        String step = "steps:\n  - type: search\n    area: {x: 0, z: 0, radius: 10}\n    finds:\n      - name: Thing\n";
+        java.util.function.Function<String, String> error = fields -> assertThrows(IllegalArgumentException.class,
+                () -> FOLDER.parse(step + fields, "bad")).getMessage();
+        assertTrue(error.apply("        block: stone\n        at: {x: 1, y: 2, z: 3}\n").contains("needs item"));
+        assertTrue(error.apply("        item: \"#flowers\"\n        at: {x: 1, y: 2, z: 3}\n").contains("not a tag"));
+        assertTrue(error.apply("        item: stick\n        at: {x: 1, z: 3}\n").contains("numbers x, y and z"));
+        assertTrue(error.apply("        item: stick\n        at: {x: 1, y: 2, z: 3}\n        on: ceiling\n").contains("ground or wall"));
+        assertTrue(error.apply("        item: stick\n        at: {x: 1, y: 2, z: 3}\n        on: wall\n").contains("needs facing"));
+        assertTrue(error.apply("        item: stick\n        at: {x: 50, y: 2, z: 3}\n").contains("outside"));
+        assertTrue(error.apply("        item: stick\n        at: {x: 1, y: 2, z: 3}\n        pages: [hi]\n").contains("writable_book"));
+        assertTrue(error.apply("        item: stick\n        keep: true\n").contains("only goes with at"));
+    }
+
+    @Test
+    void questItemRules() {
+        QuestItems.Tag tag = new QuestItems.Tag("ruins_quest", "ruins", "Diary", false);
+        assertEquals(tag, QuestItems.Tag.read(tag.write()));
+        QuestItems.Tag kept = new QuestItems.Tag("ruins_quest", "ruins", "Sword", true);
+        assertEquals(kept, QuestItems.Tag.read(kept.write()));
+        assertNull(QuestItems.Tag.read(new net.minecraft.nbt.CompoundTag()));
+        // Removed when its own quest ends, unless keep.
+        assertTrue(tag.removedWhenEnded("ruins_quest"));
+        assertFalse(tag.removedWhenEnded("other"));
+        assertFalse(kept.removedWhenEnded("ruins_quest"));
+        // Lost: a found placed find whose item is not carried; other finds never count as lost.
+        List<QuestDefinition.Find> finds = List.of(
+                new QuestDefinition.Find("Diary", "item", "minecraft:writable_book",
+                        new QuestDefinition.Placed(0, 0, 0, false, "", false, List.of(), "")),
+                new QuestDefinition.Find("Skull", "block", "minecraft:skeleton_skull"),
+                new QuestDefinition.Find("Sword", "item", "minecraft:iron_sword",
+                        new QuestDefinition.Placed(1, 0, 0, true, "west", false, List.of(), "")));
+        assertEquals(List.of(), QuestItems.lost(finds, java.util.Set.of(0, 1), java.util.Set.of("Diary")));
+        assertEquals(List.of("Diary"), QuestItems.lost(finds, java.util.Set.of(0, 1), java.util.Set.of()));
+        assertEquals(List.of("Sword"), QuestItems.lost(finds, java.util.Set.of(2), java.util.Set.of("Diary")));
+        assertEquals(List.of(), QuestItems.lost(finds, java.util.Set.of(), java.util.Set.of()));
+    }
 }

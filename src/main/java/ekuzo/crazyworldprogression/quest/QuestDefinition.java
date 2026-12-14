@@ -107,6 +107,17 @@ import java.util.Set;
  *         entity: minecraft:armor_stand   #   entity (id, MobForge template or tag, like kill steps): killing it inside
  *                              #   the area, or right-clicking it when it is not a living mob (armor stands, item
  *                              #   frames, NPCs)
+ *       - name: Old letter
+ *         item: minecraft:written_book    # an item find can be placed in the world instead of found as a drop:
+ *         at: {x: 415, y: 64, z: 80}      #   the block it lies in (inside the area)
+ *         on: wall                        #   ground (default) or wall: hung like in an item frame (no frame)
+ *         facing: south                   #   for wall: away from the wall (north, south, east or west)
+ *         pages: ["Day 3. The well is dry...", "They came at night."]   # optional book text (author: optional)
+ *         keep: false                     #   true: the item stays after the quest
+ *                              # placed finds show only to players on the step who have not found them; right-click
+ *                              # gives the item as a quest item (no dropping or putting away, kept on death, gone
+ *                              # when the quest ends but kept in the journal's collection). Losing it anyway (a bug,
+ *                              # an admin) resets the whole search step
  *   - id: bread
  *     text: Bring the guard 5 bread
  *     type: deliver            # the NPC's dialog gets an option to hand the items in (taken from the inventory)
@@ -251,9 +262,32 @@ public record QuestDefinition(String id, String title, String description, List<
         }
     }
 
-    /** One find of a search step: its shown name and what finds it ({@code kind} item, block or entity, and the id). */
-    public record Find(String name, String kind, String target) {
+    /**
+     * One find of a search step: its shown name and what finds it ({@code kind} item, block or entity, and the id).
+     * {@code placed} (null: none) puts an item find into the world as a quest prop (see {@link Placed}).
+     */
+    public record Find(String name, String kind, String target, Placed placed) {
         public static final List<String> KINDS = List.of("item", "block", "entity");
+
+        public Find(String name, String kind, String target) { this(name, kind, target, null); }
+    }
+
+    /**
+     * An item find placed in the world ({@code at}): the item lies on the ground of block (x, y, z) or hangs on a wall
+     * there like in an item frame (without one), facing {@code facing} (north, south, east or west: away from the
+     * wall). Only players on the step who have not found it yet see it; right-clicking it gives them the item as a
+     * quest item and counts the find. Quest items cannot be dropped or put away and stay on death; they leave the
+     * inventory when the quest ends ({@code keep}: they stay) and are kept in the journal's collection. {@code pages}
+     * (and {@code author}) write a book's text into a writable or written book.
+     */
+    public record Placed(int x, int y, int z, boolean wall, String facing, boolean keep, List<String> pages, String author) {
+        public static final List<String> FACINGS = List.of("north", "south", "east", "west");
+
+        public Placed {
+            pages = pages == null ? List.of() : List.copyOf(pages);
+            facing = facing == null ? "" : facing;
+            author = author == null ? "" : author;
+        }
     }
 
     /**
@@ -436,6 +470,9 @@ public record QuestDefinition(String id, String title, String description, List<
             if (area == null) throw new IllegalArgumentException(where + ": a search step needs area");
             finds = finds(fields.get("finds"), where);
             count = finds.size();
+            for (Find find : finds)
+                if (find.placed() != null && !area.contains(area.dimension(), find.placed().x() + 0.5, find.placed().z() + 0.5))
+                    throw new IllegalArgumentException(where + " (" + find.name() + "): at lies outside the step's area");
         } else if (fields.containsKey("finds")) {
             throw new IllegalArgumentException(where + ": only search steps have finds");
         }
@@ -472,9 +509,42 @@ public record QuestDefinition(String id, String title, String description, List<
                     throw new IllegalArgumentException(at + " (" + name + "): block takes a block id, not a tag");
                 if (!target.contains(":")) target = target.startsWith("#") ? "#minecraft:" + target.substring(1) : "minecraft:" + target;
             }
-            finds.add(new Find(name, kind, target));
+            finds.add(new Find(name, kind, target, placed(fields, kind, target, at + " (" + name + ")")));
         }
         return finds;
+    }
+
+    /** A find's at/on/facing/keep/pages/author, or null without at. */
+    static Placed placed(Map<String, Object> fields, String kind, String target, String where) {
+        // YAML 1.1 reads the key on as the boolean true.
+        if (!fields.containsKey("on") && fields.containsKey("true")) {
+            fields = new java.util.LinkedHashMap<>(fields);
+            fields.put("on", fields.remove("true"));
+        }
+        if (!fields.containsKey("at")) {
+            for (String key : List.of("on", "facing", "keep", "pages", "author"))
+                if (fields.containsKey(key)) throw new IllegalArgumentException(where + ": " + key + " only goes with at");
+            return null;
+        }
+        if (!kind.equals("item") || target.startsWith("#"))
+            throw new IllegalArgumentException(where + ": at places an item, so the find needs item with an item id (not a tag)");
+        Map<String, Object> at = DefinitionFolder.map(fields.get("at"), where + " at");
+        for (String axis : List.of("x", "y", "z"))
+            if (!(at.get(axis) instanceof Number)) throw new IllegalArgumentException(where + ": at needs numbers x, y and z");
+        String on = DefinitionFolder.string(fields, "on", "ground").trim().toLowerCase(Locale.ROOT);
+        if (!on.equals("ground") && !on.equals("wall")) throw new IllegalArgumentException(where + ": on must be ground or wall");
+        String facing = DefinitionFolder.string(fields, "facing", "").trim().toLowerCase(Locale.ROOT);
+        if (on.equals("wall") && !Placed.FACINGS.contains(facing))
+            throw new IllegalArgumentException(where + ": on: wall needs facing: north, south, east or west (away from the wall)");
+        if (on.equals("ground") && !facing.isEmpty() && !Placed.FACINGS.contains(facing))
+            throw new IllegalArgumentException(where + ": facing must be north, south, east or west");
+        List<String> pages = fields.containsKey("pages") ? DefinitionFolder.strings(fields, "pages") : List.of();
+        if ((!pages.isEmpty() || fields.containsKey("author"))
+                && !target.equals("minecraft:writable_book") && !target.equals("minecraft:written_book"))
+            throw new IllegalArgumentException(where + ": pages and author need a writable_book or written_book");
+        return new Placed((int) Math.floor(((Number) at.get("x")).doubleValue()), (int) Math.floor(((Number) at.get("y")).doubleValue()),
+                (int) Math.floor(((Number) at.get("z")).doubleValue()), on.equals("wall"), facing,
+                DefinitionFolder.bool(fields, "keep", false), pages, DefinitionFolder.string(fields, "author", "").trim());
     }
 
     /**

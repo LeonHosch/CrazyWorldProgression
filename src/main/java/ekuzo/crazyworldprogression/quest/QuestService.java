@@ -51,6 +51,12 @@ public final class QuestService {
     /** Registered when this class loads (CwpContent), so saved progress loads even while the part is off. */
     public static final AttachmentType<QuestLog> LOG = AttachmentRegistry.create(CrazyWorldProgression.id("quests"),
             builder -> builder.persistent(QuestLog.CODEC).copyOnDeath().initializer(() -> QuestLog.EMPTY));
+    /** Each player's collected quest items (QuestItems) per quest id, in the order they were found. */
+    public static final AttachmentType<Map<String, List<net.minecraft.world.item.ItemStack>>> COLLECTION = AttachmentRegistry.create(
+            CrazyWorldProgression.id("quest_collection"), builder -> builder
+                    .persistent(com.mojang.serialization.Codec.unboundedMap(com.mojang.serialization.Codec.STRING,
+                            net.minecraft.world.item.ItemStack.CODEC.listOf()))
+                    .copyOnDeath().initializer(Map::of));
     public static final double PARTY_RANGE = 32, TALK_RANGE = 10;
     /** The quest day last seen by the tick (dailies end when it changes). */
     private static long lastDay = Long.MIN_VALUE;
@@ -59,6 +65,8 @@ public final class QuestService {
 
     public static void initialize() {
         QuestNetworking.initialize();
+        QuestItems.initialize();
+        QuestProps.initialize();
         if (CwpModule.MOBFORGE.enabled()) QuestNatives.register();
         ServerLifecycleEvents.SERVER_STARTED.register(server -> reload(server));
         ServerLivingEntityEvents.AFTER_DEATH.register(QuestService::killed);
@@ -95,7 +103,9 @@ public final class QuestService {
                 }
                 reach(player);
                 placeStarts(player);
+                QuestItems.checkLost(player);
             }
+            QuestProps.tick(server);
         });
         Npcs.onDeath((npc, npcId, tag, level, position) -> npcDied(level.getServer(), npcId));
         Npcs.onArrival(QuestService::npcArrived);
@@ -274,6 +284,7 @@ public final class QuestService {
             data.put(clan.id(), questId, change.log().entry(questId));
             for (ServerPlayer member : online(player.level().getServer(), clan)) {
                 member.sendSystemMessage(Component.literal("Clan quest failed: " + quest.title()).withStyle(ChatFormatting.RED));
+                ended(member, quest.id());
                 refresh(member);
             }
             return true;
@@ -290,6 +301,7 @@ public final class QuestService {
     public static void reset(ServerPlayer player, String questId) {
         QuestDefinition quest = DEFINITIONS.get(questId);
         save(player, log(player).with(questId, null));
+        ended(player, questId);
         SocialData.Clan clan = quest != null && quest.clan() ? clan(player) : null;
         if (clan != null) {
             ClanQuestData.get(player.level().getServer()).put(clan.id(), questId, null);
@@ -331,6 +343,7 @@ public final class QuestService {
      */
     private static void apply(ServerPlayer player, QuestDefinition quest, QuestLogic.Change change, int completionsBefore) {
         save(player, change.log());
+        if (!change.log().active(quest.id())) ended(player, quest.id());
         boolean rewarded = QuestLogic.rewarded(quest, completionsBefore);
         if (rewarded) for (QuestDefinition.Step step : change.finished())
             QuestRewards.give(player, step.rewards(), quest.id() + "/" + step.id());
@@ -363,8 +376,25 @@ public final class QuestService {
         player.level().playSound(null, player.blockPosition(), SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.6F, 1.2F);
     }
 
+    /** The quest ended for the player (completed, failed, reset): its quest items leave the inventory (not keep ones). */
+    private static void ended(ServerPlayer player, String questId) {
+        if (QuestItems.removeEnded(player, questId) > 0)
+            player.sendSystemMessage(Component.literal("The quest items of this quest are now kept in your journal's collection.")
+                    .withStyle(ChatFormatting.GRAY));
+    }
+
+    /** A search step starts over for the player (a quest item of it was lost): its finds forgotten, progress 0. */
+    static void restartStep(ServerPlayer player, QuestDefinition quest, QuestDefinition.Step step) {
+        QuestLog log = log(player);
+        QuestLog.Entry entry = log.entry(quest.id());
+        if (entry == null || !entry.active() || !entry.step().equals(step.id())) return;
+        save(player, log.with(quest.id(), entry.at(QuestLog.Status.ACTIVE, step.id(), 0)).var(QuestLog.searchKey(quest.id(), step.id()), null));
+        refresh(player);
+    }
+
     /** Syncs the tracker and journal, keeps the tracked quest active, and guides to its goal. */
     private static void refresh(ServerPlayer player) {
+        QuestProps.refresh(player);
         QuestLog view = view(player);
         QuestLog own = log(player);
         if (!own.tracked().isEmpty() && !view.active(own.tracked())) save(player, own.track(QuestLogic.nextTracked(view)));
@@ -618,6 +648,7 @@ public final class QuestService {
             if (QuestLogic.rewarded(quest, clanCompletionsBefore))
                 QuestRewards.giveClan(server, clan, quest.rewardsFor(done.outcome()), quest.title());
             data.clearParticipants(clan.id(), quest.id());
+            for (ServerPlayer member : online(server, clan)) ended(member, quest.id());
             for (ServerPlayer member : online(server, clan))
                 if (!participants.contains(member.getUUID()))
                     member.sendSystemMessage(Component.literal("Your clan completed " + quest.title()
@@ -757,7 +788,7 @@ public final class QuestService {
                 step -> counts(step, stack) && step.inArea(dimension, x, z), count);
         List<String> tags = stack.typeHolder().tags().map(tag -> tag.location().toString()).toList();
         String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
-        searched(Set.of(player), dimension, x, z, find -> find.kind().equals("item")
+        searched(Set.of(player), dimension, x, z, find -> find.kind().equals("item") && find.placed() == null
                 && QuestLogic.itemMatches(find.target(), id, tags));
     }
 

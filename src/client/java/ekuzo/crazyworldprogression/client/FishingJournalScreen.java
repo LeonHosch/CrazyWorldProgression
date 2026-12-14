@@ -71,7 +71,7 @@ final class FishingJournalScreen extends Screen {
     /** Entities shown on the collectible page, by entity type ID. */
     private static final Map<String, LivingEntity> PREVIEWS = new HashMap<>();
 
-    private static final List<String> COMPLETIONS = List.of("quests", "reputation", "dungeons", "raids");
+    private static final List<String> COMPLETIONS = List.of("quests", "collection", "reputation", "dungeons", "raids");
 
     private record Category(String id, Component name, Identifier unknown, Identifier locked, List<Place> places) {
         boolean collectibles() { return COLLECTIBLES.contains(id); }
@@ -103,7 +103,7 @@ final class FishingJournalScreen extends Screen {
     private record Quest(String id, String title, String description, String status, String chain, int order, String giver,
                          String start, boolean repeatable, boolean daily, boolean clan, int completions, List<String> doneSteps,
                          String step, int progress, int count, int number, int steps, boolean guide, String outcome,
-                         List<String> rewards, List<Find> finds) {
+                         List<String> rewards, List<Find> finds, List<ItemStack> collected) {
         boolean active() { return status.equals("active"); }
         /** Not started yet: shown as "???". */
         boolean secret() { return title.isEmpty(); }
@@ -234,7 +234,8 @@ final class FishingJournalScreen extends Screen {
                     active ? quest.get("progress").getAsInt() : 0, active ? quest.get("count").getAsInt() : 0,
                     active ? quest.get("number").getAsInt() : 0, active ? quest.get("steps").getAsInt() : 0,
                     quest.has("guide") && quest.get("guide").getAsBoolean(),
-                    quest.has("outcome") ? quest.get("outcome").getAsString() : "", strings(quest, "rewards"), finds(quest)));
+                    quest.has("outcome") ? quest.get("outcome").getAsString() : "", strings(quest, "rewards"), finds(quest),
+                    stacks(quest, "collected")));
         }
         quests.sort(java.util.Comparator.comparingInt(Quest::group)
                 .thenComparing(quest -> !quest.id().equals(trackedQuest))
@@ -247,6 +248,17 @@ final class FishingJournalScreen extends Screen {
         for (Quest quest : quests)
             places.add(new Place(Component.literal(quest.secret() ? "???" : quest.title()), List.of(), List.of(), null, quest));
         categories.add(new Category("quests", Component.translatable(KEY + "category.quests"), null, null, List.copyOf(places)));
+        // The collection: per quest the quest items the player collected on it, as slots like loot.
+        List<Place> collection = new ArrayList<>();
+        for (Quest quest : quests) {
+            if (quest.collected().isEmpty()) continue;
+            List<Fish> items = quest.collected().stream().map(stack -> new Fish("caught", stack, 0, List.of())).toList();
+            collection.add(new Place(Component.literal(quest.secret() ? "???" : quest.title()), items,
+                    List.of(new Group(Component.translatable(KEY + "collected"), 0, items)), null, null));
+        }
+        if (!collection.isEmpty())
+            categories.add(new Category("collection", Component.translatable(KEY + "category.collection"), null, null,
+                    List.copyOf(collection)));
         List<Place> reputation = new ArrayList<>();
         if (root.has("reputation")) for (JsonElement element : root.getAsJsonArray("reputation")) {
             JsonObject entry = element.getAsJsonObject();
@@ -268,6 +280,17 @@ final class FishingJournalScreen extends Screen {
             finds.add(new Find(find.get("name").getAsString(), find.get("found").getAsBoolean()));
         }
         return finds;
+    }
+
+    /** Item stacks the server sent as JSON (ItemStack's codec); ones that do not decode are left out. */
+    private static List<ItemStack> stacks(JsonObject object, String key) {
+        List<ItemStack> stacks = new ArrayList<>();
+        Minecraft client = Minecraft.getInstance();
+        if (!object.has(key) || client.level == null) return stacks;
+        var ops = client.level.registryAccess().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
+        for (JsonElement element : object.getAsJsonArray(key))
+            ItemStack.CODEC.parse(ops, element).result().ifPresent(stacks::add);
+        return stacks;
     }
 
     private static List<String> strings(JsonObject object, String key) {
@@ -476,6 +499,7 @@ final class FishingJournalScreen extends Screen {
             else if (hovered) graphics.fill(pageX - 2, y - 2, pageX + PAGE - 14, y + ROW - 2, 0x20000000);
             String count = place.quest() != null ? questMark(place.quest()) : place.rep() != null ? String.valueOf(place.rep().value())
                     : place.collectible() != null ? place.collectible().selected() ? "✔" : ""
+                    : categories.get(category).id().equals("collection") ? String.valueOf(place.items().size())
                     : place.found() + "/" + place.items().size();
             int countWidth = font.width(count);
             String name = font.plainSubstrByWidth(place.name().getString(), PAGE - 26 - countWidth);
@@ -651,13 +675,14 @@ final class FishingJournalScreen extends Screen {
             else graphics.centeredText(font, Component.literal(questGlyph(entry.id())), pageX + 12, y + 5, ACCENT);
             graphics.text(font, Component.literal(font.plainSubstrByWidth(entry.name().getString(), PAGE - 60)), pageX + 24, y + 5, INK, false);
             String count = entry.quests() ? entry.found() + "/" + entry.total()
-                    : entry.id().equals("reputation") ? String.valueOf(entry.places().size()) : entry.found() + "/" + entry.total();
+                    : entry.id().equals("reputation") ? String.valueOf(entry.places().size())
+                    : entry.id().equals("collection") ? String.valueOf(entry.found()) : entry.found() + "/" + entry.total();
             graphics.text(font, Component.literal(count), pageX + PAGE - 18 - font.width(count), y + 5, INK_SOFT, false);
         }
     }
 
     private static String questGlyph(String category) {
-        return category.equals("reputation") ? "♥" : "!";
+        return category.equals("reputation") ? "♥" : category.equals("collection") ? "❖" : "!";
     }
 
     private static String questMark(Quest quest) {
@@ -742,9 +767,26 @@ final class FishingJournalScreen extends Screen {
         graphics.fill(rightX, top + 19, rightX + PAGE - 20, top + 20, INK_SOFT);
         int areaTop = top + 24, areaBottom = top + HEIGHT - 42;
         int y = areaTop - lootScroll;
-        for (var line : questLines(quest)) {
+        List<Map.Entry<net.minecraft.util.FormattedCharSequence, Integer>> lines = questLines(quest);
+        for (var line : lines) {
             if (y >= areaTop && y + 9 <= areaBottom) graphics.text(font, line.getKey(), rightX, y, line.getValue(), false);
             y += 10;
+        }
+        if (showsCollected(quest)) {
+            if (y + 2 >= areaTop && y + 11 <= areaBottom)
+                graphics.text(font, Component.translatable(KEY + "collected"), rightX, y + 2, ACCENT, false);
+            ItemStack hovered = null;
+            for (int index = 0; index < quest.collected().size(); index++) {
+                int[] slot = collectedSlot(quest, index);
+                if (slot[1] < areaTop || slot[1] + SLOT - 2 > areaBottom) continue;
+                graphics.fill(slot[0], slot[1], slot[0] + SLOT - 2, slot[1] + SLOT - 2, PAPER_SHADE);
+                graphics.outline(slot[0], slot[1], SLOT - 2, SLOT - 2, 0x60000000);
+                graphics.item(quest.collected().get(index), slot[0] + 2, slot[1] + 2);
+                if (mouseX >= slot[0] && mouseX < slot[0] + SLOT - 2 && mouseY >= slot[1] && mouseY < slot[1] + SLOT - 2)
+                    hovered = quest.collected().get(index);
+            }
+            if (hovered != null)
+                graphics.setComponentTooltipForNextFrame(font, Screen.getTooltipFromItem(Minecraft.getInstance(), hovered), mouseX, mouseY);
         }
         int[][] buttons = questButtons(quest);
         boolean tracked = quest.id().equals(trackedQuest);
@@ -755,6 +797,33 @@ final class FishingJournalScreen extends Screen {
         boolean autoHovered = mouseX >= auto[0] && mouseX < auto[0] + auto[2] && mouseY >= auto[1] && mouseY < auto[1] + auto[3];
         graphics.text(font, Component.translatable(KEY + (autoGuide ? "quest.auto_on" : "quest.auto_off")), auto[0], auto[1] + 1,
                 autoHovered ? ACCENT : INK_SOFT, false);
+    }
+
+    /** Completed quests show the quest items collected on them under their text. */
+    private static boolean showsCollected(Quest quest) { return quest.status().equals("done") && !quest.collected().isEmpty(); }
+
+    /** Height of the collected items under a quest's text: the heading and the rows of slots. */
+    private static int collectedHeight(Quest quest) {
+        return showsCollected(quest) ? 14 + ((quest.collected().size() + COLUMNS - 1) / COLUMNS) * SLOT : 0;
+    }
+
+    /** Where a collected item's slot is on a quest page (x, y), as drawn. */
+    private int[] collectedSlot(Quest quest, int index) {
+        int rightX = left + WIDTH / 2 + 10;
+        int y = top + 24 - lootScroll + questLines(quest).size() * 10 + 14;
+        return new int[] {rightX + (index % COLUMNS) * SLOT, y + (index / COLUMNS) * SLOT};
+    }
+
+    /** The collected item under the mouse on a quest page, or -1. */
+    private int collectedAt(Quest quest, double mouseX, double mouseY) {
+        if (!showsCollected(quest)) return -1;
+        int areaTop = top + 24, areaBottom = top + HEIGHT - 42;
+        for (int index = 0; index < quest.collected().size(); index++) {
+            int[] slot = collectedSlot(quest, index);
+            if (slot[1] < areaTop || slot[1] + SLOT - 2 > areaBottom) continue;
+            if (mouseX >= slot[0] && mouseX < slot[0] + SLOT - 2 && mouseY >= slot[1] && mouseY < slot[1] + SLOT - 2) return index;
+        }
+        return -1;
     }
 
     private void questButton(GuiGraphicsExtractor graphics, int[] button, String key, boolean active, int mouseX, int mouseY) {
@@ -776,6 +845,7 @@ final class FishingJournalScreen extends Screen {
     }
 
     private List<Component> tooltip(Fish fish, Category open) {
+        if (open.id().equals("collection")) return Screen.getTooltipFromItem(Minecraft.getInstance(), fish.item());
         return switch (fish.state()) {
             case "caught" -> List.of(fish.item().getHoverName());
             case "locked" -> List.of(Component.literal("???"),
@@ -785,8 +855,50 @@ final class FishingJournalScreen extends Screen {
         };
     }
 
+    /** The item of a loot page slot under the mouse (the same layout as drawn), or null. */
+    private Fish lootAt(Place place, double mouseX, double mouseY) {
+        int rightX = left + WIDTH / 2 + 10, areaTop = top + 24, areaBottom = top + HEIGHT - 18;
+        int y = areaTop - lootScroll;
+        for (Group group : place.groups()) {
+            y += HEADER;
+            for (int index = 0; index < group.fish().size(); index++) {
+                int x = rightX + (index % COLUMNS) * SLOT, slotY = y + (index / COLUMNS) * SLOT;
+                if (slotY < areaTop || slotY + SLOT - 2 > areaBottom) continue;
+                if (mouseX >= x && mouseX < x + SLOT - 2 && mouseY >= slotY && mouseY < slotY + SLOT - 2) return group.fish().get(index);
+            }
+            y += ((group.fish().size() + COLUMNS - 1) / COLUMNS) * SLOT + 2;
+        }
+        return null;
+    }
+
+    /** Opens a written or writable book to read (back to the journal when closed); false for other items. */
+    private boolean read(ItemStack stack) {
+        if (stack == null || (!stack.has(net.minecraft.core.component.DataComponents.WRITTEN_BOOK_CONTENT)
+                && !stack.has(net.minecraft.core.component.DataComponents.WRITABLE_BOOK_CONTENT))) return false;
+        FishingJournalScreen journal = this;
+        Minecraft client = Minecraft.getInstance();
+        client.getSoundManager().play(net.minecraft.client.resources.sounds.SimpleSoundInstance
+                .forUI(net.minecraft.sounds.SoundEvents.BOOK_PAGE_TURN, 1.0F));
+        client.gui.setScreen(new net.minecraft.client.gui.screens.inventory.BookViewScreen(
+                net.minecraft.client.gui.screens.inventory.BookViewScreen.BookAccess.fromItem(stack)) {
+            @Override
+            public void onClose() { Minecraft.getInstance().gui.setScreen(journal); }
+        });
+        return true;
+    }
+
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (event.button() == 0 && category >= 0 && !places().isEmpty()) {
+            Place open = places().get(selected);
+            if (categories.get(category).id().equals("collection")) {
+                Fish fish = lootAt(open, event.x(), event.y());
+                if (fish != null && read(fish.item())) return true;
+            } else if (open.quest() != null) {
+                int index = collectedAt(open.quest(), event.x(), event.y());
+                if (index >= 0 && read(open.quest().collected().get(index))) return true;
+            }
+        }
         if (event.button() == 0) {
             int pageX = left + 8;
             boolean onList = event.x() >= pageX - 2 && event.x() < pageX + PAGE - 14;
@@ -862,7 +974,8 @@ final class FishingJournalScreen extends Screen {
         }
         if (!places.isEmpty() && places.get(selected).quest() != null) {
             int visible = HEIGHT - 66;
-            int max = Math.max(0, questLines(places.get(selected).quest()).size() * 10 - visible);
+            Quest quest = places.get(selected).quest();
+            int max = Math.max(0, questLines(quest).size() * 10 + collectedHeight(quest) - visible);
             lootScroll = Math.max(0, Math.min(max, lootScroll - (int) Math.signum(verticalAmount) * 10));
             return true;
         }

@@ -196,6 +196,9 @@ public final class QuestNetworking {
             JsonArray rewards = new JsonArray();
             if (!secret) for (QuestDefinition.Reward reward : quest.rewardsFor(outcome)) rewards.add(rewardText(reward));
             item.add("rewards", rewards);
+            // The quest items the player collected on it (the journal's collection), as item stacks.
+            JsonArray collected = items(player, QuestItems.collected(player, quest.id()));
+            if (!collected.isEmpty()) item.add("collected", collected);
             quests.add(item);
         }
         root.add("quests", quests);
@@ -218,6 +221,15 @@ public final class QuestNetworking {
      * (dimension, round, x, z, size_x, size_z: the step's area to search, where maps show it: moved by shown_at).
      * Either may be missing.
      */
+    /** Item stacks as JSON (ItemStack's codec with the player's registries); ones that do not encode are left out. */
+    private static JsonArray items(ServerPlayer player, List<net.minecraft.world.item.ItemStack> stacks) {
+        JsonArray array = new JsonArray();
+        var ops = player.registryAccess().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
+        for (var stack : stacks)
+            net.minecraft.world.item.ItemStack.CODEC.encodeStart(ops, stack).result().ifPresent(array::add);
+        return array;
+    }
+
     private static JsonObject mapInfo(ServerPlayer player, QuestDefinition quest, QuestDefinition.Step step) {
         JsonObject map = new JsonObject();
         QuestGuide.Target target = QuestGuide.target(player, quest.id());

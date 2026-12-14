@@ -50,6 +50,7 @@ public final class ItemLocks {
             Slot slot = menu.slots.get(payload.slot());
             if (!(slot.container instanceof Inventory) || !slot.hasItem()) return;
             ItemStack stack = slot.getItem();
+            if (ekuzo.crazyworldprogression.quest.QuestItems.is(stack)) return;
             int next = (lock(stack) + 1) % 3;
             if (next == 0) stack.remove(LOCK);
             else stack.set(LOCK, next);
@@ -58,9 +59,11 @@ public final class ItemLocks {
         });
     }
 
+    /** The item's lock; quest items (QuestItems) are always at least half locked. */
     public static int lock(ItemStack stack) {
         Integer lock = stack.get(LOCK);
-        return lock == null ? 0 : lock;
+        int value = lock == null ? 0 : lock;
+        return value == 0 && ekuzo.crazyworldprogression.quest.QuestItems.is(stack) ? HALF : value;
     }
 
     public static boolean locked(ItemStack stack) { return lock(stack) > 0; }

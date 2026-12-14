@@ -34,9 +34,69 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-/** A local waypoint with a camera-anchored 3D arrow above the XP bar. */
+/**
+ * A local waypoint with a camera-anchored 3D arrow above the XP bar. The arrow turns smoothly: the direction it points
+ * in (in the world, from the player's eyes) follows the steering point with a short exponential delay and only snaps
+ * when the goal changes. How it is drawn can be replaced by a content mod ({@link #setArrowStyle}).
+ */
 public final class WaypointClient {
     public record Waypoint(Identifier dimension, double x, double y, double z) { }
+
+    /**
+     * Draws the guide arrow: adds quads to {@link ArrowShape} (in the arrow's own frame, see there). The default is
+     * CWP's round golden arrow ({@link #DEFAULT_ARROW}).
+     */
+    @FunctionalInterface
+    public interface ArrowStyle {
+        void draw(ArrowShape shape);
+    }
+
+    /**
+     * Where the arrow is and what way it points, for an {@link ArrowStyle}: {@code center} the arrow's middle,
+     * {@code axis} the direction it points (unit), {@code cross} and {@code depth} two unit vectors across it,
+     * {@code pixel} the size of one GUI pixel there and {@code seconds} a running time for animation. Quads are
+     * projected onto the screen and drawn far faces first (the HUD has no depth buffer).
+     */
+    public static final class ArrowShape {
+        public final Vec3 center, axis, cross, depth;
+        public final double pixel, seconds;
+        private final List<Face> faces = new ArrayList<>();
+
+        ArrowShape(Vec3 center, Vec3 axis, Vec3 cross, Vec3 depth, double pixel, double seconds) {
+            this.center = center;
+            this.axis = axis;
+            this.cross = cross;
+            this.depth = depth;
+            this.pixel = pixel;
+            this.seconds = seconds;
+        }
+
+        /** The point {@code along} pixels along the axis from the middle. */
+        public Vec3 along(double along) { return center.add(axis.scale(along * pixel)); }
+
+        /** An offset across the axis at {@code angle} (radians, 0 = cross) of {@code radius} pixels. */
+        public Vec3 radial(double angle, double radius) { return WaypointClient.radial(cross, depth, angle, radius * pixel); }
+
+        /** A point {@code along} pixels along the axis and {@code radius} pixels out at {@code angle}. */
+        public Vec3 at(double along, double angle, double radius) { return along(along).add(radial(angle, radius)); }
+
+        public void quad(Vec3 a, Vec3 b, Vec3 c, Vec3 d, int argb) { faces.add(new Face(a, b, c, d, argb)); }
+
+        public void triangle(Vec3 a, Vec3 b, Vec3 c, int argb) { faces.add(new Face(a, b, c, c, argb)); }
+
+        /** A color lit from one side by the angle around the axis (like the default arrow). */
+        public static int shade(int rgb, double angle) { return WaypointClient.shade(rgb, angle); }
+    }
+
+    /** CWP's arrow: a round golden shaft and cone with a glint at the tip. */
+    public static final ArrowStyle DEFAULT_ARROW = WaypointClient::defaultArrow;
+
+    private static ArrowStyle arrowStyle = DEFAULT_ARROW;
+    /** How fast the arrow turns toward a new direction: the time constant of its smoothing, in seconds. */
+    private static final double TURN_SECONDS = 0.18;
+    private static Vec3 smoothedDirection;
+    private static Waypoint smoothedFor;
+    private static long lastFrame;
 
     private static Waypoint active;
     /** Where the arrow points for a goal (a route planner points along its route); by default the goal itself. */
@@ -84,6 +144,9 @@ public final class WaypointClient {
 
     public static Waypoint active() { return active; }
 
+    /** Replaces how the arrow is drawn (null: CWP's own). */
+    public static void setArrowStyle(ArrowStyle style) { arrowStyle = style == null ? DEFAULT_ARROW : style; }
+
     /** Lets a route planner choose where the arrow points on the way to the goal. */
     public static void setSteering(java.util.function.Function<Waypoint, Vec3> steer) { steering = steer; }
 
@@ -130,13 +193,29 @@ public final class WaypointClient {
         double heightFromCenter = (guiHeight / 2.0 - screenY) * worldPerPixel;
         Vec3 anchor = camera.add(forward.scale(HUD_DEPTH)).add(up.scale(heightFromCenter));
 
-        // Aim from the arrow's actual rendered position, including toward or away from the camera.
-        Vec3 destination = steering.apply(waypoint).subtract(anchor);
+        // The direction to the steering point, seen from the player's eyes, turns smoothly over time; the arrow aims
+        // from its own rendered position at the smoothed point (toward or away from the camera too).
+        Vec3 eye = client.player.getEyePosition(delta.getGameTimeDeltaPartialTick(false));
+        Vec3 wanted = steering.apply(waypoint).subtract(eye);
+        double distance = Math.max(4.0, wanted.length());
+        Vec3 direction = smooth(waypoint, wanted.lengthSqr() < 0.0001 ? forward : wanted.normalize());
+        Vec3 destination = eye.add(direction.scale(distance)).subtract(anchor);
         Vec3 axis = destination.lengthSqr() < 0.0001 ? forward : destination.normalize();
         Vec3 reference = Math.abs(axis.dot(right)) < 0.95 ? right : up;
         Vec3 cross = reference.subtract(axis.scale(axis.dot(reference))).normalize();
         Vec3 radialDepth = axis.cross(cross).normalize();
-        List<Face> faces = arrowFaces(camera, anchor, axis, cross, radialDepth, forward, worldPerPixel);
+        ArrowShape shape = new ArrowShape(anchor, axis, cross, radialDepth, worldPerPixel,
+                (System.nanoTime() % 3_600_000_000_000L) / 1.0e9);
+        try {
+            arrowStyle.draw(shape);
+        } catch (RuntimeException exception) {
+            CrazyWorldProgression.LOGGER.warn("Guide arrow style failed, using CWP's arrow: {}", exception.toString());
+            arrowStyle = DEFAULT_ARROW;
+            return;
+        }
+        List<Face> faces = new ArrayList<>(shape.faces);
+        // Draw far faces first because the GUI pass does not use world depth.
+        faces.sort(Comparator.comparingDouble((Face face) -> face.depth(camera, forward)).reversed());
         List<GuiVertex> vertices = new ArrayList<>(faces.size() * 4);
         for (Face face : faces) {
             vertices.add(project(face.a(), face.color(), camera, right, up, forward,
@@ -177,9 +256,35 @@ public final class WaypointClient {
         }
     }
 
-    private static List<Face> arrowFaces(Vec3 camera, Vec3 center, Vec3 axis, Vec3 cross,
-                                         Vec3 depth, Vec3 cameraForward, double pixel) {
-        List<Face> faces = new ArrayList<>(SIDES * 4);
+    /**
+     * The smoothed world direction: exponential smoothing toward {@code wanted} that does not depend on the frame
+     * rate; a new goal (or the first frame) snaps.
+     */
+    private static Vec3 smooth(Waypoint goal, Vec3 wanted) {
+        long now = System.nanoTime();
+        double seconds = lastFrame == 0 ? 0 : Math.min(0.25, (now - lastFrame) / 1.0e9);
+        lastFrame = now;
+        if (smoothedDirection == null || !goal.equals(smoothedFor)) {
+            smoothedFor = goal;
+            smoothedDirection = wanted;
+            return wanted;
+        }
+        smoothedDirection = smoothStep(smoothedDirection, wanted, seconds, TURN_SECONDS);
+        return smoothedDirection;
+    }
+
+    /** One step of frame-rate independent smoothing from {@code current} toward {@code wanted} (unit vectors). */
+    public static Vec3 smoothStep(Vec3 current, Vec3 wanted, double seconds, double timeConstant) {
+        double keep = Math.exp(-seconds / timeConstant);
+        Vec3 mixed = current.scale(keep).add(wanted.scale(1 - keep));
+        // Opposite directions would cancel out: turn through the side instead.
+        if (mixed.lengthSqr() < 1.0e-6) return wanted;
+        return mixed.normalize();
+    }
+
+    private static void defaultArrow(ArrowShape shape) {
+        Vec3 center = shape.center, axis = shape.axis, cross = shape.cross, depth = shape.depth;
+        double pixel = shape.pixel;
         Vec3 rear = center.add(axis.scale(-11.0 * pixel));
         Vec3 shoulder = center.add(axis.scale(2.0 * pixel));
         Vec3 tip = center.add(axis.scale(12.0 * pixel));
@@ -192,18 +297,15 @@ public final class WaypointClient {
             Vec3 h1 = radial(cross, depth, b, 5.0 * pixel);
             int shaftColor = shade(0xE5A525, a);
             int headColor = shade(0xFFD34D, a);
-            faces.add(new Face(rear.add(r0), rear.add(r1), shoulder.add(r1), shoulder.add(r0), shaftColor));
-            faces.add(new Face(rear, rear.add(r1), rear.add(r0), rear, 0xFF805018));
-            faces.add(new Face(shoulder.add(h0), shoulder.add(h1), tip, tip, headColor));
-            faces.add(new Face(shoulder, shoulder.add(h0), shoulder.add(h1), shoulder, 0xFF9C6D24));
+            shape.quad(rear.add(r0), rear.add(r1), shoulder.add(r1), shoulder.add(r0), shaftColor);
+            shape.quad(rear, rear.add(r1), rear.add(r0), rear, 0xFF805018);
+            shape.quad(shoulder.add(h0), shoulder.add(h1), tip, tip, headColor);
+            shape.quad(shoulder, shoulder.add(h0), shoulder.add(h1), shoulder, 0xFF9C6D24);
             Vec3 glint0 = radial(cross, depth, a, 1.2 * pixel);
             Vec3 glint1 = radial(cross, depth, b, 1.2 * pixel);
             Vec3 glint = tip.add(axis.scale(0.15 * pixel));
-            faces.add(new Face(glint, glint.add(glint0), glint.add(glint1), glint, 0xFFFFF3B0));
+            shape.quad(glint, glint.add(glint0), glint.add(glint1), glint, 0xFFFFF3B0);
         }
-        // Draw far faces first because the GUI pass does not use world depth.
-        faces.sort(Comparator.comparingDouble((Face face) -> face.depth(camera, cameraForward)).reversed());
-        return faces;
     }
 
     private record Face(Vec3 a, Vec3 b, Vec3 c, Vec3 d, int color) {

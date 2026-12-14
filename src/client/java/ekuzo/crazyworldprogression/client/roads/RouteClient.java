@@ -17,7 +17,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * The route to the coordinate guide's goal (WaypointClient), planned over roads ({@link RoutePlanner}) and kept up
  * to date: planned again when the goal or the roads change, when the player strays more than reroute_distance blocks
  * from it, and every {@link #REFRESH_TICKS} ticks. The guide arrow points along the route a few blocks ahead of the
- * player instead of straight at the goal. Maps read {@link #route()} and {@link #progress()} (the part already
+ * player instead of straight at the goal (along a straightened copy of it, RouteLine, so it glides; the arrow itself
+ * turns smoothly, see WaypointClient). Maps read {@link #route()} and {@link #progress()} (the part already
  * walked is behind the progress index).
  */
 public final class RouteClient {
@@ -33,6 +34,8 @@ public final class RouteClient {
     private static final AtomicInteger REQUEST = new AtomicInteger();
 
     private static volatile List<RoutePlanner.Point> route;
+    /** The route straightened for the arrow (see RouteLine), made with each new route. */
+    private static ekuzo.crazyworldprogression.roads.RouteLine line;
     private static WaypointClient.Waypoint routedTo;
     private static int roadsVersion = -1;
     private static int progress;
@@ -62,6 +65,7 @@ public final class RouteClient {
     private static void clear() {
         if (route != null) version++;
         route = null;
+        line = null;
         routedTo = null;
         progress = 0;
         REQUEST.incrementAndGet();
@@ -111,6 +115,7 @@ public final class RouteClient {
                 if (request != REQUEST.get()) return;
                 planning = false;
                 route = result;
+                line = result == null || result.isEmpty() ? null : line(result, goal);
                 routedTo = goal;
                 roadsVersion = roads.version();
                 progress = 0;
@@ -144,28 +149,29 @@ public final class RouteClient {
         return RoutePlanner.distance(ax + dx * t, az + dz * t, x, z);
     }
 
-    /** Where the guide arrow points: a few blocks ahead along the route, or the goal itself. */
+    /** The route's points (block centres, the goal last) as a straightened line for the arrow. */
+    private static ekuzo.crazyworldprogression.roads.RouteLine line(List<RoutePlanner.Point> points, WaypointClient.Waypoint goal) {
+        double[] xs = new double[points.size()], zs = new double[points.size()];
+        for (int i = 0; i < points.size(); i++) {
+            xs[i] = points.get(i).x() + 0.5;
+            zs[i] = points.get(i).z() + 0.5;
+        }
+        xs[xs.length - 1] = goal.x();
+        zs[zs.length - 1] = goal.z();
+        return new ekuzo.crazyworldprogression.roads.RouteLine(xs, zs);
+    }
+
+    /**
+     * Where the guide arrow points: {@link #LOOK_AHEAD} blocks along the straightened route from the player's
+     * projection onto it (continuous, so the point glides instead of jumping from block to block), or the goal.
+     */
     private static Vec3 steer(WaypointClient.Waypoint goal) {
         Minecraft client = Minecraft.getInstance();
-        List<RoutePlanner.Point> points = route;
+        ekuzo.crazyworldprogression.roads.RouteLine current = line;
         Vec3 target = new Vec3(goal.x(), goal.y(), goal.z());
-        if (points == null || client.player == null || !goal.equals(routedTo) || points.size() < 2) return target;
-        double x = client.player.getX(), z = client.player.getZ();
-        double left = LOOK_AHEAD;
-        double fromX = x, fromZ = z;
-        for (int i = Math.min(progress + 1, points.size() - 1); i < points.size(); i++) {
-            RoutePlanner.Point point = points.get(i);
-            double px = i == points.size() - 1 ? goal.x() : point.x() + 0.5, pz = i == points.size() - 1 ? goal.z() : point.z() + 0.5;
-            double length = RoutePlanner.distance(fromX, fromZ, px, pz);
-            if (i == points.size() - 1 && length <= left) return target;
-            if (length >= left) {
-                double t = left / length;
-                return new Vec3(fromX + (px - fromX) * t, client.player.getEyeY(), fromZ + (pz - fromZ) * t);
-            }
-            left -= length;
-            fromX = px;
-            fromZ = pz;
-        }
-        return target;
+        if (current == null || client.player == null || !goal.equals(routedTo) || current.size() < 2) return target;
+        double[] ahead = current.lookAhead(client.player.getX(), client.player.getZ(), LOOK_AHEAD);
+        if (Math.abs(ahead[0] - goal.x()) < 1.0e-6 && Math.abs(ahead[1] - goal.z()) < 1.0e-6) return target;
+        return new Vec3(ahead[0], client.player.getEyeY(), ahead[1]);
     }
 }

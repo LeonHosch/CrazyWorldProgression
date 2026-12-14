@@ -49,6 +49,12 @@ public final class WaypointClient {
     @FunctionalInterface
     public interface ArrowStyle {
         void draw(ArrowShape shape);
+
+        /**
+         * Draws 2D extras around the arrow (a distance plate, ...) after it, in GUI coordinates: {@code x, y} is the
+         * arrow's middle on screen, {@code blocks} the distance to the goal. Nothing by default.
+         */
+        default void decorate(GuiGraphicsExtractor graphics, int x, int y, double blocks) { }
     }
 
     /**
@@ -229,6 +235,13 @@ public final class WaypointClient {
         }
         client.gameRenderer.gameRenderState().guiRenderState.addGuiElement(new ArrowRenderState(
                 vertices, new ScreenRectangle(0, 0, graphics.guiWidth(), guiHeight)));
+        try {
+            arrowStyle.decorate(graphics, graphics.guiWidth() / 2, (int) screenY,
+                    Math.sqrt(client.player.distanceToSqr(waypoint.x(), waypoint.y(), waypoint.z())));
+        } catch (RuntimeException exception) {
+            CrazyWorldProgression.LOGGER.warn("Guide arrow style failed, using CWP's arrow: {}", exception.toString());
+            arrowStyle = DEFAULT_ARROW;
+        }
     }
 
     private static Vec3 vector(org.joml.Vector3fc value) {

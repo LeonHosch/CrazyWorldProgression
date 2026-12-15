@@ -390,5 +390,10 @@
   "commands.crazy-world-progression.encounter.renamed": "Encounter %s is now called %s",
   "commands.crazy-world-progression.encounter.loot_added": "Attached loot pool %s to %s",
   "commands.crazy-world-progression.encounter.loot_removed": "Removed loot pool %s from %s",
-  "commands.crazy-world-progression.encounter.aggro_set": "Bosses of %s start the fight when a player comes within %s blocks"
+  "commands.crazy-world-progression.encounter.aggro_set": "Bosses of %s start the fight when a player comes within %s blocks",
+  "map.crazy-world-progression.layer.boss_arenas": "Boss arenas",
+  "map.crazy-world-progression.layer.portals": "Portals",
+  "map.crazy-world-progression.layer.safe_zones": "Safe zones",
+  "map.crazy-world-progression.layer.shown": "Shown - click to hide",
+  "map.crazy-world-progression.layer.hidden": "Hidden - click to show"
 }

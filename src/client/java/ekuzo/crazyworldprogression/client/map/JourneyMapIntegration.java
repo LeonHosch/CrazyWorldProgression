@@ -27,6 +27,7 @@ import net.minecraft.world.level.Level;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -46,7 +47,9 @@ import java.util.Objects;
  * Pocket instances and pocket editors reuse their dimensions, so after the player leaves one (or disconnects inside
  * one) its JourneyMap data is deleted from the client ({@link #clearDimension}); the next pocket in that slot starts
  * with an empty map.
- * Mobs are never shown on its radar; only players are.
+ * Mobs are never shown on its radar; only players are. JourneyMap makes no death waypoints, and those it made before
+ * are removed ({@link DeathPoints}). Boss arenas, portals, safe zones and the layers content mods add
+ * ({@link MapLayers}) can be switched off with the toggles in the fullscreen map's toolbar ({@link JourneyMapToolbar}).
  */
 @JourneyMapPlugin(apiVersion = "2.0.0")
 public final class JourneyMapIntegration implements IClientPlugin {
@@ -61,6 +64,8 @@ public final class JourneyMapIntegration implements IClientPlugin {
     private String shown = "";
     private String landmarksShown = "";
     private final List<Displayable> landmarkOverlays = new ArrayList<>();
+    private String featuresShown = "";
+    private final List<Displayable> featureOverlays = new ArrayList<>();
     private ResourceKey<Level> lastDimension;
     private ResourceKey<Level> pendingClear;
     private int clearDelay;
@@ -81,6 +86,10 @@ public final class JourneyMapIntegration implements IClientPlugin {
             event.getPopupMenu().addMenuItem("Navigate here", pos -> WaypointClient.set(dimension.identifier(),
                     pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5));
         });
+        // No automatic death waypoints (on this client and on an integrated server).
+        ClientEventRegistry.DEATH_WAYPOINT_EVENT.subscribe(MOD_ID, event -> event.cancel());
+        journeymap.api.v2.common.event.CommonEventRegistry.DEATH_WAYPOINT_EVENT.subscribe(MOD_ID, event -> event.cancel());
+        JourneyMapToolbar.register();
         ClientTickEvents.END_CLIENT_TICK.register(this::refresh);
         ClientTickEvents.END_CLIENT_TICK.register(this::watchInstances);
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -97,9 +106,11 @@ public final class JourneyMapIntegration implements IClientPlugin {
         layers.tick(client, dimension);
         if (client.player.tickCount % 10 != 0) return;
         MapData.Fog fog = MapData.fog(dimension);
-        String state = MapData.version() + "|" + dimension.identifier() + "|" + fog + "|" + MapData.portals().size();
+        if (client.player.tickCount % 200 == 0) DeathPoints.removeAll(api);
+        String state = MapData.version() + "|" + MapLayers.version() + "|" + dimension.identifier() + "|" + fog + "|" + MapData.portals().size();
         if (state.equals(shown)) {
             refreshLandmarks(dimension);
+            refreshFeatures(dimension);
             return;
         }
         shown = state;
@@ -107,13 +118,18 @@ public final class JourneyMapIntegration implements IClientPlugin {
         layers.forget();
         landmarkOverlays.clear();
         landmarksShown = "";
+        featureOverlays.clear();
+        featuresShown = "";
         refreshLandmarks(dimension);
+        refreshFeatures(dimension);
         try {
-            for (BonusAreaNetworking.Zone zone : MapData.zones())
-                if (MapData.discovered(zone)) api.show(zoneOverlay(zone));
-            for (PortalNetworking.PortalSnapshot portal : MapData.portals())
-                if (!Objects.equals(portal.kind(), "coordinates") && !Objects.equals(portal.kind(), "preview") && MapData.discovered(portal))
-                    api.show(portalMarker(portal));
+            if (MapLayers.shown(MapLayers.SAFE_ZONES))
+                for (BonusAreaNetworking.Zone zone : MapData.zones())
+                    if (MapData.discovered(zone)) api.show(zoneOverlay(zone));
+            if (MapLayers.shown(MapLayers.PORTALS))
+                for (PortalNetworking.PortalSnapshot portal : MapData.portals())
+                    if (!Objects.equals(portal.kind(), "coordinates") && !Objects.equals(portal.kind(), "preview") && MapData.discovered(portal))
+                        api.show(portalMarker(portal));
             if (fog != null) api.show(fogOverlay(dimension, fog));
         } catch (Exception exception) {
             CrazyWorldProgression.LOGGER.warn("Could not show map overlays: {}", exception.toString());
@@ -122,7 +138,7 @@ public final class JourneyMapIntegration implements IClientPlugin {
 
     /** Redraws only the landmarks when one changed (their detail line may count down every second). */
     private void refreshLandmarks(ResourceKey<Level> dimension) {
-        List<MapData.Landmark> landmarks = MapData.landmarks().stream()
+        List<MapData.Landmark> landmarks = !MapLayers.shown(MapLayers.BOSS_ARENAS) ? List.of() : MapData.landmarks().stream()
                 .filter(landmark -> landmark.dimension().equals(dimension.identifier().toString()) && MapData.discovered(landmark))
                 .toList();
         String state = landmarks.toString();
@@ -140,6 +156,62 @@ public final class JourneyMapIntegration implements IClientPlugin {
         } catch (Exception exception) {
             CrazyWorldProgression.LOGGER.warn("Could not show map landmarks: {}", exception.toString());
         }
+    }
+
+    /** Redraws the content mods' layer features (anomalies, ...) when they changed. */
+    private void refreshFeatures(ResourceKey<Level> dimension) {
+        Map<String, List<MapLayers.Feature>> features = MapLayers.shownFeatures();
+        String state = features.toString();
+        if (state.equals(featuresShown)) return;
+        featuresShown = state;
+        featureOverlays.forEach(api::remove);
+        featureOverlays.clear();
+        try {
+            for (Map.Entry<String, List<MapLayers.Feature>> entry : features.entrySet())
+                for (MapLayers.Feature feature : entry.getValue()) {
+                    if (!feature.dimension().equals(dimension.identifier().toString())) continue;
+                    for (Displayable overlay : featureOverlays(dimension, entry.getKey(), feature)) {
+                        api.show(overlay);
+                        featureOverlays.add(overlay);
+                    }
+                }
+        } catch (Exception exception) {
+            CrazyWorldProgression.LOGGER.warn("Could not show map layer features: {}", exception.toString());
+        }
+    }
+
+    /** A feature's outline (if it has a size) and its icon or label. */
+    private static List<Displayable> featureOverlays(ResourceKey<Level> dimension, String layer, MapLayers.Feature feature) {
+        List<Displayable> out = new ArrayList<>();
+        String group = MapLayers.all().stream().filter(l -> l.id().equals(layer)).findFirst()
+                .map(l -> l.name().getString()).orElse(layer);
+        int color = feature.color() & 0xFFFFFF;
+        if (feature.sizeX() > 0) {
+            ShapeProperties shape = new ShapeProperties().setStrokeColor(color).setStrokeOpacity(0.9F).setStrokeWidth(2.0F)
+                    .setFillColor(color).setFillOpacity(0.18F);
+            MapPolygon outline = feature.round() ? circle(feature.x(), feature.z(), feature.sizeX(), 64) : new MapPolygon(
+                    BlockPos.containing(feature.x() - feature.sizeX() / 2, 64, feature.z() - feature.sizeZ() / 2),
+                    BlockPos.containing(feature.x() + feature.sizeX() / 2, 64, feature.z() - feature.sizeZ() / 2),
+                    BlockPos.containing(feature.x() + feature.sizeX() / 2, 64, feature.z() + feature.sizeZ() / 2),
+                    BlockPos.containing(feature.x() - feature.sizeX() / 2, 64, feature.z() + feature.sizeZ() / 2));
+            PolygonOverlay area = new PolygonOverlay(MOD_ID, dimension, shape, outline);
+            area.setOverlayGroupName(group).setDisplayOrder(140);
+            if (feature.label() != null) area.setTitle(feature.label());
+            if (feature.icon() == null && feature.label() != null)
+                area.setLabel(feature.label()).setTextProperties(new TextProperties().setColor(color).setBackgroundOpacity(0.4F));
+            out.add(area);
+        }
+        if (feature.icon() != null) {
+            MapImage icon = new MapImage(feature.icon(), 0, 0, feature.iconSize(), feature.iconSize(), 0xFFFFFF, 1.0F)
+                    .setDisplayWidth(16).setDisplayHeight(16).centerAnchors();
+            MarkerOverlay marker = new MarkerOverlay(MOD_ID, BlockPos.containing(feature.x(), 64, feature.z()), icon);
+            marker.setDimension(dimension);
+            marker.setOverlayGroupName(group).setDisplayOrder(205);
+            if (feature.label() != null) marker.setLabel(feature.label()).setTitle(feature.label())
+                    .setTextProperties(new TextProperties().setColor(color).setOffsetY(12).setBackgroundOpacity(0.4F));
+            out.add(marker);
+        }
+        return out;
     }
 
     /** A landmark's outline (circle or rectangle) and its icon with name and detail, grey while inactive. */

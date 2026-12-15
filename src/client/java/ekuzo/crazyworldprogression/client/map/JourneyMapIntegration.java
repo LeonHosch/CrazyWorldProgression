@@ -14,6 +14,7 @@ import journeymap.api.v2.client.model.MapImage;
 import journeymap.api.v2.client.model.MapPolygon;
 import journeymap.api.v2.client.model.ShapeProperties;
 import journeymap.api.v2.client.model.TextProperties;
+import journeymap.api.v2.common.Context;
 import journeymap.api.v2.common.JourneyMapPlugin;
 import journeymap.api.v2.common.event.ClientEventRegistry;
 import journeymap.api.v2.common.event.FullscreenEventRegistry;
@@ -249,7 +250,7 @@ public final class JourneyMapIntegration implements IClientPlugin {
             area.setOverlayGroupName(group).setDisplayOrder(140);
             if (feature.label() != null) area.setTitle(feature.label());
             if (feature.icon() == null && feature.label() != null)
-                area.setLabel(feature.label()).setTextProperties(new TextProperties().setColor(color).setBackgroundOpacity(0.4F));
+                area.setLabel(feature.label()).setTextProperties(new TextProperties().setActiveUIs(Context.UI.Fullscreen).setColor(color).setBackgroundOpacity(0.4F));
             out.add(area);
         }
         if (feature.icon() != null) {
@@ -259,7 +260,7 @@ public final class JourneyMapIntegration implements IClientPlugin {
             marker.setDimension(dimension);
             marker.setOverlayGroupName(group).setDisplayOrder(205);
             if (feature.label() != null) marker.setLabel(feature.label()).setTitle(feature.label())
-                    .setTextProperties(new TextProperties().setColor(color).setOffsetY(12).setBackgroundOpacity(0.4F));
+                    .setTextProperties(new TextProperties().setActiveUIs(Context.UI.Fullscreen).setColor(color).setOffsetY(12).setBackgroundOpacity(0.4F));
             out.add(marker);
         }
         return out;
@@ -285,7 +286,7 @@ public final class JourneyMapIntegration implements IClientPlugin {
                 : landmark.name() + " - " + landmark.detail();
         marker.setDimension(dimension);
         marker.setOverlayGroupName("Boss encounters").setLabel(label).setTitle(label)
-                .setTextProperties(new TextProperties().setColor(color).setOffsetY(16).setBackgroundOpacity(0.4F))
+                .setTextProperties(new TextProperties().setActiveUIs(Context.UI.Fullscreen).setColor(color).setOffsetY(16).setBackgroundOpacity(0.4F))
                 .setDisplayOrder(210);
         return List.of(area, marker);
     }
@@ -346,7 +347,7 @@ public final class JourneyMapIntegration implements IClientPlugin {
                 .setFillColor(ZONE_COLOR).setFillOpacity(0.12F);
         PolygonOverlay overlay = new PolygonOverlay(MOD_ID, dimension, shape, circle(zone.x(), zone.z(), zone.radius(), 72));
         overlay.setOverlayGroupName("Divine fields").setLabel(zone.name()).setTitle(zone.name())
-                .setTextProperties(new TextProperties().setColor(ZONE_COLOR).setScale(1.5F).setBackgroundOpacity(0.4F))
+                .setTextProperties(new TextProperties().setActiveUIs(Context.UI.Fullscreen).setColor(ZONE_COLOR).setScale(1.5F).setBackgroundOpacity(0.4F))
                 .setDisplayOrder(100);
         return overlay;
     }
@@ -358,7 +359,7 @@ public final class JourneyMapIntegration implements IClientPlugin {
         String name = portal.name() == null || portal.name().isBlank() ? "Portal" : portal.name();
         marker.setDimension(dimension);
         marker.setOverlayGroupName("Portals").setLabel(name).setTitle(name)
-                .setTextProperties(new TextProperties().setColor(portal.colorRgb()).setOffsetY(12).setBackgroundOpacity(0.4F))
+                .setTextProperties(new TextProperties().setActiveUIs(Context.UI.Fullscreen).setColor(portal.colorRgb()).setOffsetY(12).setBackgroundOpacity(0.4F))
                 .setDisplayOrder(200);
         return marker;
     }

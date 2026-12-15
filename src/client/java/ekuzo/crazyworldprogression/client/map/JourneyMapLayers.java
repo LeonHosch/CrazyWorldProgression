@@ -243,7 +243,7 @@ final class JourneyMapLayers {
                 PolygonOverlay polygon = new PolygonOverlay(MOD_ID, dimension, shape, outline);
                 polygon.setOverlayGroupName("Quests").setTitle(quest.title() + ": " + quest.step())
                         .setLabel(quest.goal() == null ? quest.title() : null)
-                        .setTextProperties(new TextProperties().setColor(color).setBackgroundColor(MapStyle.labelBackground)
+                        .setTextProperties(new TextProperties().setActiveUIs(Context.UI.Fullscreen).setColor(color).setBackgroundColor(MapStyle.labelBackground)
                                 .setBackgroundOpacity(MapStyle.labelBackgroundOpacity))
                         .setDisplayOrder(quest.tracked() ? 125 : 120);
                 api.show(polygon);
@@ -257,7 +257,7 @@ final class JourneyMapLayers {
                 MarkerOverlay marker = new MarkerOverlay(MOD_ID, BlockPos.containing(goal.x(), goal.y(), goal.z()), icon);
                 marker.setDimension(dimension);
                 marker.setOverlayGroupName("Quests").setLabel(quest.title()).setTitle(quest.title() + ": " + quest.step())
-                        .setTextProperties(new TextProperties().setColor(color).setOffsetY(14)
+                        .setTextProperties(new TextProperties().setActiveUIs(Context.UI.Fullscreen).setColor(color).setOffsetY(14)
                                 .setBackgroundColor(MapStyle.labelBackground).setBackgroundOpacity(MapStyle.labelBackgroundOpacity))
                         .setDisplayOrder(quest.tracked() ? 225 : 220);
                 api.show(marker);

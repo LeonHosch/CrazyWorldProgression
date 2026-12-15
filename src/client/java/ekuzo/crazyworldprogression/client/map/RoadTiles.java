@@ -111,4 +111,59 @@ public final class RoadTiles {
             if (twice <= dx) { error += dx; z0 += sz; }
         }
     }
+
+    /**
+     * The pixels of one color as rectangles {x, z, width, height} (in pixels of the tile): runs along each row, joined
+     * with the same run of the rows below.
+     */
+    public static java.util.List<int[]> rectangles(int[] pixels, int color) {
+        java.util.List<int[]> done = new java.util.ArrayList<>();
+        java.util.Map<Long, int[]> open = new java.util.HashMap<>();
+        for (int z = 0; z <= SIZE; z++) {
+            java.util.Map<Long, int[]> next = new java.util.HashMap<>();
+            int x = 0;
+            while (z < SIZE && x < SIZE) {
+                if (pixels[z * SIZE + x] != color) { x++; continue; }
+                int start = x;
+                while (x < SIZE && pixels[z * SIZE + x] == color) x++;
+                long run = ((long) start << 32) | x;
+                int[] rect = open.remove(run);
+                if (rect != null) rect[3]++;
+                else rect = new int[] {start, z, x - start, 1};
+                next.put(run, rect);
+            }
+            done.addAll(open.values());
+            open = next;
+        }
+        return done;
+    }
+
+    /** The route from point {@code from} on, with points that lie within {@code tolerance} blocks of a straight line dropped. */
+    public static java.util.List<RoutePlanner.Point> simplify(java.util.List<RoutePlanner.Point> route, int from, double tolerance) {
+        java.util.List<RoutePlanner.Point> points = route.subList(Math.min(from, route.size()), route.size());
+        if (points.size() < 3) return new java.util.ArrayList<>(points);
+        boolean[] keep = new boolean[points.size()];
+        keep[0] = keep[points.size() - 1] = true;
+        java.util.ArrayDeque<int[]> spans = new java.util.ArrayDeque<>();
+        spans.push(new int[] {0, points.size() - 1});
+        while (!spans.isEmpty()) {
+            int[] span = spans.pop();
+            RoutePlanner.Point a = points.get(span[0]), b = points.get(span[1]);
+            double dx = b.x() - a.x(), dz = b.z() - a.z(), length = Math.max(1.0E-9, Math.sqrt(dx * dx + dz * dz));
+            int farthest = -1;
+            double most = tolerance;
+            for (int i = span[0] + 1; i < span[1]; i++) {
+                RoutePlanner.Point p = points.get(i);
+                double distance = Math.abs(dx * (a.z() - p.z()) - dz * (a.x() - p.x())) / length;
+                if (distance > most) { most = distance; farthest = i; }
+            }
+            if (farthest < 0) continue;
+            keep[farthest] = true;
+            spans.push(new int[] {span[0], farthest});
+            spans.push(new int[] {farthest, span[1]});
+        }
+        java.util.List<RoutePlanner.Point> result = new java.util.ArrayList<>();
+        for (int i = 0; i < points.size(); i++) if (keep[i]) result.add(points.get(i));
+        return result;
+    }
 }

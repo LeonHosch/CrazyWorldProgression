@@ -7,7 +7,6 @@ import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import ekuzo.crazyworldprogression.CrazyWorldProgression;
 import ekuzo.crazyworldprogression.mixin.client.RenderPipelinesAccessor;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -137,14 +136,13 @@ public final class WaypointClient {
     public static void initialize() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registry) -> dispatcher.register(
                 ClientCommands.literal("cwpnavigate")
-                        .then(ClientCommands.argument("dimension", StringArgumentType.word())
+                        // An identifier argument: a plain word would not allow the ':' of "minecraft:overworld".
+                        .then(ClientCommands.argument("dimension", net.minecraft.commands.arguments.IdentifierArgument.id())
                                 .then(ClientCommands.argument("x", DoubleArgumentType.doubleArg())
                                         .then(ClientCommands.argument("y", DoubleArgumentType.doubleArg())
                                                 .then(ClientCommands.argument("z", DoubleArgumentType.doubleArg())
                                                         .executes(context -> {
-                                                            Identifier dimension = Identifier.tryParse(
-                                                                    StringArgumentType.getString(context, "dimension"));
-                                                            if (dimension == null) return 0;
+                                                            Identifier dimension = context.getArgument("dimension", Identifier.class);
                                                             set(dimension, DoubleArgumentType.getDouble(context, "x"),
                                                                     DoubleArgumentType.getDouble(context, "y"),
                                                                     DoubleArgumentType.getDouble(context, "z"));

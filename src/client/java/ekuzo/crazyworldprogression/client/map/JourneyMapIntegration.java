@@ -107,11 +107,22 @@ public final class JourneyMapIntegration implements IClientPlugin {
             }
             playerDot(event);
         });
+        // The right-click menu offers only CWP's own entries: JourneyMap's (waypoints, teleport, ...) are removed.
         FullscreenEventRegistry.FULLSCREEN_POPUP_MENU_EVENT.subscribe(MOD_ID, event -> {
             ResourceKey<Level> dimension = event.getFullscreen().getUiState().dimension;
+            try {
+                Object items = event.getPopupMenu().getClass().getMethod("getMenuItemList").invoke(event.getPopupMenu());
+                if (items instanceof List<?> list) list.clear();
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+                // A JourneyMap without that list: its entries stay.
+            }
             event.getPopupMenu().addMenuItem("Navigate here", pos -> WaypointClient.set(dimension.identifier(),
                     pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5));
+            event.getPopupMenu().addMenuItem("Copy coordinates", pos -> ekuzo.crazyworldprogression.client.CoordinateLinks
+                    .copy(dimension.identifier(), pos.getX(), pos.getY(), pos.getZ()));
         });
+        // No JourneyMap waypoints: CWP's guide is the only navigation. Creating one (keybind, chat links) is refused.
+        journeymap.api.v2.common.event.CommonEventRegistry.WAYPOINT_EVENT.subscribe(MOD_ID, MapWaypoints::refuse);
         // No automatic death waypoints (on this client and on an integrated server).
         ClientEventRegistry.DEATH_WAYPOINT_EVENT.subscribe(MOD_ID, event -> event.cancel());
         journeymap.api.v2.common.event.CommonEventRegistry.DEATH_WAYPOINT_EVENT.subscribe(MOD_ID, event -> event.cancel());

@@ -467,23 +467,34 @@ public final class BossEncounters {
     private static void spawnMissing(ServerLevel level, Encounter encounter, Run run) {
         for (int slot = 0; slot < encounter.bosses.size(); slot++) {
             Boss boss = encounter.bosses.get(slot);
-            if (dead(encounter.id).contains(slot) || !level.isLoaded(BlockPos.containing(boss.x(), boss.y(), boss.z())))
-                continue;
+            Restriction area = area(level.getServer(), encounter.id);
+            Vec3 spot = new Vec3(boss.x(), boss.y(), boss.z());
+            if (area != null && !area.contains(spot, 0, 0)) spot = new Vec3(area.centerX(), area.centerY(), area.centerZ());
+            if (dead(encounter.id).contains(slot) || !level.isLoaded(BlockPos.containing(spot))) continue;
             UUID existing = run.spawned.get(slot);
             if (existing != null && level.getEntity(existing) != null) continue;
             if (existing != null) BOSSES.remove(existing);
-            Entity spawned = spawn(level, boss, encounter.id);
+            Entity spawned = spawn(level, boss, encounter.id, area);
             run.spawned.set(slot, spawned == null ? null : spawned.getUUID());
             runChanged(level.getServer());
         }
     }
 
-    private static Entity spawn(ServerLevel level, Boss boss, Identifier encounter) {
+    private static Entity spawn(ServerLevel level, Boss boss, Identifier encounter, Restriction area) {
         EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getOptional(boss.type()).orElse(null);
         if (type == null) return null;
         Entity entity = type.create(level, EntitySpawnReason.MOB_SUMMONED);
         if (entity == null) return null;
-        entity.snapTo(boss.x(), boss.y(), boss.z(), boss.yaw(), 0.0F);
+        Vec3 spot = spawnSpot(level, entity, area, new Vec3(boss.x(), boss.y(), boss.z()));
+        if (spot == null) {
+            if (NO_SPOT_WARNED.add(encounter))
+                CrazyWorldProgression.LOGGER.warn("Boss encounter {}: no free ground for {} inside its area, so it is not spawned"
+                        + " (move the boss or the area)", encounter, boss.type());
+            return null;
+        }
+        NO_SPOT_WARNED.remove(encounter);
+        entity.snapTo(spot.x, spot.y, spot.z, boss.yaw(), 0.0F);
+        HOMES.put(entity.getUUID(), spot);
         if (entity instanceof Mob mob) {
             mob.finalizeSpawn(level, level.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.MOB_SUMMONED, null);
             mob.setPersistenceRequired();
@@ -498,6 +509,52 @@ public final class BossEncounters {
             return null;
         }
         return entity;
+    }
+
+    /** Where each spawned boss returns to when it leaves its area (found once per boss). */
+    private static final Map<UUID, Vec3> HOMES = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Encounters already warned about having no spot for a boss (until one is found again). */
+    private static final java.util.Set<Identifier> NO_SPOT_WARNED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Where a boss stands: its own spot if it lies inside the area with free room and solid ground; otherwise the first
+     * such spot inside the area, searched from the boss's spot (or the area's center if the spot is outside it) column by
+     * column outwards, each column from the spot's height up and down. Null if the area has none (or it is not loaded):
+     * the boss then is not spawned, never somewhere outside its area.
+     */
+    static Vec3 spawnSpot(ServerLevel level, Entity entity, Restriction area, Vec3 wanted) {
+        if (area == null) return wanted;
+        if (fits(level, entity, area, wanted)) return wanted;
+        Vec3 start = area.contains(wanted, 0, 0) ? wanted : new Vec3(area.centerX(), area.centerY(), area.centerZ());
+        net.minecraft.world.phys.AABB bounds = area.bounds();
+        int startX = net.minecraft.util.Mth.floor(start.x), startY = net.minecraft.util.Mth.floor(start.y),
+                startZ = net.minecraft.util.Mth.floor(start.z);
+        int minY = net.minecraft.util.Mth.floor(bounds.minY), maxY = net.minecraft.util.Mth.floor(bounds.maxY);
+        int reach = Math.min(64, (int) Math.ceil(Math.max(bounds.getXsize(), bounds.getZsize())));
+        for (int ring = 0; ring <= reach; ring++)
+            for (int dx = -ring; dx <= ring; dx++)
+                for (int dz = -ring; dz <= ring; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) continue;
+                    int x = startX + dx, z = startZ + dz;
+                    if (!level.isLoaded(new BlockPos(x, startY, z))) continue;
+                    for (int step = 0; step <= maxY - minY + 1; step++) {
+                        int y = startY + (step % 2 == 0 ? step / 2 : -(step + 1) / 2);
+                        if (y < minY || y > maxY) continue;
+                        Vec3 spot = new Vec3(x + 0.5, y, z + 0.5);
+                        if (fits(level, entity, area, spot)) return spot;
+                    }
+                }
+        return null;
+    }
+
+    /** Inside the area, the boss's box free of blocks and liquids, and solid ground right below it. */
+    private static boolean fits(ServerLevel level, Entity entity, Restriction area, Vec3 spot) {
+        if (!area.contains(spot, 0, 0)) return false;
+        BlockPos below = BlockPos.containing(spot.x, spot.y - 0.5, spot.z);
+        if (!level.isLoaded(below)) return false;
+        if (!level.getBlockState(below).isFaceSturdy(level, below, net.minecraft.core.Direction.UP)) return false;
+        net.minecraft.world.phys.AABB box = entity.getType().getDimensions().makeBoundingBox(spot);
+        return level.noCollision(entity, box) && !level.containsAnyLiquid(box);
     }
 
     /**
@@ -520,11 +577,18 @@ public final class BossEncounters {
             LivingEntity target = mob.getTarget();
             if (target != null && (run.state != State.ACTIVE || !inside(area, target))) mob.setTarget(null);
             if (area.contains(mob.position(), 0.0, 0.0)) continue;
-            Boss home = encounter.bosses.get(slot);
+            Boss boss = encounter.bosses.get(slot);
+            // Back to its spot, or (when that is outside the area or blocked) the free ground found for it inside.
+            Vec3 home = HOMES.get(id);
+            if (home == null) {
+                home = spawnSpot(level, mob, area, new Vec3(boss.x(), boss.y(), boss.z()));
+                if (home == null) continue;
+                HOMES.put(id, home);
+            }
             if (area.contains(mob.position(), STRAY, STRAY)) {
-                if (mob.tickCount % 20 == 0) mob.getNavigation().moveTo(home.x(), home.y(), home.z(), 1.2);
+                if (mob.tickCount % 20 == 0) mob.getNavigation().moveTo(home.x, home.y, home.z, 1.2);
             } else {
-                mob.teleportTo(home.x(), home.y(), home.z());
+                mob.teleportTo(home.x, home.y, home.z);
             }
         }
     }

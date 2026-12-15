@@ -152,11 +152,19 @@ public final class JourneyMapToolbar {
             style = DEFAULT_STYLE;
         }
         if (hovered != null) {
+            // Drawn here, right under the button: JourneyMap's screen does not show deferred tooltips of other mods.
             boolean shown = MapLayers.shown(hovered.id());
-            graphics.setComponentTooltipForNextFrame(Minecraft.getInstance().font, List.of(hovered.name(),
-                    Component.translatable(shown ? "map.crazy-world-progression.layer.shown" : "map.crazy-world-progression.layer.hidden")
-                            .withStyle(shown ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.GRAY)),
-                    mouseX, mouseY);
+            var font = Minecraft.getInstance().font;
+            Component name = hovered.name();
+            Component state = Component.translatable(shown ? "map.crazy-world-progression.layer.shown"
+                    : "map.crazy-world-progression.layer.hidden");
+            int width = Math.max(font.width(name), font.width(state)) + 8, height = 23;
+            int tipX = Math.max(2, Math.min(screen.width - width - 2, mouseX - width / 2)), tipY = TOP + PAD * 2 + SIZE + 4;
+            graphics.fill(tipX - 1, tipY - 1, tipX + width + 1, tipY + height + 1, 0xFF120C06);
+            graphics.fill(tipX, tipY, tipX + width, tipY + height, 0xF0281A0E);
+            graphics.outline(tipX, tipY, width, height, 0xFF7A5E14);
+            graphics.text(font, name, tipX + 4, tipY + 3, 0xFFF4E2B4);
+            graphics.text(font, state, tipX + 4, tipY + 13, shown ? 0xFF8FD48A : 0xFFA89880);
         }
     }
 }

@@ -73,13 +73,39 @@ public final class JourneyMapIntegration implements IClientPlugin {
     @Override
     public String getModId() { return MOD_ID; }
 
+    private static void playerDot(EntityRadarUpdateEvent event) {
+        try {
+            var wrapped = event.getWrappedEntity();
+            net.minecraft.world.entity.Entity entity = wrapped.getEntityRef().get();
+            var self = Minecraft.getInstance().player;
+            if (entity == null || self == null) return;
+            double radius = MapPlayersClient.radius();
+            if (!MapLayers.shown(MapLayers.PLAYERS) || entity.distanceToSqr(self) > radius * radius) {
+                event.cancel();
+                return;
+            }
+            MapPlayersClient.Relation relation = MapPlayersClient.relation(entity.getUUID());
+            wrapped.setEntityIconLocation(relation.icon);
+            wrapped.setColor(relation.color);
+            wrapped.setLabelColor(relation.color);
+            wrapped.setDrawOutline(false);
+            wrapped.setCustomName(entity.getName().getString());
+        } catch (RuntimeException ignored) {
+            // A JourneyMap that changed its radar: leave the player as JourneyMap draws it.
+        }
+    }
+
     @Override
     public void initialize(IClientAPI api) {
         this.api = api;
         this.layers = new JourneyMapLayers(api);
-        // Only players on the radar: every other entity is hidden.
+        // Only players on the radar, every other entity is hidden; players as dots by relation (MapPlayersClient).
         ClientEventRegistry.ENTITY_RADAR_UPDATE_EVENT.subscribe(MOD_ID, event -> {
-            if (event.getType() == EntityRadarUpdateEvent.EntityType.MOB) event.cancel();
+            if (event.getType() == EntityRadarUpdateEvent.EntityType.MOB) {
+                event.cancel();
+                return;
+            }
+            playerDot(event);
         });
         FullscreenEventRegistry.FULLSCREEN_POPUP_MENU_EVENT.subscribe(MOD_ID, event -> {
             ResourceKey<Level> dimension = event.getFullscreen().getUiState().dimension;

@@ -43,6 +43,7 @@ public final class CwpConfig {
     private boolean replaceBuildings = false;
     private int builderLevel = 2;
     private int contentBackupsKept = 10;
+    private int mapPlayerRadius = 128;
 
     private CwpConfig() {
         for (CwpModule module : CwpModule.values()) modules.put(module, true);
@@ -92,6 +93,9 @@ public final class CwpConfig {
 
     /** content.keep_backups: how many backups made before content imports are kept (older ones are deleted). */
     public int contentBackupsKept() { return contentBackupsKept; }
+
+    /** How far away (in blocks) other players show on the map; friends and clan members use the same radius. */
+    public int mapPlayerRadius() { return mapPlayerRadius; }
 
     /** permissions.builder: 1 when level-1 operators also get the builder role (op1), else 2 (op2, the default). */
     public int builderLevel() { return builderLevel; }
@@ -146,6 +150,8 @@ public final class CwpConfig {
         if (root.get("content") instanceof Map<?, ?> content) {
             if (content.get("keep_backups") instanceof Number keep) contentBackupsKept = Math.max(1, Math.min(1000, keep.intValue()));
         }
+        if (root.get("map") instanceof Map<?, ?> map && map.get("player_radius") instanceof Number radius)
+            mapPlayerRadius = Math.max(0, Math.min(4096, radius.intValue()));
         if (root.get("buildings") instanceof Map<?, ?> buildings && buildings.get("placement_mode") != null) {
             String mode = String.valueOf(buildings.get("placement_mode")).trim().toLowerCase(Locale.ROOT);
             if (mode.equals("replace") || mode.equals("skip_air")) replaceBuildings = mode.equals("replace");
@@ -249,8 +255,13 @@ public final class CwpConfig {
                 content:
                   # How many of those backups to keep; older ones are deleted.
                   keep_backups: %d
+
+                # The map (JourneyMap): other players show as dots, orange for clan members, blue for friends, grey for
+                # everyone else, if they are at most this many blocks away (0: no other players on the map).
+                map:
+                  player_radius: %d
                 """, MAX_WORLDS, instances, workshops, tickBufferMs, minBudgetMs, maxBudgetMs, scriptMaxMs, cleanupFloorMs,
-                replaceBuildings ? "replace" : "skip_air", builderLevel, contentBackupsKept));
+                replaceBuildings ? "replace" : "skip_air", builderLevel, contentBackupsKept, mapPlayerRadius));
         return out.toString();
     }
 

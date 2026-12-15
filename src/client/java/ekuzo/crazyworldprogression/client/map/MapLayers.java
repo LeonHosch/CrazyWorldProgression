@@ -32,6 +32,7 @@ public final class MapLayers {
     public static final String BOSS_ARENAS = "boss_arenas";
     public static final String PORTALS = "portals";
     public static final String SAFE_ZONES = "safe_zones";
+    public static final String PLAYERS = "players";
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("crazy-world-progression-map-layers.properties");
     private static final Map<String, Layer> LAYERS = new LinkedHashMap<>();
     private static final Map<String, Supplier<List<Feature>>> FEATURES = new LinkedHashMap<>();
@@ -61,6 +62,8 @@ public final class MapLayers {
                 CrazyWorldProgression.id("textures/map/layer_portals.png"), 16, 200, true));
         register(new Layer(SAFE_ZONES, Component.translatable("map.crazy-world-progression.layer.safe_zones"),
                 CrazyWorldProgression.id("textures/map/layer_safe_zones.png"), 16, 400, true));
+        register(new Layer(PLAYERS, Component.translatable("map.crazy-world-progression.layer.players"),
+                CrazyWorldProgression.id("textures/map/layer_players.png"), 16, 500, true));
     }
 
     /** Adds a layer, or replaces the one with the same id (to change its name or icon). */

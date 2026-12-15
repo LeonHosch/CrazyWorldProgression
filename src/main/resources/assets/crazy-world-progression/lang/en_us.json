@@ -394,6 +394,7 @@
   "map.crazy-world-progression.layer.boss_arenas": "Boss arenas",
   "map.crazy-world-progression.layer.portals": "Portals",
   "map.crazy-world-progression.layer.safe_zones": "Safe zones",
+  "map.crazy-world-progression.layer.players": "Players",
   "map.crazy-world-progression.layer.shown": "Shown - click to hide",
   "map.crazy-world-progression.layer.hidden": "Hidden - click to show"
 }

@@ -109,6 +109,7 @@ public class CrazyWorldProgression implements ModInitializer {
 		if (CwpModule.FLETCHING.enabled()) ekuzo.crazyworldprogression.fletching.Fletching.initialize();
 		if (CwpModule.AMMO.enabled()) ekuzo.crazyworldprogression.ammo.AmmoPouch.initialize();
 		if (CwpModule.SOCIAL.enabled()) ekuzo.crazyworldprogression.social.Social.initialize();
+		ekuzo.crazyworldprogression.social.MapPlayers.initialize();
 		if (CwpModule.DIVINE_PROTECTION.enabled()) ekuzo.crazyworldprogression.divine.DivineProtectionNetworking.initialize();
 		if (CwpModule.RESPAWN.enabled()) ekuzo.crazyworldprogression.respawn.RespawnFeedback.initialize();
 		if (CwpModule.FARMING.enabled()) {

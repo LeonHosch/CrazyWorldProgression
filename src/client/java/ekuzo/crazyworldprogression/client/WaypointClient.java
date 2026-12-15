@@ -35,9 +35,12 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * A local waypoint with a camera-anchored 3D arrow above the XP bar. The arrow turns smoothly: the direction it points
- * in (in the world, from the player's eyes) follows the steering point with a short exponential delay and only snaps
- * when the goal changes. How it is drawn can be replaced by a content mod ({@link #setArrowStyle}).
+ * A local waypoint with a 3D arrow above the XP bar that reads like a compass on the HUD: it lies in a flat plane
+ * tilted toward the player at a fixed angle, and only the horizontal direction to the goal (relative to where the
+ * player looks) turns it. So it looks the same whether the player looks down, level or up, and its colors never change
+ * with the camera or the world's light. The direction (in the world, from the player's eyes) follows the steering
+ * point with a short exponential delay and only snaps when the goal changes. How it is drawn can be replaced by a
+ * content mod ({@link #setArrowStyle}).
  */
 public final class WaypointClient {
     public record Waypoint(Identifier dimension, double x, double y, double z) { }
@@ -58,22 +61,27 @@ public final class WaypointClient {
     }
 
     /**
-     * Where the arrow is and what way it points, for an {@link ArrowStyle}: {@code center} the arrow's middle,
-     * {@code axis} the direction it points (unit), {@code cross} and {@code depth} two unit vectors across it,
-     * {@code pixel} the size of one GUI pixel there and {@code seconds} a running time for animation. Quads are
-     * projected onto the screen and drawn far faces first (the HUD has no depth buffer).
+     * Where the arrow is and what way it points, for an {@link ArrowStyle}, in a small model space of its own:
+     * {@code center} the arrow's middle, {@code axis} the direction it points (unit, always level), {@code cross} the
+     * level unit vector to its right and {@code depth} straight up (the arrow plane's normal), {@code pixel} the size of
+     * one GUI pixel there, {@code heading} the angle (radians) the arrow is turned by from pointing straight ahead
+     * (clockwise seen from above) and {@code seconds} a running time for animation. The model is seen from above and in
+     * front at a fixed tilt; quads are projected onto the screen and drawn far faces first (the HUD has no depth buffer).
+     * Light comes from a fixed direction in this space, so colors from {@link #shade} stay put while the arrow turns:
+     * for a lit angle in the arrow's plane (0 = toward the goal), add {@code heading}.
      */
     public static final class ArrowShape {
         public final Vec3 center, axis, cross, depth;
-        public final double pixel, seconds;
+        public final double pixel, heading, seconds;
         private final List<Face> faces = new ArrayList<>();
 
-        ArrowShape(Vec3 center, Vec3 axis, Vec3 cross, Vec3 depth, double pixel, double seconds) {
+        ArrowShape(Vec3 center, Vec3 axis, Vec3 cross, Vec3 depth, double pixel, double heading, double seconds) {
             this.center = center;
             this.axis = axis;
             this.cross = cross;
             this.depth = depth;
             this.pixel = pixel;
+            this.heading = heading;
             this.seconds = seconds;
         }
 
@@ -109,6 +117,8 @@ public final class WaypointClient {
     private static java.util.function.Function<Waypoint, Vec3> steering = waypoint -> new Vec3(waypoint.x(), waypoint.y(), waypoint.z());
     private static final int SIDES = 12;
     private static final double HUD_DEPTH = 2.0;
+    /** How far the arrow's plane is tipped toward the player (radians from lying flat seen edge-on): 0.9 is about 52°. */
+    private static final double TILT = 0.9;
     private static final double ARRIVAL_DISTANCE_SQUARED = 10.0 * 10.0;
     private static final Matrix3x2f GUI_POSE = new Matrix3x2f();
     private static final RenderPipeline ARROW_PIPELINE = RenderPipelinesAccessor.cwp$register(RenderPipeline.builder()
@@ -189,28 +199,27 @@ public final class WaypointClient {
         var cameraState = client.gameRenderer.gameRenderState().levelRenderState.cameraRenderState;
         float projectionY = cameraState.projectionMatrix.m11();
         if (guiHeight <= 0 || projectionY <= 0.0F) return;
-        Vec3 camera = cameraState.pos;
         var view = client.gameRenderer.mainCamera();
-        Vec3 forward = vector(view.forwardVector());
-        Vec3 up = vector(view.upVector());
-        Vec3 right = vector(view.leftVector()).scale(-1.0);
+        Vec3 viewForward = vector(view.forwardVector());
         double worldPerPixel = 2.0 * HUD_DEPTH / (projectionY * guiHeight);
-        double screenY = guiHeight - 54.0;
-        double heightFromCenter = (guiHeight / 2.0 - screenY) * worldPerPixel;
-        Vec3 anchor = camera.add(forward.scale(HUD_DEPTH)).add(up.scale(heightFromCenter));
+        double screenX = graphics.guiWidth() / 2.0, screenY = guiHeight - 54.0;
 
-        // The direction to the steering point, seen from the player's eyes, turns smoothly over time; the arrow aims
-        // from its own rendered position at the smoothed point (toward or away from the camera too).
+        // The direction to the steering point, seen from the player's eyes, turns smoothly over time; only its level
+        // part counts, measured against where the player looks (also level).
         Vec3 eye = client.player.getEyePosition(delta.getGameTimeDeltaPartialTick(false));
         Vec3 wanted = steering.apply(waypoint).subtract(eye);
-        double distance = Math.max(4.0, wanted.length());
-        Vec3 direction = smooth(waypoint, wanted.lengthSqr() < 0.0001 ? forward : wanted.normalize());
-        Vec3 destination = eye.add(direction.scale(distance)).subtract(anchor);
-        Vec3 axis = destination.lengthSqr() < 0.0001 ? forward : destination.normalize();
-        Vec3 reference = Math.abs(axis.dot(right)) < 0.95 ? right : up;
-        Vec3 cross = reference.subtract(axis.scale(axis.dot(reference))).normalize();
-        Vec3 radialDepth = axis.cross(cross).normalize();
-        ArrowShape shape = new ArrowShape(anchor, axis, cross, radialDepth, worldPerPixel,
+        Vec3 direction = smooth(waypoint, wanted.lengthSqr() < 0.0001 ? viewForward : wanted.normalize());
+        double heading = heading(direction, client.player.getViewYRot(delta.getGameTimeDeltaPartialTick(false)));
+
+        // Model space: the viewer looks along +Z, tipped down by TILT; the arrow lies level at the middle.
+        Vec3 axis = new Vec3(Math.sin(heading), 0, Math.cos(heading));
+        Vec3 cross = new Vec3(Math.cos(heading), 0, -Math.sin(heading));
+        Vec3 up = new Vec3(0, 1, 0);
+        Vec3 forward = new Vec3(0, -Math.sin(TILT), Math.cos(TILT));
+        Vec3 screenUp = new Vec3(0, Math.cos(TILT), Math.sin(TILT));
+        Vec3 right = new Vec3(1, 0, 0);
+        Vec3 camera = forward.scale(-HUD_DEPTH);
+        ArrowShape shape = new ArrowShape(Vec3.ZERO, axis, cross, up, worldPerPixel, heading,
                 (System.nanoTime() % 3_600_000_000_000L) / 1.0e9);
         try {
             arrowStyle.draw(shape);
@@ -220,23 +229,16 @@ public final class WaypointClient {
             return;
         }
         List<Face> faces = new ArrayList<>(shape.faces);
-        // Draw far faces first because the GUI pass does not use world depth.
+        // Draw far faces first because the GUI pass does not use depth.
         faces.sort(Comparator.comparingDouble((Face face) -> face.depth(camera, forward)).reversed());
         List<GuiVertex> vertices = new ArrayList<>(faces.size() * 4);
-        for (Face face : faces) {
-            vertices.add(project(face.a(), face.color(), camera, right, up, forward,
-                    graphics.guiWidth(), guiHeight, cameraState.projectionMatrix.m00(), projectionY));
-            vertices.add(project(face.b(), face.color(), camera, right, up, forward,
-                    graphics.guiWidth(), guiHeight, cameraState.projectionMatrix.m00(), projectionY));
-            vertices.add(project(face.c(), face.color(), camera, right, up, forward,
-                    graphics.guiWidth(), guiHeight, cameraState.projectionMatrix.m00(), projectionY));
-            vertices.add(project(face.d(), face.color(), camera, right, up, forward,
-                    graphics.guiWidth(), guiHeight, cameraState.projectionMatrix.m00(), projectionY));
-        }
+        for (Face face : faces)
+            for (Vec3 corner : new Vec3[] {face.a(), face.b(), face.c(), face.d()})
+                vertices.add(project(corner, face.color(), camera, right, screenUp, forward, screenX, screenY, worldPerPixel));
         client.gameRenderer.gameRenderState().guiRenderState.addGuiElement(new ArrowRenderState(
                 vertices, new ScreenRectangle(0, 0, graphics.guiWidth(), guiHeight)));
         try {
-            arrowStyle.decorate(graphics, graphics.guiWidth() / 2, (int) screenY,
+            arrowStyle.decorate(graphics, (int) screenX, (int) screenY,
                     Math.sqrt(client.player.distanceToSqr(waypoint.x(), waypoint.y(), waypoint.z())));
         } catch (RuntimeException exception) {
             CrazyWorldProgression.LOGGER.warn("Guide arrow style failed, using CWP's arrow: {}", exception.toString());
@@ -248,12 +250,29 @@ public final class WaypointClient {
         return new Vec3(value.x(), value.y(), value.z());
     }
 
+    /** A model point on the screen: perspective around the arrow's middle, which sits at (screenX, screenY). */
     private static GuiVertex project(Vec3 position, int color, Vec3 camera, Vec3 right, Vec3 up, Vec3 forward,
-                                     int width, int height, float projectionX, float projectionY) {
+                                     double screenX, double screenY, double pixel) {
         Vec3 relative = position.subtract(camera);
-        double depth = Math.max(0.05, relative.dot(forward));
-        return new GuiVertex((float) (width * 0.5 + relative.dot(right) * projectionX * width * 0.5 / depth),
-                (float) (height * 0.5 - relative.dot(up) * projectionY * height * 0.5 / depth), color);
+        double scale = HUD_DEPTH / Math.max(0.05, relative.dot(forward)) / pixel;
+        return new GuiVertex((float) (screenX + relative.dot(right) * scale), (float) (screenY - relative.dot(up) * scale), color);
+    }
+
+    /**
+     * The angle (radians, clockwise seen from above) from where the player looks to the level part of
+     * {@code direction}; straight up or down counts as ahead. {@code yaw} is the player's yaw in degrees.
+     */
+    public static double heading(Vec3 direction, float yaw) {
+        double level = Math.sqrt(direction.x * direction.x + direction.z * direction.z);
+        if (level < 1.0e-4) return 0;
+        // Minecraft: yaw 0 looks south (+Z), 90 west (-X).
+        double look = Math.toRadians(yaw);
+        double lookX = -Math.sin(look), lookZ = Math.cos(look);
+        double dx = direction.x / level, dz = direction.z / level;
+        double dot = lookX * dx + lookZ * dz;
+        // Seen from above with north up, clockwise is to the player's right: right of (lookX, lookZ) is (-lookZ, lookX).
+        double side = -lookZ * dx + lookX * dz;
+        return Math.atan2(side, dot);
     }
 
     private record GuiVertex(float x, float y, int color) { }

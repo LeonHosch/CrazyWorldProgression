@@ -83,7 +83,18 @@ CWP is in beta (0.x). Expect changes before 1.0.
 
 ---
 
-## 2. Version 0.7.0 changelog
+## 2. Version 0.7.1 changelog
+
+```markdown
+- Map (JourneyMap): roads and the route on the minimap are clipped at its edge; names of areas show on the fullscreen map only
+- Map: other players as dots (clan orange, friends blue, others grey) within `map.player_radius` blocks, with a Players layer toggle
+- Map: JourneyMap's own buttons are replaced by CWP's layer toggles (also after resizing or reopening the map); no JourneyMap waypoints, the right-click menu offers "Navigate here" and "Copy coordinates"
+- Coordinates like `[x, y, z]` in chat (and JourneyMap's shared waypoints) become links that start the guide; `/cwpnavigate` accepts dimension ids again
+- Bonus areas: names, a radius per area level for outposts, both editable in the admin panel; entering an area shows its name large on screen
+- Boss encounters: bosses spawn and return to free ground inside their area, never outside it
+```
+
+## Version 0.7.0 changelog
 
 ```markdown
 - MobForge scripts are written in a Python-style language (`.mfs`) and run on a script VM: functions, loops, conditions, variables; the old YAML step format is gone
@@ -168,9 +179,9 @@ First public beta.
 
 | Field | Value |
 |---|---|
-| File | `crazy-world-progression-0.7.0.jar` (not the `-sources` jar) |
-| Version number | `0.7.0` |
-| Version title | `0.7.0` |
+| File | `crazy-world-progression-0.7.1.jar` (not the `-sources` jar) |
+| Version number | `0.7.1` |
+| Version title | `0.7.1` |
 | Release channel | **Beta** |
 | Loaders | Fabric |
 | Game versions | 26.2 |

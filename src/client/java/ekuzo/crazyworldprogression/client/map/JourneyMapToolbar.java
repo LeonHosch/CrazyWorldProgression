@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 
@@ -63,7 +64,11 @@ public final class JourneyMapToolbar {
             "buttonVillagers", "buttonPlayers", "buttonGrid", "buttonKeys", "buttonAutomap", "buttonSavemap",
             "buttonDeletemap", "buttonDisable", "buttonColorPalette", "buttonBrowser", "buttonAbout"};
     private static final int SIZE = 22, GAP = 4, PAD = 5, TOP = 6;
-    private static final Set<Screen> HOOKED = Collections.newSetFromMap(new WeakHashMap<>());
+    /**
+     * The screen events each Fullscreen screen was hooked on. Fabric makes new events for a screen each time it is
+     * initialized (also when the window is resized or the map reopened), so the hooks are added again whenever they changed.
+     */
+    private static final Map<Screen, Object> HOOKED = new WeakHashMap<>();
     private static final List<Field> FIELDS = new ArrayList<>();
     private static Style style = DEFAULT_STYLE;
     private static boolean fieldsFound, warned;
@@ -74,7 +79,10 @@ public final class JourneyMapToolbar {
 
     static void register() {
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
-            if (!screen.getClass().getName().equals(FULLSCREEN) || !HOOKED.add(screen)) return;
+            if (!screen.getClass().getName().equals(FULLSCREEN)) return;
+            Object events = ScreenEvents.afterExtract(screen);
+            if (HOOKED.get(screen) == events) return;
+            HOOKED.put(screen, events);
             ScreenEvents.beforeExtract(screen).register((shown, graphics, mouseX, mouseY, delta) -> removeJourneyMapButtons(shown));
             ScreenEvents.afterExtract(screen).register((shown, graphics, mouseX, mouseY, delta) -> draw(shown, graphics, mouseX, mouseY));
             ScreenMouseEvents.allowMouseClick(screen).register((shown, event) -> {

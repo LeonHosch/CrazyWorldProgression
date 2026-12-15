@@ -73,6 +73,18 @@ public final class JourneyMapIntegration implements IClientPlugin {
     @Override
     public String getModId() { return MOD_ID; }
 
+    private static boolean popupsHooked;
+
+    /** Removes every entry of a JourneyMap right-click menu (quietly keeps them if JourneyMap's menu changed). */
+    private static void clearMenu(Object menu) {
+        try {
+            Object items = menu.getClass().getMethod("getMenuItemList").invoke(menu);
+            if (items instanceof List<?> list) list.clear();
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // A JourneyMap without that list: its entries stay.
+        }
+    }
+
     private static void playerDot(EntityRadarUpdateEvent event) {
         try {
             var wrapped = event.getWrappedEntity();
@@ -107,22 +119,24 @@ public final class JourneyMapIntegration implements IClientPlugin {
             }
             playerDot(event);
         });
-        // The right-click menu offers only CWP's own entries: JourneyMap's (waypoints, teleport, ...) are removed.
-        FullscreenEventRegistry.FULLSCREEN_POPUP_MENU_EVENT.subscribe(MOD_ID, event -> {
-            ResourceKey<Level> dimension = event.getFullscreen().getUiState().dimension;
-            try {
-                Object items = event.getPopupMenu().getClass().getMethod("getMenuItemList").invoke(event.getPopupMenu());
-                if (items instanceof List<?> list) list.clear();
-            } catch (ReflectiveOperationException | RuntimeException ignored) {
-                // A JourneyMap without that list: its entries stay.
-            }
-            event.getPopupMenu().addMenuItem("Navigate here", pos -> WaypointClient.set(dimension.identifier(),
-                    pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5));
-            event.getPopupMenu().addMenuItem("Copy coordinates", pos -> ekuzo.crazyworldprogression.client.CoordinateLinks
-                    .copy(dimension.identifier(), pos.getX(), pos.getY(), pos.getZ()));
+        // The right-click menus offer only CWP's own entries. Subscribed when the map first opens, so after JourneyMap's
+        // own handlers (which add waypoints, teleport, ...): their entries are removed first.
+        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
+            if (popupsHooked || !screen.getClass().getName().equals("journeymap.client.ui.fullscreen.Fullscreen")) return;
+            popupsHooked = true;
+            FullscreenEventRegistry.FULLSCREEN_POPUP_MENU_EVENT.subscribe(MOD_ID, event -> {
+                ResourceKey<Level> dimension = event.getFullscreen().getUiState().dimension;
+                clearMenu(event.getPopupMenu());
+                event.getPopupMenu().addMenuItem("Navigate here", pos -> WaypointClient.set(dimension.identifier(),
+                        pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5));
+                event.getPopupMenu().addMenuItem("Copy coordinates", pos -> ekuzo.crazyworldprogression.client.CoordinateLinks
+                        .copy(dimension.identifier(), pos.getX(), pos.getY(), pos.getZ()));
+            });
+            FullscreenEventRegistry.WAYPOINT_POPUP_MENU_EVENT.subscribe(MOD_ID, event -> clearMenu(event.getPopupMenu()));
         });
         // No JourneyMap waypoints: CWP's guide is the only navigation. Creating one (keybind, chat links) is refused.
         journeymap.api.v2.common.event.CommonEventRegistry.WAYPOINT_EVENT.subscribe(MOD_ID, MapWaypoints::refuse);
+        MapWaypoints.register();
         // No automatic death waypoints (on this client and on an integrated server).
         ClientEventRegistry.DEATH_WAYPOINT_EVENT.subscribe(MOD_ID, event -> event.cancel());
         journeymap.api.v2.common.event.CommonEventRegistry.DEATH_WAYPOINT_EVENT.subscribe(MOD_ID, event -> event.cancel());

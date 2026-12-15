@@ -17,10 +17,14 @@ import java.util.regex.Pattern;
  * Coordinates in chat that start the guide. The map's "Copy coordinates" puts a position on the clipboard as
  * {@code [x, y, z]} (or {@code [x, y, z, dimension]} outside the overworld); wherever such text shows up in chat, from
  * anyone, it becomes a link that runs {@code /cwpnavigate} to that point. Only that exact bracketed form is linked, so
- * ordinary numbers stay plain text.
+ * ordinary numbers stay plain text. JourneyMap's own waypoint links in chat ("Waypoint Shared: ...", which would make a
+ * JourneyMap waypoint) are turned into the same guide links.
  */
 public final class CoordinateLinks {
     private static final Identifier OVERWORLD = Identifier.withDefaultNamespace("overworld");
+    private static final Pattern JM_X = Pattern.compile("\\bx\\s*:\\s*(-?\\d+)"), JM_Y = Pattern.compile("\\by\\s*:\\s*(-?\\d+)"),
+            JM_Z = Pattern.compile("\\bz\\s*:\\s*(-?\\d+)"),
+            JM_DIMENSION = Pattern.compile("\\bdim(?:ension)?\\s*:\\s*[\"'`]?([a-z0-9_.-]+:[a-z0-9_./-]+)");
     static final Pattern COORDINATES = Pattern.compile(
             "\\[(-?\\d{1,8}), (-?\\d{1,4}), (-?\\d{1,8})(?:, ([a-z0-9_.-]+:[a-z0-9_./-]+))?]");
 
@@ -30,7 +34,7 @@ public final class CoordinateLinks {
         ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlay) -> overlay ? message : decorate(message));
         // Player chat cannot be changed on its way in: a message with coordinates is shown as a decorated copy instead.
         ClientReceiveMessageEvents.ALLOW_CHAT.register((message, signed, sender, type, received) -> {
-            if (!COORDINATES.matcher(message.getString()).find()) return true;
+            if (!linkable(message)) return true;
             Minecraft.getInstance().gui.hud.getChat().addClientSystemMessage(decorate(message));
             return false;
         });
@@ -47,9 +51,13 @@ public final class CoordinateLinks {
 
     /** The message with every coordinate text turned into a link; the message itself if it has none. */
     static Component decorate(Component message) {
-        if (!COORDINATES.matcher(message.getString()).find()) return message;
+        if (!linkable(message)) return message;
         MutableComponent out = Component.empty();
-        message.visit((style, text) -> {
+        message.visit((original, text) -> {
+            Style style = original;
+            String guide = journeyMapGuide(original);
+            if (guide != null) style = original.withClickEvent(new ClickEvent.RunCommand(guide))
+                    .withHoverEvent(new HoverEvent.ShowText(Component.literal("Navigate here")));
             Matcher matcher = COORDINATES.matcher(text);
             int last = 0;
             while (matcher.find()) {
@@ -61,6 +69,23 @@ public final class CoordinateLinks {
             return Optional.empty();
         }, Style.EMPTY);
         return out;
+    }
+
+    private static boolean linkable(Component message) {
+        if (COORDINATES.matcher(message.getString()).find()) return true;
+        return message.visit((style, text) -> journeyMapGuide(style) != null ? Optional.of(Boolean.TRUE) : Optional.empty(),
+                Style.EMPTY).isPresent();
+    }
+
+    /** For a JourneyMap waypoint link (a command naming x and z): the /cwpnavigate command to the same point, else null. */
+    private static String journeyMapGuide(Style style) {
+        if (!(style.getClickEvent() instanceof ClickEvent.RunCommand(String command))) return null;
+        if (command.startsWith("/cwpnavigate")) return null;
+        Matcher x = JM_X.matcher(command), z = JM_Z.matcher(command);
+        if (!x.find() || !z.find()) return null;
+        Matcher y = JM_Y.matcher(command), dimension = JM_DIMENSION.matcher(command);
+        return "/cwpnavigate " + (dimension.find() ? dimension.group(1) : OVERWORLD.toString()) + " " + x.group(1) + ".5 "
+                + (y.find() ? y.group(1) : "64") + " " + z.group(1) + ".5";
     }
 
     private static Component link(Matcher matcher, Style style) {

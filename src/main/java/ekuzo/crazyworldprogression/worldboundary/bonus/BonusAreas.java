@@ -34,7 +34,10 @@ import java.util.WeakHashMap;
  *   <li><b>Spawn field</b>: a circle around the world spawn. Its radius is set per Bonus area level; the radius of the
  *       highest configured level at or below the current one applies ({@code /bonusarea radius <level> <radius>}).</li>
  *   <li><b>Bonus areas</b>: extra fields with their own center and radius, for outposts
- *       ({@code /bonusarea spot add <name> <radius>}).</li>
+ *       ({@code /bonusarea spot add <name> <radius>}); like the spawn field they can grow with the level (a radius per
+ *       level, set in the admin panel).</li>
+ *   <li><b>Names</b>: each field (the spawn field too) can have a name; entering a field shows it large on screen
+ *       ("You enter Minas Tirith").</li>
  *   <li><b>Field buffs</b>: global stats such as {@code addBonusAreaMovementSpeed(10)} in a global skill tree. While a
  *       player stands in any bonus area they count towards the matching player stat (here addMovementSpeed);
  *       outside they do nothing. A content mod can add more pairs with {@link #registerFieldBuff}.</li>
@@ -48,6 +51,10 @@ public final class BonusAreas {
     private static final Set<String> REGENERATION_STATS = new java.util.LinkedHashSet<>();
     private static final Map<String, String> BUFFS = new LinkedHashMap<>();
     private static final Map<MinecraftServer, Set<UUID>> INSIDE = new WeakHashMap<>();
+    /** The field each player stood in at the last check ("" the spawn field, else a spot's id). */
+    private static final Map<MinecraftServer, Map<UUID, String>> AREA = new WeakHashMap<>();
+    /** The id of the spawn field in {@link #areaAt}. */
+    public static final String SPAWN = "";
     private static String displayName = "Bonus area";
 
     private BonusAreas() { }
@@ -172,11 +179,90 @@ public final class BonusAreas {
     public record BonusArea(String name, String dimension, double x, double z, double radius) { }
 
     public static java.util.List<BonusArea> bonusAreas(MinecraftServer server) {
+        int level = level(server);
         return spots(server).entrySet().stream()
                 .map(entry -> new BonusArea(entry.getKey(), entry.getValue().dimension(),
-                        entry.getValue().x(), entry.getValue().z(), entry.getValue().radius()))
+                        entry.getValue().x(), entry.getValue().z(), entry.getValue().radiusAt(level)))
                 .toList();
     }
+
+    /** Moves a spot sideways, keeping its name and sizes. */
+    public static boolean moveSpot(MinecraftServer server, String name, double dx, double dz) {
+        BonusAreaData data = BonusAreaData.get(server);
+        BonusAreaData.Spot spot = data.spots.get(name);
+        if (spot == null) return false;
+        data.spots.put(name, new BonusAreaData.Spot(spot.dimension(), spot.x() + dx, spot.z() + dz, spot.radius(),
+                spot.title(), spot.levelRadii()));
+        data.changed();
+        BonusAreaNetworking.broadcast(server);
+        return true;
+    }
+
+    /** Names a spot for the entry banner (blank: made from its id). */
+    public static void setSpotTitle(MinecraftServer server, String name, String title) {
+        BonusAreaData data = BonusAreaData.get(server);
+        BonusAreaData.Spot spot = data.spots.get(key(name));
+        if (spot == null) throw new IllegalArgumentException("No area " + name);
+        data.spots.put(key(name), new BonusAreaData.Spot(spot.dimension(), spot.x(), spot.z(), spot.radius(), title, spot.levelRadii()));
+        data.changed();
+        BonusAreaNetworking.broadcast(server);
+    }
+
+    /** A spot's radius from a Bonus area level on. */
+    public static void setSpotLevelRadius(MinecraftServer server, String name, int level, double radius) {
+        if (level < 0) throw new IllegalArgumentException("The level must be 0 or more");
+        if (!(radius >= 1) || !Double.isFinite(radius)) throw new IllegalArgumentException("The radius must be at least 1");
+        BonusAreaData data = BonusAreaData.get(server);
+        BonusAreaData.Spot spot = data.spots.get(key(name));
+        if (spot == null) throw new IllegalArgumentException("No area " + name);
+        Map<Integer, Double> radii = new java.util.TreeMap<>(spot.levelRadii());
+        radii.put(level, radius);
+        data.spots.put(key(name), new BonusAreaData.Spot(spot.dimension(), spot.x(), spot.z(),
+                level == 0 ? radius : spot.radius(), spot.title(), radii));
+        data.changed();
+        BonusAreaNetworking.broadcast(server);
+    }
+
+    public static boolean removeSpotLevelRadius(MinecraftServer server, String name, int level) {
+        BonusAreaData data = BonusAreaData.get(server);
+        BonusAreaData.Spot spot = data.spots.get(key(name));
+        if (spot == null || !spot.levelRadii().containsKey(level)) return false;
+        Map<Integer, Double> radii = new java.util.TreeMap<>(spot.levelRadii());
+        radii.remove(level);
+        data.spots.put(key(name), new BonusAreaData.Spot(spot.dimension(), spot.x(), spot.z(), spot.radius(), spot.title(), radii));
+        data.changed();
+        BonusAreaNetworking.broadcast(server);
+        return true;
+    }
+
+    /** The spawn field's name for the entry banner (blank: the areas' display name). */
+    public static void setSpawnTitle(MinecraftServer server, String title) {
+        BonusAreaData data = BonusAreaData.get(server);
+        data.spawnTitle = title == null ? "" : title.trim();
+        data.changed();
+        BonusAreaNetworking.broadcast(server);
+    }
+
+    public static String spawnTitle(MinecraftServer server) {
+        String title = BonusAreaData.get(server).spawnTitle;
+        return title.isBlank() ? displayName : title;
+    }
+
+    /** The name a field shows: its own, or one made from its id ("north_gate" becomes "North Gate"). */
+    public static String title(MinecraftServer server, String id) {
+        if (SPAWN.equals(id)) return spawnTitle(server);
+        BonusAreaData.Spot spot = BonusAreaData.get(server).spots.get(id);
+        if (spot != null && !spot.title().isBlank()) return spot.title();
+        StringBuilder out = new StringBuilder();
+        for (String word : id.split("[_-]+")) {
+            if (word.isEmpty()) continue;
+            if (!out.isEmpty()) out.append(' ');
+            out.append(Character.toUpperCase(word.charAt(0))).append(word.substring(1));
+        }
+        return out.toString();
+    }
+
+    private static String key(String name) { return name.trim().toLowerCase(Locale.ROOT).replace(' ', '_'); }
 
     public static void setSpot(MinecraftServer server, String name, String dimension, double x, double z, double radius) {
         String key = name.trim().toLowerCase(Locale.ROOT).replace(' ', '_');
@@ -184,7 +270,10 @@ public final class BonusAreas {
         if (!(radius >= 1) || !Double.isFinite(radius)) throw new IllegalArgumentException("The radius must be at least 1");
         if (!Double.isFinite(x) || !Double.isFinite(z)) throw new IllegalArgumentException("Give a valid center");
         BonusAreaData data = BonusAreaData.get(server);
-        data.spots.put(key, new BonusAreaData.Spot(dimension, x, z, radius));
+        BonusAreaData.Spot old = data.spots.get(key);
+        // Saving an existing spot again keeps its name and its sizes at higher levels.
+        data.spots.put(key, old == null ? new BonusAreaData.Spot(dimension, x, z, radius)
+                : new BonusAreaData.Spot(dimension, x, z, radius, old.title(), old.levelRadii()));
         data.changed();
         BonusAreaNetworking.broadcast(server);
     }
@@ -215,20 +304,28 @@ public final class BonusAreas {
 
     /** True when (x, z) in {@code level} lies in the spawn field or a bonus area. */
     public static boolean contains(ServerLevel level, double x, double z) {
+        return areaAt(level, x, z) != null;
+    }
+
+    /** The field at (x, z): {@link #SPAWN} for the spawn field, a spot's id, or null outside all of them. */
+    public static String areaAt(ServerLevel level, double x, double z) {
         MinecraftServer server = level.getServer();
+        int areaLevel = level(server);
+        String dimension = level.dimension().identifier().toString();
+        // Spots first: an outpost inside the spawn field still greets with its own name.
+        for (Map.Entry<String, BonusAreaData.Spot> entry : BonusAreaData.get(server).spots.entrySet()) {
+            BonusAreaData.Spot spot = entry.getValue();
+            if (!spot.dimension().equals(dimension)) continue;
+            double dx = x - spot.x(), dz = z - spot.z(), radius = spot.radiusAt(areaLevel);
+            if (dx * dx + dz * dz <= radius * radius) return entry.getKey();
+        }
         var spawn = server.getRespawnData();
         double radius = spawnRadius(server);
         if (radius > 0 && level.dimension() == spawn.dimension()) {
             double dx = x - (spawn.pos().getX() + 0.5), dz = z - (spawn.pos().getZ() + 0.5);
-            if (dx * dx + dz * dz <= radius * radius) return true;
+            if (dx * dx + dz * dz <= radius * radius) return SPAWN;
         }
-        String dimension = level.dimension().identifier().toString();
-        for (BonusAreaData.Spot spot : BonusAreaData.get(server).spots.values()) {
-            if (!spot.dimension().equals(dimension)) continue;
-            double dx = x - spot.x(), dz = z - spot.z();
-            if (dx * dx + dz * dz <= spot.radius() * spot.radius()) return true;
-        }
-        return false;
+        return null;
     }
 
     public static boolean contains(ServerPlayer player) {
@@ -245,23 +342,30 @@ public final class BonusAreas {
     private static void tick(MinecraftServer server) {
         if (server.getTickCount() % 10 != 0) return;
         Set<UUID> inside = INSIDE.computeIfAbsent(server, ignored -> new HashSet<>());
+        Map<UUID, String> areas = AREA.computeIfAbsent(server, ignored -> new java.util.HashMap<>());
         double regeneration = server.getTickCount() % 100 == 0 ? regeneration(server) : 0;
         Set<UUID> online = new HashSet<>();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             online.add(player.getUUID());
-            boolean now = contains(player);
+            String area = areaAt(player.level(), player.getX(), player.getZ());
+            boolean now = area != null;
             boolean before = inside.contains(player.getUUID());
             if (now != before) {
                 if (now) inside.add(player.getUUID());
                 else inside.remove(player.getUUID());
                 SkillStatRegistry.refresh(player);
-                player.sendOverlayMessage(Component.literal(now ? "You enter a " + displayName.toLowerCase(Locale.ROOT)
-                                : "You leave the " + displayName.toLowerCase(Locale.ROOT))
-                        .withStyle(now ? ChatFormatting.GOLD : ChatFormatting.GRAY));
+                if (!now) player.sendOverlayMessage(Component.literal("You leave " + title(server, areas.get(player.getUUID())))
+                        .withStyle(ChatFormatting.GRAY));
             }
+            String previous = areas.get(player.getUUID());
+            // Entering a field (or walking from one into another): its name, large on screen.
+            if (now && !area.equals(previous)) BonusAreaNetworking.enter(player, title(server, area), displayName, level(server));
+            if (now) areas.put(player.getUUID(), area);
+            else areas.remove(player.getUUID());
             if (now && regeneration > 0 && player.isAlive() && player.getHealth() < player.getMaxHealth()) player.heal((float) regeneration);
         }
         inside.retainAll(online);
+        areas.keySet().retainAll(online);
     }
 
     // ---------------------------------------------------------------- commands

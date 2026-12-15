@@ -394,6 +394,8 @@
   "map.crazy-world-progression.layer.boss_arenas": "Bossarenen",
   "map.crazy-world-progression.layer.portals": "Portale",
   "map.crazy-world-progression.layer.safe_zones": "Sichere Zonen",
+  "hud.crazy-world-progression.area_enter": "Du betrittst",
+  "hud.crazy-world-progression.area_enter.kind": "%s · Stufe %s",
   "map.crazy-world-progression.layer.players": "Spieler",
   "map.crazy-world-progression.layer.shown": "Angezeigt - Klick blendet aus",
   "map.crazy-world-progression.layer.hidden": "Ausgeblendet - Klick zeigt an"

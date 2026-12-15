@@ -111,12 +111,7 @@ public final class WorldHelperProviders {
 
         @Override public boolean move(ServerLevel level, String id, int dx, int dy, int dz) {
             if (dx == 0 && dz == 0) return false;
-            BonusAreas.BonusArea area = BonusAreas.bonusAreas(level.getServer()).stream()
-                    .filter(value -> value.name().equals(id)).findFirst().orElse(null);
-            if (area == null) return false;
-            BonusAreas.setSpot(level.getServer(), area.name(), area.dimension(), area.x() + dx, area.z() + dz,
-                    area.radius());
-            return true;
+            return BonusAreas.moveSpot(level.getServer(), id, dx, dz);
         }
     }
 }

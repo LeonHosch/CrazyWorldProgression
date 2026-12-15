@@ -13,6 +13,7 @@ public class CrazyWorldProgressionClient implements ClientModInitializer {
 		AreaSelectionClient.initialize();
 		ekuzo.crazyworldprogression.client.map.MapData.initialize();
 		ekuzo.crazyworldprogression.client.map.MapPlayersClient.register();
+		if (CwpModule.WORLD_BOUNDARY.enabled()) AreaBannerClient.initialize();
 		// NPCs are always known (their entity type is), so a world that has some still draws them.
 		NpcRenderer.initialize();
 

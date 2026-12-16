@@ -105,7 +105,38 @@ public final class PortalTemplateService {
     /** Like {@link #reconstructThen(MinecraftServer, ServerLevel, Identifier, BlockPos, Runnable)}, reporting failures. */
     static void reconstructThen(MinecraftServer server, ServerLevel destination, Identifier id, BlockPos origin,
                                 Runnable done, java.util.function.Consumer<RuntimeException> failed) {
+        reconstructThen(server, destination, id, origin, done, failed, false);
+    }
+
+    /**
+     * Puts a running instance's pocket back as it was saved (a wipe): only sections that changed since the instance
+     * was built are written again, and sections of its volume that should be empty are emptied; everywhere else just
+     * the block entities get their saved data back.
+     */
+    static void restoreThen(MinecraftServer server, ServerLevel destination, Identifier id, BlockPos origin,
+                            Runnable done) {
+        reconstructThen(server, destination, id, origin, done, exception -> CrazyWorldProgression.LOGGER.error(
+                "Could not restore portal template {} in {}", id, destination.dimension().identifier(), exception), true);
+    }
+
+    /**
+     * The blocks a restore of this pocket at origin puts back: every 16-block section its volume touches, as lowest
+     * and highest block. Null when the pocket is unknown.
+     */
+    static BlockPos[] restoredArea(MinecraftServer server, Identifier id, BlockPos origin) {
+        PortalTemplateData.PortalTemplate metadata = PortalTemplateData.get(server).values().get(id.toString());
+        if (metadata == null) return null;
+        return new BlockPos[] {
+                new BlockPos(origin.getX() & ~15, origin.getY() & ~15, origin.getZ() & ~15),
+                new BlockPos((origin.getX() + metadata.sizeX() - 1) | 15, (origin.getY() + metadata.sizeY() - 1) | 15,
+                        (origin.getZ() + metadata.sizeZ() - 1) | 15)};
+    }
+
+    private static void reconstructThen(MinecraftServer server, ServerLevel destination, Identifier id, BlockPos origin,
+                                        Runnable done, java.util.function.Consumer<RuntimeException> failed,
+                                        boolean restore) {
         PortalTemplateData.PortalTemplate metadata = requireMetadata(server, id);
+        InstanceBuilds.Built built = new InstanceBuilds.Built(id, PocketSnapshots.generation(id), origin.asLong());
         String key = destination.dimension().identifier().toString();
         int minSectionY = destination.getMinSectionY(), maxSectionY = destination.getMaxSectionY();
         boolean copyLight = ekuzo.crazyworldprogression.config.CwpConfig.get().copyPocketLight();
@@ -115,7 +146,8 @@ public final class PortalTemplateService {
         // building from the start, also while that runs.
         java.util.concurrent.CompletableFuture<SectionPlan> plan = PocketSnapshots.load(server, id,
                         metadata.sizeX(), metadata.sizeY(), metadata.sizeZ())
-                .thenApplyAsync(snapshot -> SectionPlan.prepare(snapshot, origin, minSectionY, maxSectionY, copyLight, biomes));
+                .thenApplyAsync(snapshot -> SectionPlan.prepare(snapshot, origin, minSectionY, maxSectionY, copyLight,
+                        biomes, restore));
         // Biomes are recoloured chunk by chunk as the build completes them, instead of all at the end.
         var plains = server.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
         var sampler = destination.getChunkSource().randomState().sampler();
@@ -126,7 +158,7 @@ public final class PortalTemplateService {
                 }, () -> {
                     finishReconstruct(server, destination, metadata, origin, coloured);
                     done.run();
-                }, failed);
+                }, failed, built, restore);
     }
 
     /** Biome recolouring and pickup cleanup once the blocks of a template are in place. */
@@ -212,6 +244,7 @@ public final class PortalTemplateService {
         long units = (long) columnsX * columnsZ * sectionsY;
         // Nobody is inside an instance being deleted, so it is cleared straight in the chunk sections.
         String key = instance.slotDimension() + "|" + instance.createdEpochMillis();
+        if (startIndex == 0) InstanceBuilds.forget(level.getServer(), instance.slotDimension().toString());
         FastBlockWriter writer = CLEAR_WRITERS.computeIfAbsent(key, ignored -> new FastBlockWriter(level));
         FastBlockWriter.SectionTest cleared = (x, y, z) -> x >= firstChunkX && x < firstChunkX + columnsX
                 && z >= firstChunkZ && z < firstChunkZ + columnsZ && y >= firstSectionY && y <= lastSectionY;

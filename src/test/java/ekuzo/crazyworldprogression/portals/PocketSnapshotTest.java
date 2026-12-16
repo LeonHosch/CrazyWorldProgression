@@ -66,6 +66,34 @@ class PocketSnapshotTest {
                 origin.offset(1, 17, 1), Blocks.CHEST.defaultBlockState());
     }
 
+    @Test void restorePlanCoversTheWholeVolumeAndChecksLight() {
+        BlockPos workshop = new BlockPos(0, 64, 0);
+        // 40 x 20 x 8 blocks: sections x 0..2, y 4..5, z 0; blocks only in three of them.
+        PocketSnapshot snapshot = PocketSnapshot.fromBlocks(workshop, 40, 20, 8, blocks());
+        SectionPlan plan = SectionPlan.prepare(snapshot, workshop, MIN_SECTION, MAX_SECTION, true, null, true);
+        assertFalse(plan.lightCopied, "a restore never copies light");
+        int air = 0, filled = 0;
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        for (SectionPlan.Column column : plan.columns)
+            for (SectionPlan.Placed section : column.sections()) {
+                assertTrue(seen.add(SectionPos.asLong(column.chunkX(), section.sectionY(), column.chunkZ())));
+                if (section.isAir()) {
+                    air++;
+                    assertEquals(0, section.blocks());
+                } else {
+                    filled++;
+                    assertNotNull(section.lightChecks(), "light is checked where a restore writes");
+                }
+            }
+        assertEquals(3, filled);
+        assertEquals(3 * 2 * 1 - 3, air);
+        assertEquals(3, plan.totalBlocks);
+        // A normal build leaves the empty sections out.
+        SectionPlan build = SectionPlan.prepare(snapshot, workshop, MIN_SECTION, MAX_SECTION, true, null, false);
+        for (SectionPlan.Column column : build.columns)
+            for (SectionPlan.Placed section : column.sections()) assertFalse(section.isAir());
+    }
+
     @Test void alignedDestinationUsesTheSnapshotSectionsAsTheyAre() {
         BlockPos workshop = new BlockPos(3, 64, -5);
         PocketSnapshot snapshot = PocketSnapshot.fromBlocks(workshop, 21, 18, 2, blocks());

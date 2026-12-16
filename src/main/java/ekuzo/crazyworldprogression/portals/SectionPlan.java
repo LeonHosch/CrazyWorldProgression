@@ -52,7 +52,14 @@ final class SectionPlan {
      * check when the section replaces one of only air and light is not copied; null when light is copied.
      */
     record Placed(int sectionY, PalettedContainer<BlockState> states, LevelChunkSection section, short[] blockEntities,
-                  CompoundTag[] blockEntityData, long[] lightChecks, boolean poi, long blocks) { }
+                  CompoundTag[] blockEntityData, long[] lightChecks, boolean poi, long blocks) {
+        /** A section of the pocket's volume that holds only air (only in plans for restoring). */
+        static Placed air(int sectionY) {
+            return new Placed(sectionY, null, null, new short[0], new CompoundTag[0], new long[0], false, 0);
+        }
+
+        boolean isAir() { return states == null; }
+    }
 
     record LightSection(int sectionY, DataLayer sky, DataLayer block) { }
 
@@ -81,6 +88,17 @@ final class SectionPlan {
     /** Like above; with biomes (the destination's default biome container) sections are finished off-thread too. */
     static SectionPlan prepare(PocketSnapshot snapshot, BlockPos origin, int minSectionY, int maxSectionY,
                                boolean copyLight, PalettedContainerRO<Holder<Biome>> biomes) {
+        return prepare(snapshot, origin, minSectionY, maxSectionY, copyLight, biomes, false);
+    }
+
+    /**
+     * Like above. With restore, every section of the pocket's volume is in the plan, those without blocks as
+     * {@link Placed#air}, so a wipe can put back the pocket as it was saved, also where players built in its empty
+     * space. Light is never copied then: a wipe rewrites only some sections, so their light is checked instead.
+     */
+    static SectionPlan prepare(PocketSnapshot snapshot, BlockPos origin, int minSectionY, int maxSectionY,
+                               boolean copyLight, PalettedContainerRO<Holder<Biome>> biomes, boolean restore) {
+        if (restore) copyLight = false;
         int dx = origin.getX() - snapshot.originX, dy = origin.getY() - snapshot.originY,
                 dz = origin.getZ() - snapshot.originZ;
         boolean aligned = (dx & 15) == 0 && (dy & 15) == 0 && (dz & 15) == 0;
@@ -100,6 +118,17 @@ final class SectionPlan {
             filled.add(key);
             total += placed.blocks();
             placedByColumn.computeIfAbsent(columnKey(sectionX, sectionZ), ignored -> new ArrayList<>()).add(placed);
+        }
+        if (restore) {
+            int minY = Math.max(minSectionY, origin.getY() >> 4),
+                    maxY = Math.min(maxSectionY, (origin.getY() + snapshot.sizeY - 1) >> 4);
+            for (int sectionX = origin.getX() >> 4; sectionX <= (origin.getX() + snapshot.sizeX - 1) >> 4; sectionX++)
+                for (int sectionZ = origin.getZ() >> 4; sectionZ <= (origin.getZ() + snapshot.sizeZ - 1) >> 4; sectionZ++)
+                    for (int sectionY = minY; sectionY <= maxY; sectionY++) {
+                        if (filled.contains(SectionPos.asLong(sectionX, sectionY, sectionZ))) continue;
+                        placedByColumn.computeIfAbsent(columnKey(sectionX, sectionZ), ignored -> new ArrayList<>())
+                                .add(Placed.air(sectionY));
+                    }
         }
 
         // Light goes only where the light engine keeps it once the blocks are in: in sections with blocks and in

@@ -121,11 +121,6 @@ public final class BuildingService {
         return ekuzo.crazyworldprogression.config.CwpConfig.get().replaceBuildings();
     }
 
-    /** Air (and structure void) in a saved building: written only when replacing, never removed as its block. */
-    private static boolean empty(StructureTemplate.StructureBlockInfo block) {
-        return block.state().isAir() || block.state().is(Blocks.STRUCTURE_VOID);
-    }
-
     /** The saved blocks in capture order, or null when the building or its file is gone. */
     private static List<StructureTemplate.StructureBlockInfo> savedBlocks(MinecraftServer server, Identifier id) {
         StructureTemplate template = server.getStructureManager().get(structureId(id)).orElse(null);
@@ -140,8 +135,9 @@ public final class BuildingService {
     }
 
     /**
-     * Places a saved building a slice at a time within the script time budget; returns the next block index,
-     * or -1 when the building is complete. Without {@code replace} the building's air is skipped, so blocks already
+     * Places a saved building a slice at a time within the script time budget, straight in the chunk sections (see
+     * {@link ekuzo.crazyworldprogression.portals.BuildingWrites}); returns where to continue, or -1 when the building
+     * is complete. Without {@code replace} the building's air is skipped, so blocks already
      * standing in its empty space stay.
      */
     public static long spawnBatch(ServerLevel level, Identifier id, BlockPos origin, long start, boolean replace) {
@@ -150,17 +146,9 @@ public final class BuildingService {
         if (info.empty()) return -1L;
         List<StructureTemplate.StructureBlockInfo> blocks = savedBlocks(level.getServer(), id);
         if (blocks == null) throw new IllegalStateException("Missing saved blocks for building " + id);
-        int index = (int) start;
-        try (var slice = ekuzo.crazyworldprogression.cleanup.TickBudget.start(level.getServer(), ekuzo.crazyworldprogression.cleanup.TickBudget.Priority.SCRIPT)) {
-            int done = 0;
-            while (index < blocks.size() && slice.more(done)) {
-                StructureTemplate.StructureBlockInfo block = blocks.get(index++);
-                if (!replace && empty(block)) continue;
-                ekuzo.crazyworldprogression.portals.InstanceBuilds.placeOne(level, origin, block);
-                done++;
-            }
-        }
-        if (index < blocks.size()) return index;
+        long next = ekuzo.crazyworldprogression.portals.BuildingWrites.place(level, id.toString(), blocks, origin, replace,
+                start, ekuzo.crazyworldprogression.cleanup.TickBudget.Priority.SCRIPT);
+        if (next >= 0) return next;
         if (PortalRegistry.instanceSlots().contains(level.dimension().identifier()))
             BuildingData.get(level.getServer()).addPlacement(level.dimension().identifier(),
                     new BuildingData.Placement(id, origin.asLong(), info.sizeX(), info.sizeY(), info.sizeZ(), replace));
@@ -242,6 +230,27 @@ public final class BuildingService {
             return data.placements(level.dimension().identifier()).isEmpty() ? -1L : 0L;
         }
         return -1L;
+    }
+
+    /**
+     * Drops the records of buildings in an instance slot that lie completely between min and max (inclusive),
+     * without touching their blocks: for a wipe that puts back that whole area anyway.
+     */
+    public static void forgetPlacementsInside(ServerLevel level, BlockPos min, BlockPos max) {
+        BuildingData data = BuildingData.get(level.getServer());
+        Identifier dimension = level.dimension().identifier();
+        // Records are removed by origin, so an origin goes only when every building recorded there is inside.
+        java.util.Set<Long> inside = new java.util.HashSet<>(), outside = new java.util.HashSet<>();
+        for (BuildingData.Placement placement : data.placements(dimension)) {
+            BlockPos origin = BlockPos.of(placement.origin());
+            boolean within = origin.getX() >= min.getX() && origin.getY() >= min.getY() && origin.getZ() >= min.getZ()
+                    && origin.getX() + placement.sizeX() - 1 <= max.getX()
+                    && origin.getY() + placement.sizeY() - 1 <= max.getY()
+                    && origin.getZ() + placement.sizeZ() - 1 <= max.getZ();
+            (within ? inside : outside).add(placement.origin());
+        }
+        inside.removeAll(outside);
+        for (long origin : inside) data.removePlacement(dimension, origin);
     }
 
     /** Drops the building and script-edit records of a world whose blocks are gone (a reset instance slot). */
@@ -340,41 +349,14 @@ public final class BuildingService {
                                             ekuzo.crazyworldprogression.cleanup.TickBudget.Priority priority) {
         List<StructureTemplate.StructureBlockInfo> blocks = replace ? null : savedBlocks(level.getServer(), id);
         if (blocks == null) return clearRangeBatch(level, origin, sizeX, sizeY, sizeZ, start, priority);
-        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        int index = (int) start;
-        try (var slice = ekuzo.crazyworldprogression.cleanup.TickBudget.start(level.getServer(), priority)) {
-            int done = 0;
-            while (index < blocks.size() && slice.more(done)) {
-                StructureTemplate.StructureBlockInfo block = blocks.get(index++);
-                if (empty(block)) continue;
-                cursor.setWithOffset(origin, block.pos());
-                if (!level.getBlockState(cursor).isAir()) level.setBlock(cursor, Blocks.AIR.defaultBlockState(), flags);
-                done++;
-            }
-        }
-        return index >= blocks.size() ? -1 : index;
+        return ekuzo.crazyworldprogression.portals.BuildingWrites.clearBlocks(level, id.toString(), blocks, origin, start,
+                priority);
     }
 
     private static long clearRangeBatch(ServerLevel level, BlockPos origin, int sizeX, int sizeY,
                                         int sizeZ, long start, ekuzo.crazyworldprogression.cleanup.TickBudget.Priority priority) {
-        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        long volume = (long) sizeX * sizeY * sizeZ;
-        long layer = (long) sizeX * sizeZ;
-        long index = start;
-        try (var slice = ekuzo.crazyworldprogression.cleanup.TickBudget.start(level.getServer(), priority)) {
-            int done = 0;
-            while (index < volume && slice.more(done++)) {
-                int y = (int) (index / layer);
-                int z = (int) ((index % layer) / sizeX);
-                int x = (int) (index % sizeX);
-                cursor.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
-                if (!level.getBlockState(cursor).isAir()) level.setBlock(cursor, Blocks.AIR.defaultBlockState(), flags);
-                index++;
-            }
-        }
-        return index >= volume ? -1 : index;
+        return ekuzo.crazyworldprogression.portals.BuildingWrites.clearBox(level, origin, sizeX, sizeY, sizeZ, start,
+                priority);
     }
 
     static Identifier structureId(Identifier id) {

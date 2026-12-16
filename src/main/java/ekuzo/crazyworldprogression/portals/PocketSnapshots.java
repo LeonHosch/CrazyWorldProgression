@@ -68,7 +68,7 @@ public final class PocketSnapshots {
         return path;
     }
 
-    private static long generation(Identifier id) {
+    static long generation(Identifier id) {
         return GENERATIONS.computeIfAbsent(id, ignored -> new AtomicLong()).get();
     }
 

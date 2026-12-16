@@ -76,6 +76,7 @@
     "StructureTemplateAccessor",
     "StructureTemplateManagerAccessor",
     "LevelChunkSectionAccessor",
+    "LevelChunkSectionMixin",
     "StructureTemplatePaletteInvoker",
     "EnchantmentProtectionMixin",
     "EntityNoVehicleMixin",

@@ -3,18 +3,11 @@ package ekuzo.crazyworldprogression.portals;
 import ekuzo.crazyworldprogression.CrazyWorldProgression;
 import ekuzo.crazyworldprogression.cleanup.TickBudget;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.minecraft.core.BlockPos;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.ProblemReporter;
-import net.minecraft.world.RandomizableContainer;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.entity.BlockEntity;
+import it.unimi.dsi.fastutil.shorts.ShortSet;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
-import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -39,6 +32,14 @@ public final class InstanceBuilds {
     /** Chunk columns loaded ahead of the build. */
     private static final int PREFETCH = 24;
     private static final Map<MinecraftServer, Map<String, Job>> JOBS = new WeakHashMap<>();
+    /**
+     * What the last finished build of each slot wrote: which pocket, which saved version of it and where. A wipe may
+     * trust the change tracking of its sections (see {@link TrackedSection}) only when it restores exactly that.
+     */
+    private static final Map<MinecraftServer, Map<String, Built>> BUILT = new WeakHashMap<>();
+
+    /** A pocket version (see {@link PocketSnapshots#generation}) built at an origin. */
+    record Built(net.minecraft.resources.Identifier pocket, long generation, long origin) { }
 
     private InstanceBuilds() { }
 
@@ -50,14 +51,24 @@ public final class InstanceBuilds {
         final Consumer<RuntimeException> failed;
         /** Instance builds write straight into chunk sections, like world generation. */
         final FastBlockWriter writer;
+        /** What this build writes, recorded for the slot once it is done; null records nothing. */
+        final Built built;
+        /** A wipe: tracked sections are put back only where they changed. */
+        final boolean restore;
+        /** Section tracking can be trusted: the slot's recorded build is the one being restored. */
+        final boolean trustTracking;
         int column, section, prefetched;
+        /** Stopped by an error; what it wrote is not recorded. */
+        boolean broken;
         boolean lightQueued;
         long placed;
 
         Job(ServerLevel level, CompletableFuture<SectionPlan> plan, Consumer<LevelChunk> chunkDone, Runnable done,
-            Consumer<RuntimeException> failed) {
+            Consumer<RuntimeException> failed, Built built, boolean restore, boolean trustTracking) {
             this.level = level; this.plan = plan; this.done = done; this.failed = failed;
-            this.writer = new FastBlockWriter(level, chunkDone);
+            this.built = built; this.restore = restore; this.trustTracking = trustTracking;
+            // A wipe sends the blocks it puts back one by one to players who are inside, instead of whole chunks.
+            this.writer = new FastBlockWriter(level, chunkDone, restore, false);
         }
 
         /** The plan once it is ready and did not fail, otherwise null. */
@@ -73,6 +84,7 @@ public final class InstanceBuilds {
             }
             SectionPlan.Column current = plan.columns[column];
             if (!writer.ready(current.chunkX(), current.chunkZ())) return false;
+            if (restore) return restoreStep(current);
             LevelChunk chunk = writer.chunk(current.chunkX(), current.chunkZ());
             if (!lightQueued) {
                 // The light goes to the engine before the sections, so sections it creates take the copied light.
@@ -82,22 +94,93 @@ public final class InstanceBuilds {
             }
             if (section < current.sections().length) {
                 SectionPlan.Placed planned = current.sections()[section++];
-                writer.placeSection(chunk, chunk.getSectionIndexFromSectionY(planned.sectionY()), planned);
+                int index = chunk.getSectionIndexFromSectionY(planned.sectionY());
+                writer.placeSection(chunk, index, planned);
+                if (index >= 0 && index < chunk.getSections().length) TrackedSection.track(chunk.getSection(index));
                 placed += planned.blocks();
             }
+            nextColumnIfDone(current);
+            return true;
+        }
+
+        private void nextColumnIfDone(SectionPlan.Column current) {
             if (section >= current.sections().length) {
                 column++;
                 section = 0;
                 lightQueued = false;
             }
+        }
+
+        /**
+         * One section of a wipe. Where the section still is the one the build wrote, only the positions that changed
+         * since are put back (and sent to players one by one), and its block entities get their saved data back
+         * (chests refilled). Sections that changed in too many places, or that the build did not write, are written
+         * again whole. Sections that should be empty but are not are emptied. Light is checked only where a block's
+         * light behaves differently from before.
+         */
+        private boolean restoreStep(SectionPlan.Column current) {
+            if (section < current.sections().length) {
+                SectionPlan.Placed planned = current.sections()[section++];
+                LevelChunk loaded = level.getChunkSource().getChunkNow(current.chunkX(), current.chunkZ());
+                int index = loaded == null ? -1 : loaded.getSectionIndexFromSectionY(planned.sectionY());
+                if (index >= 0 && index < loaded.getSections().length) restoreSection(current, planned, loaded, index);
+                placed += planned.blocks();
+            }
+            nextColumnIfDone(current);
             return true;
+        }
+
+        private void restoreSection(SectionPlan.Column current, SectionPlan.Placed planned, LevelChunk loaded, int index) {
+            LevelChunkSection existing = loaded.getSection(index);
+            if (planned.isAir()) {
+                if (existing.hasOnlyAir()) {
+                    writer.skipped();
+                    return;
+                }
+                LevelChunk chunk = writer.chunk(current.chunkX(), current.chunkZ());
+                if (writer.clearSection(chunk, index, true)) return;
+                // Points of interest in it: emptied block by block so their records stay right.
+                LevelChunkSection section = chunk.getSection(index);
+                int baseX = chunk.getPos().getMinBlockX(), baseY = planned.sectionY() << 4, baseZ = chunk.getPos().getMinBlockZ();
+                for (int y = 0; y < 16; y++)
+                    for (int z = 0; z < 16; z++)
+                        for (int x = 0; x < 16; x++)
+                            if (!section.getBlockState(x, y, z).isAir())
+                                writer.place(chunk, section, baseX + x, baseY + y, baseZ + z, PocketSnapshot.AIR, null);
+                return;
+            }
+            TrackedSection tracked = TrackedSection.of(existing);
+            if (trustTracking && tracked != null && tracked.cwp$tracked() && !tracked.cwp$overflowed()) {
+                ShortSet changes = tracked.cwp$changes();
+                if (changes != null && !changes.isEmpty()) {
+                    LevelChunk chunk = writer.chunk(current.chunkX(), current.chunkZ());
+                    LevelChunkSection section = chunk.getSection(index);
+                    int baseX = chunk.getPos().getMinBlockX(), baseY = planned.sectionY() << 4, baseZ = chunk.getPos().getMinBlockZ();
+                    for (short position : changes.toShortArray()) {
+                        int x = PocketSnapshot.indexX(position), y = PocketSnapshot.indexY(position), z = PocketSnapshot.indexZ(position);
+                        writer.place(chunk, section, baseX + x, baseY + y, baseZ + z, planned.states().get(x, y, z), null);
+                    }
+                    writer.patched();
+                }
+                // Also puts back the saved data of block entities the loop above just created.
+                writer.resetBlockEntities(loaded, index, planned);
+                TrackedSection.track(loaded.getSection(index));
+                return;
+            }
+            LevelChunk chunk = writer.chunk(current.chunkX(), current.chunkZ());
+            writer.placeSection(chunk, index, planned);
+            TrackedSection.track(chunk.getSection(index));
         }
     }
 
     public static void initialize() {
         FastBlockWriter.initialize();
         PocketSnapshots.initialize();
-        ServerLifecycleEvents.SERVER_STOPPED.register(JOBS::remove);
+        BuildingWrites.initialize();
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            JOBS.remove(server);
+            BUILT.remove(server);
+        });
     }
 
     /**
@@ -107,13 +190,34 @@ public final class InstanceBuilds {
      */
     static void start(MinecraftServer server, String key, ServerLevel level, CompletableFuture<SectionPlan> plan,
                       Consumer<LevelChunk> chunkDone, Runnable done, Consumer<RuntimeException> failed) {
+        start(server, key, level, plan, chunkDone, done, failed, null, false);
+    }
+
+    /**
+     * Like above. built is what the build writes, recorded for the slot once it is done. With restore (a wipe; the
+     * plan must have been made for restoring) sections are put back only where they changed since the slot's last
+     * build, but only when that build wrote the same pocket version at the same origin.
+     */
+    static void start(MinecraftServer server, String key, ServerLevel level, CompletableFuture<SectionPlan> plan,
+                      Consumer<LevelChunk> chunkDone, Runnable done, Consumer<RuntimeException> failed, Built built,
+                      boolean restore) {
+        Map<String, Built> records = BUILT.computeIfAbsent(server, ignored -> new java.util.HashMap<>());
+        Built previous = records.remove(key);
+        boolean trust = restore && built != null && built.equals(previous);
         JOBS.computeIfAbsent(server, ignored -> new LinkedHashMap<>())
-                .put(key, new Job(level, plan, chunkDone, done, failed));
+                .put(key, new Job(level, plan, chunkDone, done, failed, built, restore, trust));
     }
 
     static void cancel(MinecraftServer server, String key) {
         Map<String, Job> jobs = JOBS.get(server);
         if (jobs != null) jobs.remove(key);
+        forget(server, key);
+    }
+
+    /** The slot no longer holds what its last build wrote (it was emptied or given to something else). */
+    static void forget(MinecraftServer server, String key) {
+        Map<String, Built> records = BUILT.get(server);
+        if (records != null) records.remove(key);
     }
 
     /** Running builds and the blocks they still have to place, for the performance view. */
@@ -213,6 +317,7 @@ public final class InstanceBuilds {
                     } catch (RuntimeException exception) {
                         CrazyWorldProgression.LOGGER.error("Building instance {} failed", entry.getKey(), exception);
                         job.column = plan.columns.length;
+                        job.broken = true;
                     }
                     job.writer.worked(System.nanoTime() - turnStart);
                     if (job.column >= plan.columns.length) finished.add(entry.getKey());
@@ -231,7 +336,8 @@ public final class InstanceBuilds {
             try {
                 job.writer.finish();
                 SectionPlan plan = job.plan.join();
-                CrazyWorldProgression.LOGGER.info("Built instance {} ({}{}): {}", key,
+                if (job.built != null && !job.broken) BUILT.computeIfAbsent(server, ignored -> new java.util.HashMap<>()).put(key, job.built);
+                CrazyWorldProgression.LOGGER.info("{} instance {} ({}{}): {}", job.restore ? "Restored" : "Built", key,
                         plan.aligned ? "sections copied" : "sections rebuilt off-thread",
                         plan.lightCopied ? ", light copied" : "", job.writer.stats());
                 job.done.run();
@@ -247,22 +353,5 @@ public final class InstanceBuilds {
                 || cause instanceof java.util.concurrent.ExecutionException) && cause.getCause() != null)
             cause = cause.getCause();
         return cause instanceof RuntimeException runtime ? runtime : new IllegalStateException(cause.getMessage(), cause);
-    }
-
-    /**
-     * Places one template block like Minecraft's own structure placement, without neighbour shape updates or
-     * drops while the build is incomplete, so doors and attached blocks survive. Block entities keep their data.
-     */
-    public static void placeOne(ServerLevel level, BlockPos origin, StructureTemplate.StructureBlockInfo info) {
-        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
-        BlockPos pos = origin.offset(info.pos());
-        CompoundTag nbt = info.nbt();
-        if (nbt != null) level.setBlock(pos, Blocks.BARRIER.defaultBlockState(), 820);
-        if (!level.setBlock(pos, info.state(), flags) || nbt == null) return;
-        BlockEntity blockEntity = level.getBlockEntity(pos);
-        if (blockEntity == null) return;
-        CompoundTag data = nbt.copy();
-        if (blockEntity instanceof RandomizableContainer) data.putLong("LootTableSeed", level.getRandom().nextLong());
-        blockEntity.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), data));
     }
 }

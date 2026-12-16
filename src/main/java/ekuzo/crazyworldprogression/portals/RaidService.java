@@ -912,13 +912,16 @@ public final class RaidService {
         MobForgeApi.cancelPocketRuns(instanceId);
         ServerLevel level = level(server, instance.slotDimension());
         if (level == null) return;
+        net.minecraft.core.BlockPos instanceOrigin = new net.minecraft.core.BlockPos(instance.originX(), instance.originY(), instance.originZ());
+        // Buildings inside the area the restore puts back go with it; only those reaching outside are cleared first.
+        net.minecraft.core.BlockPos[] restored = PortalTemplateService.restoredArea(server, instance.templateId(), instanceOrigin);
+        if (restored != null) BuildingService.forgetPlacementsInside(level, restored[0], restored[1]);
         BuildingService.clearInstanceThen(level, () -> {
             if (PortalService.cleanupPending(server, instance.slotDimension())
                     || !PortalData.get(server).instances().containsKey(instance.slotDimension().toString())) return;
             // Boats, minecarts and MobForge mobs go; dropped items stay so players keep their death drops.
             PortalTemplateService.discardEntitiesExceptDrops(level);
-            PortalTemplateService.reconstructThen(server, level, instance.templateId(),
-                    new net.minecraft.core.BlockPos(instance.originX(), instance.originY(), instance.originZ()), () -> {
+            PortalTemplateService.restoreThen(server, level, instance.templateId(), instanceOrigin, () -> {
                 if (!PortalData.get(server).instances().containsKey(instance.slotDimension().toString())) return;
                 PortalService.resetRuntimeLocations(server, instance.slotDimension());
                 PocketEditorService.startScripts(server, instance.templateId(), level,

@@ -64,7 +64,16 @@ final class FastBlockWriter {
     private final it.unimi.dsi.fastutil.longs.LongArrayList pendingLight = new it.unimi.dsi.fastutil.longs.LongArrayList();
     /** Statistics for the log line written when a build or clear finishes. */
     private final long createdNanos = System.nanoTime();
-    private long changed, lightChecks, workNanos, sections, copiedLight;
+    private long changed, lightChecks, workNanos, sections, copiedLight, unchanged, patched, blockEntitiesReset;
+    /**
+     * Blocks written one by one are sent to players on their own (as Level.setBlock would), instead of the finished
+     * chunk being sent again. Whole sections written in one step still send the chunk.
+     */
+    private final boolean sendBlocks;
+    /** Placed blocks get their placement reaction (water starts to flow and the like), as with Level.setBlock. */
+    private final boolean reactions;
+    /** Chunks whose players need the whole chunk again once it is completed. */
+    private final LongOpenHashSet resend = new LongOpenHashSet();
     private final it.unimi.dsi.fastutil.ints.IntOpenHashSet workTicks = new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
 
     FastBlockWriter(ServerLevel level) {
@@ -73,9 +82,19 @@ final class FastBlockWriter {
 
     /** @param chunkDone runs for each chunk once the writer has finished it (may run again if it is revisited) */
     FastBlockWriter(ServerLevel level, Consumer<LevelChunk> chunkDone) {
+        this(level, chunkDone, false, false);
+    }
+
+    /**
+     * @param sendBlocks send blocks written one by one to players on their own, see the field
+     * @param reactions let placed blocks react to being placed, see the field
+     */
+    FastBlockWriter(ServerLevel level, Consumer<LevelChunk> chunkDone, boolean sendBlocks, boolean reactions) {
         this.level = level;
         this.light = level.getChunkSource().getLightEngine();
         this.chunkDone = chunkDone;
+        this.sendBlocks = sendBlocks;
+        this.reactions = reactions;
     }
 
     static void initialize() {
@@ -141,6 +160,13 @@ final class FastBlockWriter {
             lightChecks++;
         }
         if (old.hasBlockEntity() && old != state) chunk.removeBlockEntity(cursor);
+        // What Level.setBlock does for a block placed without neighbour updates: its own reaction (fluids schedule
+        // their flow), the change sent to players, and mobs no longer trusting the old path costs.
+        if (reactions && old != state) state.onPlace(level, cursor.immutable(), old, false);
+        if (sendBlocks) {
+            level.getChunkSource().blockChanged(cursor);
+            if (old != state) level.getPathTypeCache().invalidate(cursor);
+        } else resend.add(chunk.getPos().pack());
         if (state.hasBlockEntity()) {
             BlockEntity blockEntity = chunk.getBlockEntity(cursor.immutable(), LevelChunk.EntityCreationType.IMMEDIATE);
             if (blockEntity != null && nbt != null) {
@@ -197,6 +223,7 @@ final class FastBlockWriter {
                     }
         }
         chunk.getSections()[sectionIndex] = fresh;
+        resend.add(chunk.getPos().pack());
         if (oldEmpty != fresh.hasOnlyAir()) light.updateSectionStatus(SectionPos.of(chunk.getPos(), sectionY), fresh.hasOnlyAir());
         for (int i = 0; i < planned.blockEntities().length; i++) {
             int index = planned.blockEntities()[i];
@@ -210,6 +237,43 @@ final class FastBlockWriter {
         }
         changed += planned.blocks();
         sections++;
+    }
+
+    /**
+     * On a wipe, for a section whose blocks are as planned again: its block entities are put back to their saved data
+     * (chests refilled and the like). The chunk is not sent again; players get the block entities on their own.
+     */
+    void resetBlockEntities(LevelChunk chunk, int sectionIndex, SectionPlan.Placed planned) {
+        unchanged++;
+        if (planned.blockEntities().length == 0) return;
+        int sectionY = chunk.getSectionYFromSectionIndex(sectionIndex);
+        int baseX = chunk.getPos().getMinBlockX(), baseY = sectionY << 4, baseZ = chunk.getPos().getMinBlockZ();
+        for (int i = 0; i < planned.blockEntities().length; i++) {
+            int index = planned.blockEntities()[i];
+            BlockPos pos = new BlockPos(baseX + PocketSnapshot.indexX(index), baseY + PocketSnapshot.indexY(index),
+                    baseZ + PocketSnapshot.indexZ(index));
+            chunk.removeBlockEntity(pos);
+            BlockEntity blockEntity = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE);
+            CompoundTag nbt = planned.blockEntityData()[i];
+            if (blockEntity != null && nbt != null) {
+                CompoundTag data = nbt.copy();
+                if (blockEntity instanceof RandomizableContainer) data.putLong("LootTableSeed", level.getRandom().nextLong());
+                blockEntity.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), data));
+            }
+            level.getChunkSource().blockChanged(pos);
+            blockEntitiesReset++;
+        }
+        chunk.markUnsaved();
+    }
+
+    /** Counts a section that was left as it was, for the log line. */
+    void skipped() {
+        unchanged++;
+    }
+
+    /** Counts a section that was put back block by block where it had changed, for the log line. */
+    void patched() {
+        patched++;
     }
 
     /**
@@ -275,7 +339,8 @@ final class FastBlockWriter {
         int baseX = chunk.getPos().getMinBlockX(), baseY = sectionY << 4, baseZ = chunk.getPos().getMinBlockZ();
         BlockState air = Blocks.AIR.defaultBlockState();
         sections++;
-        if (!checkLight) {
+        if (!sendBlocks) resend.add(chunk.getPos().pack());
+        if (!checkLight && !sendBlocks) {
             changed += ((ekuzo.crazyworldprogression.mixin.LevelChunkSectionAccessor) section).cwp$nonEmptyBlockCount();
         } else for (int y = 0; y < 16; y++)
             for (int z = 0; z < 16; z++)
@@ -283,7 +348,12 @@ final class FastBlockWriter {
                     BlockState old = section.getBlockState(x, y, z);
                     if (old.isAir()) continue;
                     changed++;
-                    if (LightEngine.hasDifferentLightProperties(old, air)) {
+                    if (sendBlocks) {
+                        cursor.set(baseX + x, baseY + y, baseZ + z);
+                        level.getChunkSource().blockChanged(cursor);
+                        level.getPathTypeCache().invalidate(cursor);
+                    }
+                    if (checkLight && LightEngine.hasDifferentLightProperties(old, air)) {
                         pendingLight.add(BlockPos.asLong(baseX + x, baseY + y, baseZ + z));
                         lightChecks++;
                     }
@@ -300,6 +370,11 @@ final class FastBlockWriter {
 
     private void flushLight() {
         if (pendingLight.isEmpty()) return;
+        // Sky light spreads down from each column's highest light-blocking block, which the chunk keeps track of.
+        // Level.setBlock updates that per block; blocks written here bypass it, so it is worked out again before the
+        // light thread uses it for these checks.
+        LevelChunk current = level.getChunkSource().getChunkNow(chunkX, chunkZ);
+        if (current != null) current.initializeLightSources();
         light.checkBlock(new LightBatch(chunkX, chunkZ, pendingLight.toLongArray()));
         pendingLight.clear();
     }
@@ -314,6 +389,8 @@ final class FastBlockWriter {
         if (copied) finished.initializeLightSources();
         finished.markUnsaved();
         if (chunkDone != null) chunkDone.accept(finished);
+        // Otherwise players got every change on its own already.
+        if (!resend.remove(key) && !copied) return;
         if (level.getChunkSource().chunkMap.getPlayers(finished.getPos(), false).isEmpty()) return;
         if (!copied) {
             send(finished);
@@ -345,8 +422,11 @@ final class FastBlockWriter {
      * 40 ms of work in 3 ticks, 0.4 s in all".
      */
     String stats() {
-        return String.format("%,d blocks changed in %,d whole sections (%,d light checks, %,d sections of copied light), "
-                        + "%,d ms of work in %d ticks, %.1f s in all", changed, sections, lightChecks, copiedLight,
+        String kept = unchanged == 0 && patched == 0 ? "" : String.format(
+                ", %,d sections put back block by block, %,d unchanged, %,d block entities reset",
+                patched, unchanged - patched, blockEntitiesReset);
+        return String.format("%,d blocks changed in %,d whole sections (%,d light checks, %,d sections of copied light)%s, "
+                        + "%,d ms of work in %d ticks, %.1f s in all", changed, sections, lightChecks, copiedLight, kept,
                 workNanos / 1_000_000L, workTicks.size(), (System.nanoTime() - createdNanos) / 1e9);
     }
 

@@ -66,6 +66,10 @@ final class FastBlockWriter {
     private final long createdNanos = System.nanoTime();
     private long changed, lightChecks, workNanos, sections, copiedLight, unchanged, patched, blockEntitiesReset, lightSections, poiSections;
     private String firstLightReason;
+    /** Where the work goes, for the log: fetching chunks, writing sections, finishing chunks, chunk packets, light. */
+    private long fetchNanos, sectionNanos, completeNanos, packetNanos, packets, lightNanos;
+    private int pendingSends;
+    private boolean writerDone;
     /**
      * Blocks written one by one are sent to players on their own (as Level.setBlock would), instead of the finished
      * chunk being sent again. Whole sections written in one step still send the chunk.
@@ -132,7 +136,9 @@ final class FastBlockWriter {
         ChunkPos pos = new ChunkPos(cx, cz);
         if (ticket != null) level.getChunkSource().addTicketWithRadius(ticket, pos, 0);
         // A chunk can unload between ticks, so it is fetched again in every tick instead of kept.
+        long fetchStart = System.nanoTime();
         chunk = level.getChunk(cx, cz);
+        fetchNanos += System.nanoTime() - fetchStart;
         chunk.markUnsaved();
         chunkX = cx;
         chunkZ = cz;
@@ -188,6 +194,12 @@ final class FastBlockWriter {
      * before are checked, like {@link #place}.
      */
     void placeSection(LevelChunk chunk, int sectionIndex, SectionPlan.Placed planned) {
+        long started = System.nanoTime();
+        placeSectionTimed(chunk, sectionIndex, planned);
+        sectionNanos += System.nanoTime() - started;
+    }
+
+    private void placeSectionTimed(LevelChunk chunk, int sectionIndex, SectionPlan.Placed planned) {
         if (sectionIndex < 0 || sectionIndex >= chunk.getSections().length) return;
         LevelChunkSection old = chunk.getSection(sectionIndex);
         boolean oldEmpty = old.hasOnlyAir();
@@ -247,6 +259,12 @@ final class FastBlockWriter {
      * they are (with their contents). The chunk is sent to players again once it is completed.
      */
     void swapSection(LevelChunk chunk, int sectionIndex, BuildingWrites.Swap swap) {
+        long started = System.nanoTime();
+        swapSectionTimed(chunk, sectionIndex, swap);
+        sectionNanos += System.nanoTime() - started;
+    }
+
+    private void swapSectionTimed(LevelChunk chunk, int sectionIndex, BuildingWrites.Swap swap) {
         LevelChunkSection old = chunk.getSection(sectionIndex);
         boolean oldEmpty = old.hasOnlyAir();
         int sectionY = chunk.getSectionYFromSectionIndex(sectionIndex);
@@ -402,6 +420,13 @@ final class FastBlockWriter {
 
     /** Like {@link #clearSection(LevelChunk, int)}; without checkLight no light is rechecked (see lightNeededAround). */
     boolean clearSection(LevelChunk chunk, int sectionIndex, boolean checkLight) {
+        long started = System.nanoTime();
+        boolean cleared = clearSectionTimed(chunk, sectionIndex, checkLight);
+        sectionNanos += System.nanoTime() - started;
+        return cleared;
+    }
+
+    private boolean clearSectionTimed(LevelChunk chunk, int sectionIndex, boolean checkLight) {
         LevelChunkSection section = chunk.getSection(sectionIndex);
         if (section.hasOnlyAir()) return true;
         if (section.maybeHas(PoiTypes::hasPoi)) return false;
@@ -440,6 +465,7 @@ final class FastBlockWriter {
 
     private void flushLight() {
         if (pendingLight.isEmpty()) return;
+        long started = System.nanoTime();
         // Sky light spreads down from each column's highest light-blocking block, which the chunk keeps track of.
         // Level.setBlock updates that per block; blocks written here bypass it, so it is worked out again before the
         // light thread uses it for these checks.
@@ -447,10 +473,20 @@ final class FastBlockWriter {
         if (current != null) current.initializeLightSources();
         light.checkBlock(new LightBatch(chunkX, chunkZ, pendingLight.toLongArray()));
         pendingLight.clear();
+        lightNanos += System.nanoTime() - started;
     }
 
     /** Heightmaps, the chunk callback, and the finished chunk for anyone already in it. */
     private void complete(LevelChunk finished) {
+        long started = System.nanoTime();
+        try {
+            completeTimed(finished);
+        } finally {
+            completeNanos += System.nanoTime() - started;
+        }
+    }
+
+    private void completeTimed(LevelChunk finished) {
         long key = finished.getPos().pack();
         touched.remove(key);
         Heightmap.primeHeightmaps(finished, HEIGHTMAPS);
@@ -468,17 +504,25 @@ final class FastBlockWriter {
         }
         // Players already here get the chunk once the light thread has taken in its copied light.
         int x = finished.getPos().x(), z = finished.getPos().z();
+        pendingSends++;
         light.waitForPendingTasks(x, z).thenRunAsync(() -> {
             LevelChunk now = level.getChunkSource().getChunkNow(x, z);
             if (now != null) send(now);
+            if (--pendingSends == 0 && writerDone)
+                ekuzo.crazyworldprogression.CrazyWorldProgression.LOGGER.info(
+                        "Chunk packets in {} done: {} chunks, {} ms on the server thread", level.dimension().identifier(),
+                        packets, String.format("%.1f", packetNanos / 1e6));
         }, level.getServer());
     }
 
     private void send(LevelChunk chunk) {
         var players = level.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false);
         if (players.isEmpty()) return;
+        long started = System.nanoTime();
         ClientboundLevelChunkWithLightPacket packet = new ClientboundLevelChunkWithLightPacket(chunk, light, null, null);
         for (ServerPlayer player : players) player.connection.send(packet);
+        packetNanos += System.nanoTime() - started;
+        packets++;
     }
 
     /** Adds the time of one slice of work to the statistics. */
@@ -500,6 +544,9 @@ final class FastBlockWriter {
                 workNanos / 1_000_000L, workTicks.size(), (System.nanoTime() - createdNanos) / 1e9)
                 + (firstLightReason == null ? "" : String.format("; light checked in %,d sections next to blocks, first: %s",
                 lightSections, firstLightReason))
+                + String.format("; split: chunks %.1f ms, sections %.1f ms, finishing chunks %.1f ms, packets %.1f ms "
+                        + "for %,d chunks so far, light %.1f ms", fetchNanos / 1e6, sectionNanos / 1e6,
+                completeNanos / 1e6, packetNanos / 1e6, packets, lightNanos / 1e6)
                 + (poiSections == 0 ? "" : String.format("; %,d sections cleared block by block for points of interest",
                 poiSections));
     }
@@ -511,5 +558,6 @@ final class FastBlockWriter {
         for (long key : remaining) complete(level.getChunk(ChunkPos.getX(key), ChunkPos.getZ(key)));
         touched.clear();
         chunk = null;
+        writerDone = true;
     }
 }

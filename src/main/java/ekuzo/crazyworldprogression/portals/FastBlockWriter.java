@@ -64,7 +64,8 @@ final class FastBlockWriter {
     private final it.unimi.dsi.fastutil.longs.LongArrayList pendingLight = new it.unimi.dsi.fastutil.longs.LongArrayList();
     /** Statistics for the log line written when a build or clear finishes. */
     private final long createdNanos = System.nanoTime();
-    private long changed, lightChecks, workNanos, sections, copiedLight, unchanged, patched, blockEntitiesReset;
+    private long changed, lightChecks, workNanos, sections, copiedLight, unchanged, patched, blockEntitiesReset, lightSections, poiSections;
+    private String firstLightReason;
     /**
      * Blocks written one by one are sent to players on their own (as Level.setBlock would), instead of the finished
      * chunk being sent again. Whole sections written in one step still send the chunk.
@@ -353,11 +354,34 @@ final class FastBlockWriter {
                         neighbour = level.getChunkSource().getChunkNow(x, z);
                         fetched = true;
                     }
-                    if (neighbour == null) return true;
-                    if (!neighbour.getSection(neighbour.getSectionIndexFromSectionY(y)).hasOnlyAir()) return true;
+                    if (neighbour == null) return lightReason("chunk " + x + ", " + z + " next to section " + chunkX + ", "
+                            + sectionY + ", " + chunkZ + " is not loaded");
+                    LevelChunkSection held = neighbour.getSection(neighbour.getSectionIndexFromSectionY(y));
+                    if (!held.hasOnlyAir()) return lightReason("section " + x + ", " + y + ", " + z + " next to section "
+                            + chunkX + ", " + sectionY + ", " + chunkZ + " holds " + sample(held));
                 }
             }
         return false;
+    }
+
+    private static String sample(LevelChunkSection section) {
+        int count = ((ekuzo.crazyworldprogression.mixin.LevelChunkSectionAccessor) section).cwp$nonEmptyBlockCount();
+        for (int i = 0; i < 4096; i++) {
+            BlockState state = section.getBlockState(i & 15, i >> 8, i >> 4 & 15);
+            if (!state.isAir()) return String.format("%,d blocks, such as %s at %d, %d, %d in it", count, state,
+                    i & 15, i >> 8, i >> 4 & 15);
+        }
+        return String.format("%,d blocks", count);
+    }
+
+    /** Counts a section that is cleared block by block (it holds points of interest). */
+    void clearedBlockByBlock() { poiSections++; }
+
+    /** Counts a section whose light is checked block by block, and keeps the first reason for the log. */
+    private boolean lightReason(String reason) {
+        lightSections++;
+        if (firstLightReason == null) firstLightReason = reason;
+        return true;
     }
 
     @FunctionalInterface
@@ -473,7 +497,11 @@ final class FastBlockWriter {
                 patched, unchanged - patched, blockEntitiesReset);
         return String.format("%,d blocks changed in %,d whole sections (%,d light checks, %,d sections of copied light)%s, "
                         + "%,d ms of work in %d ticks, %.1f s in all", changed, sections, lightChecks, copiedLight, kept,
-                workNanos / 1_000_000L, workTicks.size(), (System.nanoTime() - createdNanos) / 1e9);
+                workNanos / 1_000_000L, workTicks.size(), (System.nanoTime() - createdNanos) / 1e9)
+                + (firstLightReason == null ? "" : String.format("; light checked in %,d sections next to blocks, first: %s",
+                lightSections, firstLightReason))
+                + (poiSections == 0 ? "" : String.format("; %,d sections cleared block by block for points of interest",
+                poiSections));
     }
 
     /** Completes every chunk that is not completed yet. */

@@ -277,6 +277,7 @@ public final class PortalTemplateService {
                 if (section.hasOnlyAir()) continue;
                 if (writer.clearSection(chunk, sectionIndex, writer.lightNeededAround(chunkX, sectionY, chunkZ, cleared)))
                     continue;
+                writer.clearedBlockByBlock();
                 clearBlockByBlock(writer, chunk, section, chunkX, sectionY, chunkZ, air);
             }
         }
@@ -284,8 +285,9 @@ public final class PortalTemplateService {
         if (index < units) return index;
         CLEAR_WRITERS.remove(key);
         writer.finish();
-        ekuzo.crazyworldprogression.CrazyWorldProgression.LOGGER.info("Cleared instance {}: {}",
-                instance.slotDimension(), writer.stats());
+        ekuzo.crazyworldprogression.CrazyWorldProgression.LOGGER.info("Cleared instance {} (sections {}, {}, {} to {}, {}, {}): {}",
+                instance.slotDimension(), firstChunkX, firstSectionY, firstChunkZ, firstChunkX + columnsX - 1,
+                lastSectionY, firstChunkZ + columnsZ - 1, writer.stats());
         return -1L;
     }
 

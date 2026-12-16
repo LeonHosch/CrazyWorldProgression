@@ -103,7 +103,11 @@ public final class BuildingWrites {
 
     private static final class Job {
         final CompletableFuture<Plan> plan;
+        final long createdNanos = System.nanoTime();
         boolean started;
+        /** For the log line: server-thread time, ticks worked, sections swapped and written block by block. */
+        long workNanos, swapped, written;
+        int ticks;
 
         Job(CompletableFuture<Plan> plan) { this.plan = plan; }
     }
@@ -202,6 +206,7 @@ public final class BuildingWrites {
         Patch[] patches = plan.patches();
         FastBlockWriter writer = new FastBlockWriter(level, null, true, true);
         int index = (int) start;
+        long sliceStart = System.nanoTime();
         try (TickBudget.Slice slice = TickBudget.start(level.getServer(), priority)) {
             while (index < patches.length && slice.hasTime()) {
                 Patch patch = patches[index];
@@ -210,14 +215,27 @@ public final class BuildingWrites {
                     break;
                 }
                 Swap swap = plan.swaps() == null ? null : plan.swaps()[index];
-                if (swap == null || !swapIfUntouched(level, writer, patch, swap, plan)) write(level, writer, patch);
+                if (swap != null && swapIfUntouched(level, writer, patch, swap, plan)) job.swapped++;
+                else {
+                    write(level, writer, patch);
+                    job.written++;
+                }
                 index++;
             }
         } finally {
             writer.finish();
+            job.workNanos += System.nanoTime() - sliceStart;
+            job.ticks++;
         }
         if (index < patches.length) return index;
         jobs.remove(fullKey);
+        long blocks = 0;
+        for (Patch patch : patches) blocks += patch.indices().length;
+        ekuzo.crazyworldprogression.CrazyWorldProgression.LOGGER.info(
+                "Building {} in {}: {} blocks, {} sections swapped whole, {} written block by block, {} ms of work in {} ticks, {} s in all",
+                key, level.dimension().identifier(), String.format("%,d", blocks), job.swapped, job.written,
+                String.format(java.util.Locale.ROOT, "%.2f", job.workNanos / 1e6), job.ticks,
+                String.format(java.util.Locale.ROOT, "%.2f", (System.nanoTime() - job.createdNanos) / 1e9));
         if (patches.length > 0) recomputePaths(level, area(patches));
         return -1L;
     }

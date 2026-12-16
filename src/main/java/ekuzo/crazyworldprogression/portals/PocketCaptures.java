@@ -6,15 +6,20 @@ import ekuzo.crazyworldprogression.mixin.StructureTemplateAccessor;
 import ekuzo.crazyworldprogression.mixin.StructureTemplateManagerAccessor;
 import ekuzo.crazyworldprogression.mixin.StructureTemplatePaletteInvoker;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
@@ -35,9 +40,11 @@ import java.util.function.Consumer;
  * Saves a pocket from its workshop over several ticks instead of in one step:
  * <ol>
  *   <li>scan: find the build's bounds and a safe entry point, one chunk at a time;</li>
- *   <li>collect: read the blocks inside the bounds (air is left out), one section at a time;</li>
- *   <li>write: sort the blocks and write the structure file off the server thread;</li>
- *   <li>finish: on the server thread, put the new template in Minecraft's cache and record its metadata.</li>
+ *   <li>collect: copy the sections inside the bounds whole (a copy of the section's block container, not block by
+ *       block), the data of their block entities, and the light of those sections and the ones around them;</li>
+ *   <li>write: off the server thread, cut the sections to the bounds and write the section snapshot that instances
+ *       are built from, plus the structure file (for content packs and older versions);</li>
+ *   <li>finish: on the server thread, remember the new snapshot and record the pocket's metadata.</li>
  * </ol>
  * Steps 1 and 2 run within instance creation's share of the tick budget. Chunks are loaded in the background
  * ahead of time. Blocks changed while a save runs may or may not be in it; the next automatic save catches them.
@@ -64,13 +71,14 @@ public final class PocketCaptures {
         Phase phase = Phase.SCAN;
         int scanIndex;
         PocketEditorService.BuildScan bounds;
+        /** Chunk columns to read: those of the bounds plus a ring around them (light only). */
         long[] columns;
         long unit;
         int sectionsY, firstSectionY;
-        final List<StructureTemplate.StructureBlockInfo> full = new ArrayList<>();
-        final List<StructureTemplate.StructureBlockInfo> other = new ArrayList<>();
-        final List<StructureTemplate.StructureBlockInfo> special = new ArrayList<>();
-        CompletableFuture<StructureTemplate> writing;
+        /** Copied sections inside the bounds and the light around them, keyed by SectionPos.asLong. */
+        final Long2ObjectMap<PocketSnapshot.Section> sections = new Long2ObjectOpenHashMap<>();
+        final Long2ObjectMap<PocketSnapshot.Light> light = new Long2ObjectOpenHashMap<>();
+        CompletableFuture<PocketSnapshot> writing;
 
         Job(MinecraftServer server, ServerLevel level, Identifier id, BlockPos preferred, String author,
             Consumer<PortalTemplateService.TemplateInfo> done, Consumer<RuntimeException> failed) {
@@ -205,55 +213,71 @@ public final class PocketCaptures {
         job.bounds = job.scanner.result();
         BlockPos first = job.bounds.first(), last = job.bounds.last();
         List<Long> columns = new ArrayList<>();
-        for (int cz = first.getZ() >> 4; cz <= last.getZ() >> 4; cz++)
-            for (int cx = first.getX() >> 4; cx <= last.getX() >> 4; cx++) columns.add(ChunkPos.pack(cx, cz));
+        // One column more on every side: the light there is part of the pocket's look (shadows, torch light).
+        for (int cz = (first.getZ() >> 4) - 1; cz <= (last.getZ() >> 4) + 1; cz++)
+            for (int cx = (first.getX() >> 4) - 1; cx <= (last.getX() >> 4) + 1; cx++) columns.add(ChunkPos.pack(cx, cz));
         job.columns = columns.stream().mapToLong(Long::longValue).toArray();
-        job.firstSectionY = first.getY() >> 4;
-        job.sectionsY = (last.getY() >> 4) - job.firstSectionY + 1;
+        job.firstSectionY = Math.max((first.getY() >> 4) - 1, job.level.getMinSectionY());
+        job.sectionsY = Math.min((last.getY() >> 4) + 1, job.level.getMaxSectionY()) - job.firstSectionY + 1;
         job.phase = Phase.COLLECT;
     }
 
-    /** Reads the non-air blocks of one section that lie inside the bounds, like Minecraft's own capture. */
+    /**
+     * Copies one section: its light always, and (when it lies within the bounds and holds blocks) its block container
+     * and the data of the block entities inside the bounds. Cutting the blocks to the bounds happens off-thread.
+     */
     private static void collectSection(Job job, LevelChunk chunk, int sectionY) {
         int sectionIndex = chunk.getSectionIndexFromSectionY(sectionY);
         if (sectionIndex < 0 || sectionIndex >= chunk.getSections().length) return;
+        int chunkX = chunk.getPos().x(), chunkZ = chunk.getPos().z();
+        long key = SectionPos.asLong(chunkX, sectionY, chunkZ);
+        SectionPos sectionPos = SectionPos.of(chunkX, sectionY, chunkZ);
+        var lightEngine = job.level.getChunkSource().getLightEngine();
+        DataLayer sky = lightEngine.getLayerListener(LightLayer.SKY).getDataLayerData(sectionPos);
+        DataLayer block = lightEngine.getLayerListener(LightLayer.BLOCK).getDataLayerData(sectionPos);
+        if (sky != null || block != null)
+            job.light.put(key, new PocketSnapshot.Light(sky == null ? null : sky.copy(), block == null ? null : block.copy()));
+        BlockPos first = job.bounds.first(), last = job.bounds.last();
+        int baseX = chunkX << 4, baseY = sectionY << 4, baseZ = chunkZ << 4;
+        if (baseX + 15 < first.getX() || baseX > last.getX() || baseY + 15 < first.getY() || baseY > last.getY()
+                || baseZ + 15 < first.getZ() || baseZ > last.getZ()) return;
         LevelChunkSection section = chunk.getSection(sectionIndex);
         if (section.hasOnlyAir()) return;
-        BlockPos first = job.bounds.first(), last = job.bounds.last();
-        int baseX = chunk.getPos().getMinBlockX(), baseZ = chunk.getPos().getMinBlockZ(), baseY = sectionY << 4;
-        int x0 = Math.max(first.getX(), baseX), x1 = Math.min(last.getX(), baseX + 15);
-        int y0 = Math.max(first.getY(), baseY), y1 = Math.min(last.getY(), baseY + 15);
-        int z0 = Math.max(first.getZ(), baseZ), z1 = Math.min(last.getZ(), baseZ + 15);
-        for (int y = y0; y <= y1; y++)
-            for (int z = z0; z <= z1; z++)
-                for (int x = x0; x <= x1; x++) {
-                    BlockState state = section.getBlockState(x & 15, y & 15, z & 15);
-                    if (state.isAir()) continue;
-                    BlockPos relative = new BlockPos(x - first.getX(), y - first.getY(), z - first.getZ());
-                    StructureTemplate.StructureBlockInfo info;
-                    BlockEntity blockEntity = state.hasBlockEntity() ? chunk.getBlockEntity(new BlockPos(x, y, z)) : null;
-                    if (blockEntity != null) {
-                        try (ProblemReporter.ScopedCollector reporter = new ProblemReporter.ScopedCollector(CrazyWorldProgression.LOGGER)) {
-                            TagValueOutput output = TagValueOutput.createWithContext(reporter, job.level.registryAccess());
-                            blockEntity.saveWithId(output);
-                            info = new StructureTemplate.StructureBlockInfo(relative, state, output.buildResult());
-                        }
-                    } else {
-                        info = new StructureTemplate.StructureBlockInfo(relative, state, null);
-                    }
-                    StructureTemplateAccessor.cwp$addToLists(info, job.full, job.other, job.special);
+        it.unimi.dsi.fastutil.shorts.Short2ObjectMap<net.minecraft.nbt.CompoundTag> blockEntities =
+                new it.unimi.dsi.fastutil.shorts.Short2ObjectOpenHashMap<>();
+        if (section.maybeHas(BlockState::hasBlockEntity)) {
+            for (Map.Entry<BlockPos, BlockEntity> entry : chunk.getBlockEntities().entrySet()) {
+                BlockPos pos = entry.getKey();
+                if (pos.getY() >> 4 != sectionY || pos.getX() < first.getX() || pos.getX() > last.getX()
+                        || pos.getY() < first.getY() || pos.getY() > last.getY() || pos.getZ() < first.getZ()
+                        || pos.getZ() > last.getZ()) continue;
+                try (ProblemReporter.ScopedCollector reporter = new ProblemReporter.ScopedCollector(CrazyWorldProgression.LOGGER)) {
+                    TagValueOutput output = TagValueOutput.createWithContext(reporter, job.level.registryAccess());
+                    entry.getValue().saveWithId(output);
+                    blockEntities.put(PocketSnapshot.index(pos.getX(), pos.getY(), pos.getZ()), output.buildResult());
                 }
+            }
+        }
+        job.sections.put(key, new PocketSnapshot.Section(section.getStates().copy(), blockEntities));
     }
 
-    /** Sorting the blocks, building the NBT and compressing it to disk all happen off the server thread. */
+    /** Cutting the sections to the bounds, building both files and compressing them happen off the server thread. */
     private static void startWriting(Job job) {
         BlockPos first = job.bounds.first(), last = job.bounds.last();
         Vec3i size = new Vec3i(last.getX() - first.getX() + 1, last.getY() - first.getY() + 1, last.getZ() - first.getZ() + 1);
         StructureTemplateManager manager = job.server.getStructureManager();
         Path path = manager.worldTemplates().createAndValidatePathToStructure(job.id, StructureTemplateManager.WORLD_STRUCTURE_LISTER);
-        List<StructureTemplate.StructureBlockInfo> full = job.full, other = job.other, special = job.special;
+        Path snapshotPath = PocketSnapshots.snapshotPath(job.server, job.id);
+        Long2ObjectMap<PocketSnapshot.Section> sections = job.sections;
+        Long2ObjectMap<PocketSnapshot.Light> light = job.light;
         String author = job.author;
         job.writing = CompletableFuture.supplyAsync(() -> {
+            PocketSnapshot snapshot = PocketSnapshot.fromCapture(first, last, sections, light);
+            // The structure file stays the exchange format (content packs, older versions of the mod).
+            List<StructureTemplate.StructureBlockInfo> full = new ArrayList<>(), other = new ArrayList<>(),
+                    special = new ArrayList<>();
+            snapshot.forEachBlock((x, y, z, state, blockEntity) -> StructureTemplateAccessor.cwp$addToLists(
+                    new StructureTemplate.StructureBlockInfo(new BlockPos(x, y, z), state, blockEntity), full, other, special));
             StructureTemplate template = new StructureTemplate();
             List<StructureTemplate.StructureBlockInfo> blocks = StructureTemplateAccessor.cwp$buildInfoList(full, other, special);
             ((StructureTemplateAccessor) template).cwp$palettes().add(StructureTemplatePaletteInvoker.cwp$create(blocks));
@@ -262,27 +286,32 @@ public final class PocketCaptures {
             try {
                 if (!StructureTemplateManager.save(path, template, false))
                     throw new IllegalStateException("Minecraft could not save structure template " + job.id);
+                // Written after the structure file: a snapshot older than its structure file is not used.
+                PocketSnapshots.write(snapshotPath, snapshot);
             } catch (java.io.IOException exception) {
                 throw new IllegalStateException("Could not write structure template " + job.id + ": " + exception.getMessage(), exception);
             }
-            return template;
+            return snapshot;
         });
     }
 
     private static void finish(Job job) {
-        StructureTemplate template = job.writing.join();
+        PocketSnapshot snapshot = job.writing.join();
         remove(job);
         if (!PocketEditorService.exists(job.server, job.id)) return;
-        // Builds that already started keep the previous version; new ones use this one.
-        ((StructureTemplateManagerAccessor) job.server.getStructureManager()).cwp$repository().put(job.id, Optional.of(template));
+        // Builds that already started keep the previous version; new ones use this one. Minecraft's own copy of
+        // the structure is dropped: instances are built from the snapshot, and the file is read again if needed.
+        PocketSnapshots.put(job.id, snapshot);
+        ((StructureTemplateManagerAccessor) job.server.getStructureManager()).cwp$repository().remove(job.id);
         BlockPos first = job.bounds.first(), last = job.bounds.last();
         Vec3i size = new Vec3i(last.getX() - first.getX() + 1, last.getY() - first.getY() + 1, last.getZ() - first.getZ() + 1);
         PortalTemplateService.TemplateInfo info = PortalTemplateService.storeCaptured(job.server, job.id, size, first,
                 job.bounds.spawn(), job.author);
         PocketEditorService.savedAt(job.server, job.id, job.startTick);
-        CrazyWorldProgression.LOGGER.info("Saved pocket {}: {} blocks in {} x {} x {}, {} s", job.id,
-                String.format("%,d", job.full.size() + job.other.size() + job.special.size()), size.getX(), size.getY(),
-                size.getZ(), String.format("%.1f", (System.nanoTime() - job.startNanos) / 1e9));
+        CrazyWorldProgression.LOGGER.info("Saved pocket {}: {} blocks in {} sections ({}) in {} x {} x {}, {} s", job.id,
+                String.format("%,d", snapshot.blockCount()), snapshot.sections.size(),
+                snapshot.hasLight() ? "with light" : "without light", size.getX(), size.getY(), size.getZ(),
+                String.format("%.1f", (System.nanoTime() - job.startNanos) / 1e9));
         job.done.accept(info);
     }
 

@@ -138,6 +138,8 @@ public final class PocketContent {
                     Files.createDirectories(file.getParent());
                     Files.write(file, entry.bytes("nbt"));
                     server.getStructureManager().remove(id);
+                    // A snapshot of the pocket this one replaces must not be built from; the next save writes one.
+                    PocketSnapshots.forget(server, id);
                     PortalTemplateData.get(server).put(template);
                     // The workshop is rebuilt where the pocket was built, so script and portal coordinates stay right.
                     PocketEditorService.importEditor(server, id, blockPos(json.getAsJsonObject("capture_origin")),

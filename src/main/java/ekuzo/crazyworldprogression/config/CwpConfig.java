@@ -41,6 +41,7 @@ public final class CwpConfig {
     private int workshops = 32;
     private double tickBufferMs = 10.0, minBudgetMs = 2.0, maxBudgetMs = 30.0, scriptMaxMs = 30.0, cleanupFloorMs = 1.0;
     private boolean replaceBuildings = false;
+    private boolean copyPocketLight = true;
     private int builderLevel = 2;
     private int contentBackupsKept = 10;
     private int mapPlayerRadius = 128;
@@ -84,6 +85,12 @@ public final class CwpConfig {
     public double scriptMaxMs() { return scriptMaxMs; }
 
     public double cleanupFloorMs() { return cleanupFloorMs; }
+
+    /**
+     * True when instances built from a pocket take the light its workshop had, section by section, instead of having
+     * the light engine work it out again block by block.
+     */
+    public boolean copyPocketLight() { return copyPocketLight; }
 
     /**
      * True when building steps without their own mode replace everything in the building's box (the old behaviour);
@@ -141,6 +148,10 @@ public final class CwpConfig {
             maxBudgetMs = millis(performance.get("max_budget_ms"), maxBudgetMs);
             scriptMaxMs = millis(performance.get("script_max_ms"), scriptMaxMs);
             cleanupFloorMs = millis(performance.get("cleanup_floor_ms"), cleanupFloorMs);
+            Object copyLight = performance.get("copy_pocket_light");
+            if (copyLight instanceof Boolean on) copyPocketLight = on;
+            else if (copyLight != null)
+                LOGGER.warn("performance.copy_pocket_light in {} must be true or false, not {}", FILE, copyLight);
         }
         if (root.get("permissions") instanceof Map<?, ?> permissions && permissions.get("builder") != null) {
             String builder = String.valueOf(permissions.get("builder")).trim().toLowerCase(Locale.ROOT);
@@ -234,6 +245,9 @@ public final class CwpConfig {
                   script_max_ms: %s
                   # Clearing finished instances always gets at least this much.
                   cleanup_floor_ms: %s
+                  # Instances copy the light their pocket's workshop had instead of working it out block by block
+                  # (much faster for big pockets). Set to false if an instance ever shows wrong light.
+                  copy_pocket_light: %s
 
                 # Saved buildings pasted by scripts (building steps without their own mode).
                 buildings:
@@ -261,6 +275,7 @@ public final class CwpConfig {
                 map:
                   player_radius: %d
                 """, MAX_WORLDS, instances, workshops, tickBufferMs, minBudgetMs, maxBudgetMs, scriptMaxMs, cleanupFloorMs,
+                copyPocketLight,
                 replaceBuildings ? "replace" : "skip_air", builderLevel, contentBackupsKept, mapPlayerRadius));
         return out.toString();
     }

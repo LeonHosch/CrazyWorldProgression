@@ -16,98 +16,99 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraft.world.level.storage.TagValueInput;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
-import java.util.function.IntUnaryOperator;
 
 /**
- * Places pocket templates into instance slots a slice at a time, within the instance-creation share of the
- * adjusting {@link TickBudget}. Several builds take turns in small chunks, so they progress together.
+ * Places pocket snapshots into instance slots and workshops a few whole sections at a time, within the
+ * instance-creation share of the adjusting {@link TickBudget}. Several builds take turns, so they progress together.
+ * <p>
+ * Everything that can be worked out beforehand (reading the pocket, laying it out into the destination's sections,
+ * which blocks need light checks) happens off the server thread ({@link SectionPlan}); the server thread only swaps
+ * sections in. Chunks are loaded in the background ahead of the build, so a build never loads or generates a chunk
+ * on the server thread; it waits a tick instead.
  */
 public final class InstanceBuilds {
-    /** Blocks a build places before the next build gets its turn. */
-    static final int TURN = 1_024;
+    /** Sections a build writes before the next build gets its turn. */
+    static final int TURN = 16;
+    /** Chunk columns loaded ahead of the build. */
+    private static final int PREFETCH = 24;
     private static final Map<MinecraftServer, Map<String, Job>> JOBS = new WeakHashMap<>();
 
     private InstanceBuilds() { }
 
     private static final class Job {
         final ServerLevel level;
-        final BlockPos origin;
-        final List<StructureTemplate.StructureBlockInfo> blocks;
+        /** The pocket laid out for this destination, worked out off the server thread. */
+        final CompletableFuture<SectionPlan> plan;
         final Runnable done;
+        final Consumer<RuntimeException> failed;
         /** Instance builds write straight into chunk sections, like world generation. */
         final FastBlockWriter writer;
-        /** Template blocks grouped chunk by chunk (bottom-up inside a chunk), worked out off the server thread. */
-        final CompletableFuture<int[]> order;
-        /** Waiting for its template to be read from disk; replaced by the real job once it is. */
-        boolean held;
-        int next;
+        int column, section, prefetched;
+        boolean lightQueued;
+        long placed;
 
-        Job(ServerLevel level, BlockPos origin, List<StructureTemplate.StructureBlockInfo> blocks,
-            Consumer<LevelChunk> chunkDone, Runnable done) {
-            this.level = level; this.origin = origin; this.blocks = blocks; this.done = done;
+        Job(ServerLevel level, CompletableFuture<SectionPlan> plan, Consumer<LevelChunk> chunkDone, Runnable done,
+            Consumer<RuntimeException> failed) {
+            this.level = level; this.plan = plan; this.done = done; this.failed = failed;
             this.writer = new FastBlockWriter(level, chunkDone);
-            this.order = CompletableFuture.supplyAsync(() -> chunkOrder(blocks.size(),
-                    index -> (origin.getX() + blocks.get(index).pos().getX()) >> 4,
-                    index -> (origin.getZ() + blocks.get(index).pos().getZ()) >> 4));
         }
 
-        void placeNext() {
-            StructureTemplate.StructureBlockInfo info = blocks.get(order.join()[next++]);
-            writer.place(origin.getX() + info.pos().getX(), origin.getY() + info.pos().getY(),
-                    origin.getZ() + info.pos().getZ(), info.state(), info.nbt());
+        /** The plan once it is ready and did not fail, otherwise null. */
+        SectionPlan ready() {
+            return plan.isDone() && !plan.isCompletedExceptionally() ? plan.join() : null;
         }
-    }
 
-    /**
-     * Indices 0..count-1 grouped by chunk column, keeping their original order inside each column (a stable
-     * counting sort). Writing chunk by chunk finishes every chunk in one go instead of revisiting all of them
-     * for every layer.
-     */
-    static int[] chunkOrder(int count, IntUnaryOperator chunkX, IntUnaryOperator chunkZ) {
-        int[] order = new int[count];
-        if (count == 0) return order;
-        int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
-        for (int index = 0; index < count; index++) {
-            int x = chunkX.applyAsInt(index), z = chunkZ.applyAsInt(index);
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (z < minZ) minZ = z;
-            if (z > maxZ) maxZ = z;
+        /** Writes the next section (or queues the next column's light). False while its chunk is still loading. */
+        boolean step(SectionPlan plan) {
+            while (prefetched < Math.min(plan.columns.length, column + PREFETCH)) {
+                SectionPlan.Column ahead = plan.columns[prefetched++];
+                writer.prefetch(ahead.chunkX(), ahead.chunkZ());
+            }
+            SectionPlan.Column current = plan.columns[column];
+            if (!writer.ready(current.chunkX(), current.chunkZ())) return false;
+            LevelChunk chunk = writer.chunk(current.chunkX(), current.chunkZ());
+            if (!lightQueued) {
+                // The light goes to the engine before the sections, so sections it creates take the copied light.
+                for (SectionPlan.LightSection light : current.light())
+                    writer.queueLight(current.chunkX(), light.sectionY(), current.chunkZ(), light.sky(), light.block());
+                lightQueued = true;
+            }
+            if (section < current.sections().length) {
+                SectionPlan.Placed planned = current.sections()[section++];
+                writer.placeSection(chunk, chunk.getSectionIndexFromSectionY(planned.sectionY()), planned);
+                placed += planned.blocks();
+            }
+            if (section >= current.sections().length) {
+                column++;
+                section = 0;
+                lightQueued = false;
+            }
+            return true;
         }
-        int width = maxX - minX + 1;
-        int[] start = new int[width * (maxZ - minZ + 1) + 1];
-        for (int index = 0; index < count; index++)
-            start[(chunkZ.applyAsInt(index) - minZ) * width + chunkX.applyAsInt(index) - minX + 1]++;
-        for (int column = 1; column < start.length; column++) start[column] += start[column - 1];
-        for (int index = 0; index < count; index++)
-            order[start[(chunkZ.applyAsInt(index) - minZ) * width + chunkX.applyAsInt(index) - minX]++] = index;
-        return order;
     }
 
     public static void initialize() {
         FastBlockWriter.initialize();
+        PocketSnapshots.initialize();
         ServerLifecycleEvents.SERVER_STOPPED.register(JOBS::remove);
     }
 
-    /** Queues a build for a slot; a newer build for the same slot replaces an older one. */
-    static void start(MinecraftServer server, String key, ServerLevel level, BlockPos origin,
-                      List<StructureTemplate.StructureBlockInfo> blocks, Consumer<LevelChunk> chunkDone, Runnable done) {
+    /**
+     * Queues a build for a slot; a newer build for the same slot replaces an older one. It counts as building from
+     * now on, also while its plan is still being worked out. done runs once every section is in place; failed runs
+     * instead when the plan could not be made.
+     */
+    static void start(MinecraftServer server, String key, ServerLevel level, CompletableFuture<SectionPlan> plan,
+                      Consumer<LevelChunk> chunkDone, Runnable done, Consumer<RuntimeException> failed) {
         JOBS.computeIfAbsent(server, ignored -> new LinkedHashMap<>())
-                .put(key, new Job(level, origin, blocks, chunkDone, done));
-    }
-
-    /** Marks a slot's build as waiting (counts as building, does nothing) until start replaces it. */
-    static void hold(MinecraftServer server, String key) {
-        Map<String, Job> jobs = JOBS.get(server);
-        Job job = jobs == null ? null : jobs.get(key);
-        if (job != null) job.held = true;
+                .put(key, new Job(level, plan, chunkDone, done, failed));
     }
 
     static void cancel(MinecraftServer server, String key) {
@@ -123,7 +124,13 @@ public final class InstanceBuilds {
 
     public static long remainingBlocks(MinecraftServer server) {
         Map<String, Job> jobs = JOBS.get(server);
-        return jobs == null ? 0 : jobs.values().stream().mapToLong(job -> job.blocks.size() - job.next).sum();
+        if (jobs == null) return 0;
+        long remaining = 0;
+        for (Job job : jobs.values()) {
+            SectionPlan plan = job.ready();
+            if (plan != null) remaining += Math.max(0, plan.totalBlocks - job.placed);
+        }
+        return remaining;
     }
 
     public static boolean building(MinecraftServer server, String key) {
@@ -131,26 +138,30 @@ public final class InstanceBuilds {
         return jobs != null && jobs.containsKey(key);
     }
 
-    /** True while the build still waits for its pocket to be read from disk. */
+    /** True while the build still waits for its pocket to be read from disk and laid out. */
     public static boolean loading(MinecraftServer server, String key) {
         Job job = job(server, key);
-        return job != null && (job.held || !job.order.isDone());
+        return job != null && !job.plan.isDone();
     }
 
     /** Fraction of blocks placed, 0 to 1 (1 when not building). */
     public static double progress(MinecraftServer server, String key) {
         Job job = job(server, key);
-        return job == null || job.blocks.isEmpty() ? 1.0 : Math.min(0.999, (double) job.next / job.blocks.size());
+        if (job == null) return 1.0;
+        SectionPlan plan = job.ready();
+        if (plan == null) return 0.0;
+        return plan.totalBlocks <= 0 ? 0.999 : Math.min(0.999, (double) job.placed / plan.totalBlocks);
     }
 
     public static long placed(MinecraftServer server, String key) {
         Job job = job(server, key);
-        return job == null ? 0 : job.next;
+        return job == null ? 0 : job.placed;
     }
 
     public static long total(MinecraftServer server, String key) {
         Job job = job(server, key);
-        return job == null ? 0 : job.blocks.size();
+        SectionPlan plan = job == null ? null : job.ready();
+        return plan == null ? 0 : plan.totalBlocks;
     }
 
     private static Job job(MinecraftServer server, String key) {
@@ -160,61 +171,82 @@ public final class InstanceBuilds {
 
     /** 0-99 while building, 100 when not building. */
     public static int percent(MinecraftServer server, String key) {
-        Map<String, Job> jobs = JOBS.get(server);
-        Job job = jobs == null ? null : jobs.get(key);
+        Job job = job(server, key);
         if (job == null) return 100;
-        return job.held ? 0 : percent(job.next, job.blocks.size());
+        SectionPlan plan = job.ready();
+        return plan == null ? 0 : percent(job.placed, plan.totalBlocks);
     }
 
-    static int percent(int placed, int total) {
-        return total <= 0 ? 100 : (int) Math.min(99, (long) placed * 100L / total);
+    static int percent(long placed, long total) {
+        return total <= 0 ? 100 : (int) Math.min(99, placed * 100L / total);
     }
 
     /** Called from the portal tick after scripts have had their turn. */
     static void tick(MinecraftServer server) {
         Map<String, Job> jobs = JOBS.get(server);
         if (jobs == null || jobs.isEmpty()) return;
-        List<String> finished = new ArrayList<>();
+        Set<String> finished = new LinkedHashSet<>();
+        Map<String, RuntimeException> failures = new LinkedHashMap<>();
         try (TickBudget.Slice slice = TickBudget.start(server, TickBudget.Priority.CREATION)) {
             boolean progress = true;
-            int done = 0;
             while (progress && slice.hasTime()) {
                 progress = false;
                 for (Map.Entry<String, Job> entry : jobs.entrySet()) {
                     Job job = entry.getValue();
-                    if (job.held) continue;
-                    if (job.next >= job.blocks.size()) {
-                        finished.add(entry.getKey());
+                    // Still being read or laid out off-thread; other builds go ahead meanwhile.
+                    if (!job.plan.isDone() || finished.contains(entry.getKey()) || failures.containsKey(entry.getKey()))
+                        continue;
+                    SectionPlan plan;
+                    try {
+                        plan = job.plan.join();
+                    } catch (RuntimeException exception) {
+                        failures.put(entry.getKey(), unwrap(exception));
                         continue;
                     }
-                    // Still sorting the template off-thread; other builds go ahead meanwhile.
-                    if (!job.order.isDone()) continue;
-                    int end = Math.min(job.blocks.size(), job.next + TURN);
                     long turnStart = System.nanoTime();
+                    int steps = 0;
                     try {
-                        while (job.next < end && slice.more(done++)) job.placeNext();
+                        while (steps < TURN && job.column < plan.columns.length && slice.hasTime()) {
+                            if (!job.step(plan)) break;
+                            steps++;
+                        }
                     } catch (RuntimeException exception) {
                         CrazyWorldProgression.LOGGER.error("Building instance {} failed", entry.getKey(), exception);
-                        job.next = job.blocks.size();
+                        job.column = plan.columns.length;
                     }
                     job.writer.worked(System.nanoTime() - turnStart);
-                    if (job.next >= job.blocks.size()) finished.add(entry.getKey());
-                    else progress = true;
+                    if (job.column >= plan.columns.length) finished.add(entry.getKey());
+                    else if (steps > 0) progress = true;
                     if (!slice.hasTime()) break;
                 }
             }
+        }
+        for (Map.Entry<String, RuntimeException> failure : failures.entrySet()) {
+            Job job = jobs.remove(failure.getKey());
+            if (job != null) job.failed.accept(failure.getValue());
         }
         for (String key : finished) {
             Job job = jobs.remove(key);
             if (job == null) continue;
             try {
                 job.writer.finish();
-                CrazyWorldProgression.LOGGER.info("Built instance {}: {}", key, job.writer.stats());
+                SectionPlan plan = job.plan.join();
+                CrazyWorldProgression.LOGGER.info("Built instance {} ({}{}): {}", key,
+                        plan.aligned ? "sections copied" : "sections rebuilt off-thread",
+                        plan.lightCopied ? ", light copied" : "", job.writer.stats());
                 job.done.run();
             } catch (RuntimeException exception) {
                 CrazyWorldProgression.LOGGER.error("Finishing instance {} failed", key, exception);
             }
         }
+    }
+
+    private static RuntimeException unwrap(RuntimeException exception) {
+        Throwable cause = exception;
+        while ((cause instanceof java.util.concurrent.CompletionException
+                || cause instanceof java.util.concurrent.ExecutionException) && cause.getCause() != null)
+            cause = cause.getCause();
+        return cause instanceof RuntimeException runtime ? runtime : new IllegalStateException(cause.getMessage(), cause);
     }
 
     /**

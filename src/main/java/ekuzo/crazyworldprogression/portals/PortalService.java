@@ -1078,6 +1078,22 @@ public final class PortalService {
                         player.getDeltaMovement()), player.getYRot(), player.getXRot());
     }
 
+    /**
+     * Where a pocket goes in an instance slot: centred on the slot as before, but moved by up to 15 blocks so it lines
+     * up with the 16-block sections of the workshop it was saved from (captureOrigin, its first corner there). Then
+     * it can be copied a whole section at a time, light included. Without a known workshop position it stays centred;
+     * when the moved pocket would not fit the world's height, only its height stays as before.
+     */
+    static BlockPos alignedInstanceOrigin(BlockPos centred, BlockPos captureOrigin, int sizeY, int minY, int maxYExclusive) {
+        if (captureOrigin == null) return centred;
+        int x = centred.getX() + Math.floorMod(captureOrigin.getX() - centred.getX(), 16);
+        int z = centred.getZ() + Math.floorMod(captureOrigin.getZ() - centred.getZ(), 16);
+        int y = centred.getY() + Math.floorMod(captureOrigin.getY() - centred.getY(), 16);
+        if (y + sizeY > maxYExclusive) y -= 16;
+        if (y < minY || y + sizeY > maxYExclusive) y = centred.getY();
+        return new BlockPos(x, y, z);
+    }
+
     // Lease a free registered dimension slot and reconstruct the linked template at its fixed origin.
     private static PortalData.StoredInstance createInstance(MinecraftServer server, PortalDefinition portal,
                                                             List<String> admittedPlayers) {
@@ -1088,7 +1104,9 @@ public final class PortalService {
         ServerLevel destination = server.getLevel(dimensionKey(slot));
         if (destination == null) throw new IllegalStateException("instance slot is not registered: " + slot);
         PortalTemplateService.TemplateInfo template = requireTemplate(server, portal.templateId());
-        BlockPos origin = INSTANCE_CENTER.offset(-template.sizeX() / 2, 0, -template.sizeZ() / 2);
+        BlockPos origin = alignedInstanceOrigin(INSTANCE_CENTER.offset(-template.sizeX() / 2, 0, -template.sizeZ() / 2),
+                PocketEditorService.captureOrigin(server, template.id()), template.sizeY(), destination.getMinY(),
+                destination.getMinY() + destination.getLogicalHeight());
         if (origin.getY() < destination.getMinY()
                 || origin.getY() + template.sizeY() > destination.getMinY() + destination.getLogicalHeight()) {
             throw new IllegalStateException("template height does not fit the instance dimension");

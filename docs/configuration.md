@@ -91,9 +91,10 @@ performance:
   max_budget_ms: 30.0
   script_max_ms: 30.0
   cleanup_floor_ms: 1.0
+  copy_pocket_light: true
 ```
 
-See [performance](performance.md) for how the budget is shared between scripts, instance building and cleanup.
+See [performance](performance.md) for how the budget is shared between scripts, instance building and cleanup. `copy_pocket_light`: instances take the light their pocket's workshop had, section by section, instead of the light engine working it out again block by block. Set it to `false` if an instance ever shows wrong light.
 
 ## Permissions
 

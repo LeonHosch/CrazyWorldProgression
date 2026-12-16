@@ -11,18 +11,21 @@ import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ThreadedLevelLightEngine;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.RandomizableContainer;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.lighting.LightEngine;
-import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.storage.TagValueInput;
 
 import java.util.EnumSet;
@@ -32,6 +35,9 @@ import java.util.function.Consumer;
  * Writes blocks straight into chunk sections, the way world generation fills chunks, instead of going through
  * Level.setBlock for every block. It skips neighbour updates, per-block heightmap updates and per-block change
  * packets. Lighting is queued for the light thread only where light properties change.
+ * <p>
+ * Whole sections can be written in one step ({@link #placeSection}), with their light copied from a pocket
+ * snapshot instead of checked block by block ({@link #queueLight}).
  * <p>
  * Callers should write chunk by chunk. Every chunk is held loaded by a short ticket while it is being written
  * and marked for saving as soon as it is touched, so no write is lost when a chunk unloads between ticks. When
@@ -44,8 +50,10 @@ final class FastBlockWriter {
     /** Keeps chunks being written loaded; refreshed on every touch and expires 5 seconds after the last one. */
     private static TicketType ticket;
     private final ServerLevel level;
-    private final LevelLightEngine light;
+    private final ThreadedLevelLightEngine light;
     private final LongOpenHashSet touched = new LongOpenHashSet();
+    /** Chunks that got copied light; they are sent to players only once the light thread has taken it in. */
+    private final LongOpenHashSet lightCopied = new LongOpenHashSet();
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
     private final Consumer<LevelChunk> chunkDone;
     private LevelChunk chunk;
@@ -56,7 +64,7 @@ final class FastBlockWriter {
     private final it.unimi.dsi.fastutil.longs.LongArrayList pendingLight = new it.unimi.dsi.fastutil.longs.LongArrayList();
     /** Statistics for the log line written when a build or clear finishes. */
     private final long createdNanos = System.nanoTime();
-    private long changed, lightChecks, workNanos;
+    private long changed, lightChecks, workNanos, sections, copiedLight;
     private final it.unimi.dsi.fastutil.ints.IntOpenHashSet workTicks = new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
 
     FastBlockWriter(ServerLevel level) {
@@ -146,6 +154,106 @@ final class FastBlockWriter {
     }
 
     /**
+     * Writes a whole planned section in one step: the section is replaced by a copy of the planned one (keeping its
+     * biomes). Block entities of the old section go, those of the new one are created and get their saved data.
+     * Points of interest are updated block by block, only where a section holds some. Light: when the plan copies
+     * light nothing is checked here (see {@link #queueLight}); otherwise blocks whose light behaves differently from
+     * before are checked, like {@link #place}.
+     */
+    void placeSection(LevelChunk chunk, int sectionIndex, SectionPlan.Placed planned) {
+        if (sectionIndex < 0 || sectionIndex >= chunk.getSections().length) return;
+        LevelChunkSection old = chunk.getSection(sectionIndex);
+        boolean oldEmpty = old.hasOnlyAir();
+        int sectionY = chunk.getSectionYFromSectionIndex(sectionIndex);
+        int baseX = chunk.getPos().getMinBlockX(), baseY = sectionY << 4, baseZ = chunk.getPos().getMinBlockZ();
+        LevelChunkSection fresh = new LevelChunkSection(planned.states().copy(), old.getBiomes());
+        if (!oldEmpty && old.maybeHas(BlockState::hasBlockEntity)) {
+            for (BlockPos pos : java.util.List.copyOf(chunk.getBlockEntitiesPos()))
+                if (SectionPos.blockToSectionCoord(pos.getY()) == sectionY) chunk.removeBlockEntity(pos);
+        }
+        if (planned.lightChecks() != null) {
+            if (oldEmpty) {
+                pendingLight.addElements(pendingLight.size(), planned.lightChecks());
+                lightChecks += planned.lightChecks().length;
+            } else {
+                for (int y = 0; y < 16; y++)
+                    for (int z = 0; z < 16; z++)
+                        for (int x = 0; x < 16; x++)
+                            if (LightEngine.hasDifferentLightProperties(old.getBlockState(x, y, z), fresh.getBlockState(x, y, z))) {
+                                pendingLight.add(BlockPos.asLong(baseX + x, baseY + y, baseZ + z));
+                                lightChecks++;
+                            }
+            }
+        }
+        if (planned.poi() || (!oldEmpty && old.maybeHas(PoiTypes::hasPoi))) {
+            for (int y = 0; y < 16; y++)
+                for (int z = 0; z < 16; z++)
+                    for (int x = 0; x < 16; x++) {
+                        BlockState before = old.getBlockState(x, y, z), after = fresh.getBlockState(x, y, z);
+                        if (before != after && (PoiTypes.hasPoi(before) || PoiTypes.hasPoi(after)))
+                            level.updatePOIOnBlockStateChange(cursor.set(baseX + x, baseY + y, baseZ + z).immutable(), before, after);
+                    }
+        }
+        chunk.getSections()[sectionIndex] = fresh;
+        if (oldEmpty != fresh.hasOnlyAir()) light.updateSectionStatus(SectionPos.of(chunk.getPos(), sectionY), fresh.hasOnlyAir());
+        for (int i = 0; i < planned.blockEntities().length; i++) {
+            int index = planned.blockEntities()[i];
+            cursor.set(baseX + PocketSnapshot.indexX(index), baseY + PocketSnapshot.indexY(index), baseZ + PocketSnapshot.indexZ(index));
+            BlockEntity blockEntity = chunk.getBlockEntity(cursor.immutable(), LevelChunk.EntityCreationType.IMMEDIATE);
+            CompoundTag nbt = planned.blockEntityData()[i];
+            if (blockEntity == null || nbt == null) continue;
+            CompoundTag data = nbt.copy();
+            if (blockEntity instanceof RandomizableContainer) data.putLong("LootTableSeed", level.getRandom().nextLong());
+            blockEntity.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), data));
+        }
+        changed += planned.blocks();
+        sections++;
+    }
+
+    /**
+     * Hands a section's light, as the workshop had it, to the light engine: the way Minecraft takes in the light of
+     * a chunk loaded from disk, without working it out again. Queue it before writing the chunk's sections.
+     */
+    void queueLight(int chunkX, int sectionY, int chunkZ, DataLayer sky, DataLayer block) {
+        SectionPos pos = SectionPos.of(chunkX, sectionY, chunkZ);
+        // The engine keeps the layer it is given, so every instance gets its own copy.
+        if (sky != null) light.queueSectionData(LightLayer.SKY, pos, sky.copy());
+        if (block != null) light.queueSectionData(LightLayer.BLOCK, pos, block.copy());
+        lightCopied.add(ChunkPos.pack(chunkX, chunkZ));
+        copiedLight++;
+    }
+
+    /**
+     * True when a section next to this one, outside the area being cleared, still holds blocks or is not loaded.
+     * Only then does clearing have to recheck light block by block: once a section and all its neighbours are empty,
+     * the light engine drops its light data, and empty space reads as full sky light and no block light anyway.
+     */
+    boolean lightNeededAround(int chunkX, int sectionY, int chunkZ, SectionTest cleared) {
+        for (int ox = -1; ox <= 1; ox++)
+            for (int oz = -1; oz <= 1; oz++) {
+                LevelChunk neighbour = null;
+                boolean fetched = false;
+                for (int oy = -1; oy <= 1; oy++) {
+                    if (ox == 0 && oy == 0 && oz == 0) continue;
+                    int x = chunkX + ox, y = sectionY + oy, z = chunkZ + oz;
+                    if (y < level.getMinSectionY() || y > level.getMaxSectionY() || cleared.test(x, y, z)) continue;
+                    if (!fetched) {
+                        neighbour = level.getChunkSource().getChunkNow(x, z);
+                        fetched = true;
+                    }
+                    if (neighbour == null) return true;
+                    if (!neighbour.getSection(neighbour.getSectionIndexFromSectionY(y)).hasOnlyAir()) return true;
+                }
+            }
+        return false;
+    }
+
+    @FunctionalInterface
+    interface SectionTest {
+        boolean test(int chunkX, int sectionY, int chunkZ);
+    }
+
+    /**
      * Empties a whole section in one step by swapping in a new empty one (keeping its biomes), instead of
      * removing its blocks one by one. Block entities in it are removed. Light is rechecked where a block's light
      * differed from air, on the light thread together with the rest of the chunk. Returns false, without
@@ -153,13 +261,21 @@ final class FastBlockWriter {
      * block by block so the POI records stay right.
      */
     boolean clearSection(LevelChunk chunk, int sectionIndex) {
+        return clearSection(chunk, sectionIndex, true);
+    }
+
+    /** Like {@link #clearSection(LevelChunk, int)}; without checkLight no light is rechecked (see lightNeededAround). */
+    boolean clearSection(LevelChunk chunk, int sectionIndex, boolean checkLight) {
         LevelChunkSection section = chunk.getSection(sectionIndex);
         if (section.hasOnlyAir()) return true;
         if (section.maybeHas(PoiTypes::hasPoi)) return false;
         int sectionY = chunk.getSectionYFromSectionIndex(sectionIndex);
         int baseX = chunk.getPos().getMinBlockX(), baseY = sectionY << 4, baseZ = chunk.getPos().getMinBlockZ();
-        BlockState air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
-        for (int y = 0; y < 16; y++)
+        BlockState air = Blocks.AIR.defaultBlockState();
+        sections++;
+        if (!checkLight) {
+            section.getStates().count((state, amount) -> { if (!state.isAir()) changed += amount; });
+        } else for (int y = 0; y < 16; y++)
             for (int z = 0; z < 16; z++)
                 for (int x = 0; x < 16; x++) {
                     BlockState old = section.getBlockState(x, y, z);
@@ -188,13 +304,31 @@ final class FastBlockWriter {
 
     /** Heightmaps, the chunk callback, and the finished chunk for anyone already in it. */
     private void complete(LevelChunk finished) {
-        touched.remove(finished.getPos().pack());
+        long key = finished.getPos().pack();
+        touched.remove(key);
         Heightmap.primeHeightmaps(finished, HEIGHTMAPS);
+        boolean copied = lightCopied.remove(key);
+        // Copied light was never checked block by block, so the column's sky light sources are set up here.
+        if (copied) finished.initializeLightSources();
         finished.markUnsaved();
         if (chunkDone != null) chunkDone.accept(finished);
-        var players = level.getChunkSource().chunkMap.getPlayers(finished.getPos(), false);
+        if (level.getChunkSource().chunkMap.getPlayers(finished.getPos(), false).isEmpty()) return;
+        if (!copied) {
+            send(finished);
+            return;
+        }
+        // Players already here get the chunk once the light thread has taken in its copied light.
+        int x = finished.getPos().x(), z = finished.getPos().z();
+        light.waitForPendingTasks(x, z).thenRunAsync(() -> {
+            LevelChunk now = level.getChunkSource().getChunkNow(x, z);
+            if (now != null) send(now);
+        }, level.getServer());
+    }
+
+    private void send(LevelChunk chunk) {
+        var players = level.getChunkSource().chunkMap.getPlayers(chunk.getPos(), false);
         if (players.isEmpty()) return;
-        ClientboundLevelChunkWithLightPacket packet = new ClientboundLevelChunkWithLightPacket(finished, light, null, null);
+        ClientboundLevelChunkWithLightPacket packet = new ClientboundLevelChunkWithLightPacket(chunk, light, null, null);
         for (ServerPlayer player : players) player.connection.send(packet);
     }
 
@@ -204,10 +338,14 @@ final class FastBlockWriter {
         workTicks.add(level.getServer().getTickCount());
     }
 
-    /** For example "120,000 blocks changed (80,000 light checks), 900 ms of work in 45 ticks, 2.3 s in all". */
+    /**
+     * For example "120,000 blocks changed in 900 whole sections (80,000 light checks, 0 sections of copied light),
+     * 40 ms of work in 3 ticks, 0.4 s in all".
+     */
     String stats() {
-        return String.format("%,d blocks changed (%,d light checks), %,d ms of work in %d ticks, %.1f s in all",
-                changed, lightChecks, workNanos / 1_000_000L, workTicks.size(), (System.nanoTime() - createdNanos) / 1e9);
+        return String.format("%,d blocks changed in %,d whole sections (%,d light checks, %,d sections of copied light), "
+                        + "%,d ms of work in %d ticks, %.1f s in all", changed, sections, lightChecks, copiedLight,
+                workNanos / 1_000_000L, workTicks.size(), (System.nanoTime() - createdNanos) / 1e9);
     }
 
     /** Completes every chunk that is not completed yet. */

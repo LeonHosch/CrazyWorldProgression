@@ -58,41 +58,6 @@ public final class PortalTemplateService {
         return view(metadata);
     }
 
-    /**
-     * Runs then with a template on the server thread. A template not in Minecraft's cache yet is read and
-     * decoded off the server thread first, so a large pocket does not stall the tick.
-     */
-    static void loadTemplateThen(MinecraftServer server, Identifier id,
-                                 java.util.function.Consumer<StructureTemplate> then,
-                                 java.util.function.Consumer<RuntimeException> failed) {
-        var manager = (ekuzo.crazyworldprogression.mixin.StructureTemplateManagerAccessor) server.getStructureManager();
-        java.util.Optional<StructureTemplate> cached = manager.cwp$repository().get(id);
-        if (cached != null) {
-            if (cached.isPresent()) then.accept(cached.get());
-            else failed.accept(new IllegalStateException("Missing structure NBT for portal template " + id));
-            return;
-        }
-        List<net.minecraft.world.level.levelgen.structure.templatesystem.loader.TemplateSource> sources =
-                List.copyOf(manager.cwp$sources());
-        java.util.concurrent.CompletableFuture.supplyAsync(() -> {
-            for (var source : sources) {
-                java.util.Optional<StructureTemplate> loaded = source.load(id);
-                if (loaded.isPresent()) return loaded;
-            }
-            return java.util.Optional.<StructureTemplate>empty();
-        }).whenComplete((loaded, error) -> server.execute(() -> {
-            if (error != null) {
-                failed.accept(new IllegalStateException("Could not load portal template " + id, error));
-                return;
-            }
-            // Something may have saved or loaded it meanwhile; that version wins.
-            java.util.Optional<StructureTemplate> current = manager.cwp$repository().putIfAbsent(id, loaded);
-            java.util.Optional<StructureTemplate> result = current != null ? current : loaded;
-            if (result.isPresent()) then.accept(result.get());
-            else failed.accept(new IllegalStateException("Missing structure NBT for portal template " + id));
-        }));
-    }
-
     // Return all CWP-hosted templates in deterministic identifier order.
     public static List<TemplateInfo> templates(MinecraftServer server) {
         return PortalTemplateData.get(server).values().values().stream()
@@ -122,6 +87,7 @@ public final class PortalTemplateService {
         Files.deleteIfExists(generated.resolve(id.getNamespace()).resolve("structure")
                 .resolve(id.getPath() + ".snbt").normalize());
         server.getStructureManager().remove(id);
+        PocketSnapshots.forget(server, id);
         PortalTemplateData.get(server).remove(id);
         return true;
     }
@@ -141,34 +107,24 @@ public final class PortalTemplateService {
                                 Runnable done, java.util.function.Consumer<RuntimeException> failed) {
         PortalTemplateData.PortalTemplate metadata = requireMetadata(server, id);
         String key = destination.dimension().identifier().toString();
-        // Counts as building from the start, also while the template is still being read from disk.
-        InstanceBuilds.start(server, key, destination, origin, List.of(), chunk -> { }, () -> { });
-        InstanceBuilds.hold(server, key);
-        loadTemplateThen(server, id, structure -> {
-            if (!InstanceBuilds.building(server, key)) return; // cancelled meanwhile
-            if (structure.getSize().getX() != metadata.sizeX() || structure.getSize().getY() != metadata.sizeY()
-                    || structure.getSize().getZ() != metadata.sizeZ()) {
-                InstanceBuilds.cancel(server, key);
-                failed.accept(new IllegalStateException("Template metadata size no longer matches structure NBT for " + id));
-                return;
-            }
-            var palettes = ((ekuzo.crazyworldprogression.mixin.StructureTemplateAccessor) structure).cwp$palettes();
-            List<StructureTemplate.StructureBlockInfo> blocks = palettes.isEmpty() ? List.of() : palettes.getFirst().blocks();
-            // Biomes are recoloured chunk by chunk as the build completes them, instead of all at the end.
-            var plains = server.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
-            var sampler = destination.getChunkSource().randomState().sampler();
-            it.unimi.dsi.fastutil.longs.LongOpenHashSet coloured = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
-            InstanceBuilds.start(server, key, destination, origin, blocks,
-                    chunk -> {
-                        if (coloured.add(chunk.getPos().pack())) chunk.fillBiomesFromNoise((x, y, z, climate) -> plains, sampler);
-                    }, () -> {
-                        finishReconstruct(server, destination, metadata, origin, coloured);
-                        done.run();
-                    });
-        }, exception -> {
-            InstanceBuilds.cancel(server, key);
-            failed.accept(exception);
-        });
+        int minSectionY = destination.getMinSectionY(), maxSectionY = destination.getMaxSectionY();
+        boolean copyLight = ekuzo.crazyworldprogression.config.CwpConfig.get().copyPocketLight();
+        // Reading the pocket and laying it out for this origin happen off the server thread; the build counts as
+        // building from the start, also while that runs.
+        java.util.concurrent.CompletableFuture<SectionPlan> plan = PocketSnapshots.load(server, id,
+                        metadata.sizeX(), metadata.sizeY(), metadata.sizeZ())
+                .thenApplyAsync(snapshot -> SectionPlan.prepare(snapshot, origin, minSectionY, maxSectionY, copyLight));
+        // Biomes are recoloured chunk by chunk as the build completes them, instead of all at the end.
+        var plains = server.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
+        var sampler = destination.getChunkSource().randomState().sampler();
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet coloured = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        InstanceBuilds.start(server, key, destination, plan,
+                chunk -> {
+                    if (coloured.add(chunk.getPos().pack())) chunk.fillBiomesFromNoise((x, y, z, climate) -> plains, sampler);
+                }, () -> {
+                    finishReconstruct(server, destination, metadata, origin, coloured);
+                    done.run();
+                }, failed);
     }
 
     /** Biome recolouring and pickup cleanup once the blocks of a template are in place. */
@@ -234,22 +190,31 @@ public final class PortalTemplateService {
     private static final java.util.Map<String, FastBlockWriter> CLEAR_WRITERS = new java.util.HashMap<>();
 
     /**
-     * Clears the next part of an instance volume and returns where to continue, or minus one when done. The
-     * volume is worked chunk by chunk, one 16-block section at a time: sections that hold only air are skipped,
-     * sections completely inside the volume are swapped for empty ones, and only sections on the edge of the
-     * volume are cleared block by block.
+     * Clears the next part of an instance slot and returns where to continue, or minus one when done. The slot
+     * belongs to the instance, so every 16-block section the volume touches is emptied whole, chunk by chunk:
+     * sections that hold only air are skipped and the rest are swapped for empty ones in one step (sections with
+     * points of interest, such as beds, are cleared block by block). Light is only rechecked block by block next to
+     * sections outside the cleared area that still hold blocks; elsewhere the light engine drops the light of the
+     * emptied space, which then reads as open sky.
      */
     static long clearBatch(ServerLevel level, PortalData.StoredInstance instance, long startIndex) {
         if (instance.sizeX() <= 0 || instance.sizeY() <= 0 || instance.sizeZ() <= 0) return -1L;
         int minX = instance.originX(), minY = instance.originY(), minZ = instance.originZ();
         int maxX = minX + instance.sizeX() - 1, maxY = minY + instance.sizeY() - 1, maxZ = minZ + instance.sizeZ() - 1;
-        int firstChunkX = minX >> 4, firstChunkZ = minZ >> 4, firstSectionY = minY >> 4;
+        int firstChunkX = minX >> 4, firstChunkZ = minZ >> 4;
+        int firstSectionY = Math.max(minY >> 4, level.getMinSectionY());
+        int lastSectionY = Math.min(maxY >> 4, level.getMaxSectionY());
+        if (lastSectionY < firstSectionY) return -1L;
         int columnsX = (maxX >> 4) - firstChunkX + 1, columnsZ = (maxZ >> 4) - firstChunkZ + 1;
-        int sectionsY = (maxY >> 4) - firstSectionY + 1;
+        int sectionsY = lastSectionY - firstSectionY + 1;
         long units = (long) columnsX * columnsZ * sectionsY;
         // Nobody is inside an instance being deleted, so it is cleared straight in the chunk sections.
         String key = instance.slotDimension() + "|" + instance.createdEpochMillis();
         FastBlockWriter writer = CLEAR_WRITERS.computeIfAbsent(key, ignored -> new FastBlockWriter(level));
+        FastBlockWriter.SectionTest cleared = (x, y, z) -> x >= firstChunkX && x < firstChunkX + columnsX
+                && z >= firstChunkZ && z < firstChunkZ + columnsZ && y >= firstSectionY && y <= lastSectionY;
+        // The columns around are loaded too, so the light decision can look at them instead of assuming blocks.
+        if (startIndex == 0) prefetchRing(writer, firstChunkX, firstChunkZ, columnsX, columnsZ);
         net.minecraft.world.level.block.state.BlockState air = Blocks.AIR.defaultBlockState();
         long index = startIndex;
         // Instance deletion has the lowest priority of all block work.
@@ -274,21 +239,9 @@ public final class PortalTemplateService {
                 if (sectionIndex < 0 || sectionIndex >= chunk.getSections().length) continue;
                 LevelChunkSection section = chunk.getSection(sectionIndex);
                 if (section.hasOnlyAir()) continue;
-                boolean whole = minX <= chunkX << 4 && maxX >= (chunkX << 4) + 15 && minZ <= chunkZ << 4
-                        && maxZ >= (chunkZ << 4) + 15 && minY <= sectionY << 4 && maxY >= (sectionY << 4) + 15;
-                // Sections completely inside the volume are swapped for empty ones in one step.
-                if (whole && writer.clearSection(chunk, sectionIndex)) continue;
-                int x0 = Math.max(minX, chunkX << 4), x1 = Math.min(maxX, (chunkX << 4) + 15);
-                int y0 = Math.max(minY, sectionY << 4), y1 = Math.min(maxY, (sectionY << 4) + 15);
-                int z0 = Math.max(minZ, chunkZ << 4), z1 = Math.min(maxZ, (chunkZ << 4) + 15);
-                for (int y = y0; y <= y1; y++)
-                    for (int z = z0; z <= z1; z++)
-                        for (int x = x0; x <= x1; x++) {
-                            // Reading is much cheaper than writing, and most of a volume is usually air already.
-                            if (section.getBlockState(x & 15, y & 15, z & 15).isAir()) continue;
-                            writer.place(chunk, section, x, y, z, air, null);
-                            if (section.hasOnlyAir()) break;
-                        }
+                if (writer.clearSection(chunk, sectionIndex, writer.lightNeededAround(chunkX, sectionY, chunkZ, cleared)))
+                    continue;
+                clearBlockByBlock(writer, chunk, section, chunkX, sectionY, chunkZ, air);
             }
         }
         writer.worked(System.nanoTime() - sliceStart);
@@ -308,6 +261,16 @@ public final class PortalTemplateService {
         int sections = level.getSectionsCount();
         long units = (long) columns.length * sections;
         FastBlockWriter writer = CLEAR_WRITERS.computeIfAbsent(key, ignored -> new FastBlockWriter(level));
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet set = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(columns);
+        FastBlockWriter.SectionTest cleared = (x, y, z) -> set.contains(ChunkPos.pack(x, z));
+        if (startIndex == 0) {
+            for (long packed : columns)
+                for (int ox = -1; ox <= 1; ox++)
+                    for (int oz = -1; oz <= 1; oz++) {
+                        int x = ChunkPos.getX(packed) + ox, z = ChunkPos.getZ(packed) + oz;
+                        if (!set.contains(ChunkPos.pack(x, z))) writer.prefetch(x, z);
+                    }
+        }
         net.minecraft.world.level.block.state.BlockState air = Blocks.AIR.defaultBlockState();
         long index = startIndex;
         long sliceStart = System.nanoTime();
@@ -326,14 +289,11 @@ public final class PortalTemplateService {
                 index++;
                 LevelChunk chunk = writer.chunk(ChunkPos.getX(packed), ChunkPos.getZ(packed));
                 LevelChunkSection section = chunk.getSection(sectionIndex);
-                if (section.hasOnlyAir() || writer.clearSection(chunk, sectionIndex)) continue;
-                int baseX = ChunkPos.getX(packed) << 4, baseY = chunk.getSectionYFromSectionIndex(sectionIndex) << 4;
-                int baseZ = ChunkPos.getZ(packed) << 4;
-                for (int y = 0; y < 16; y++)
-                    for (int z = 0; z < 16; z++)
-                        for (int x = 0; x < 16; x++)
-                            if (!section.getBlockState(x, y, z).isAir())
-                                writer.place(chunk, section, baseX + x, baseY + y, baseZ + z, air, null);
+                if (section.hasOnlyAir()) continue;
+                int sectionY = chunk.getSectionYFromSectionIndex(sectionIndex);
+                if (writer.clearSection(chunk, sectionIndex,
+                        writer.lightNeededAround(ChunkPos.getX(packed), sectionY, ChunkPos.getZ(packed), cleared))) continue;
+                clearBlockByBlock(writer, chunk, section, ChunkPos.getX(packed), sectionY, ChunkPos.getZ(packed), air);
             }
         }
         writer.worked(System.nanoTime() - sliceStart);
@@ -342,6 +302,31 @@ public final class PortalTemplateService {
         writer.finish();
         ekuzo.crazyworldprogression.CrazyWorldProgression.LOGGER.info("Cleared {}: {}", key, writer.stats());
         return -1L;
+    }
+
+    /** Sections with points of interest are emptied block by block, so the POI records stay right. */
+    private static void clearBlockByBlock(FastBlockWriter writer, LevelChunk chunk, LevelChunkSection section,
+                                          int chunkX, int sectionY, int chunkZ,
+                                          net.minecraft.world.level.block.state.BlockState air) {
+        int baseX = chunkX << 4, baseY = sectionY << 4, baseZ = chunkZ << 4;
+        for (int y = 0; y < 16; y++)
+            for (int z = 0; z < 16; z++)
+                for (int x = 0; x < 16; x++)
+                    // Reading is much cheaper than writing, and most of a section is usually air already.
+                    if (!section.getBlockState(x, y, z).isAir())
+                        writer.place(chunk, section, baseX + x, baseY + y, baseZ + z, air, null);
+    }
+
+    /** Loads the ring of chunk columns around a rectangle in the background. */
+    private static void prefetchRing(FastBlockWriter writer, int firstChunkX, int firstChunkZ, int columnsX, int columnsZ) {
+        for (int x = firstChunkX - 1; x <= firstChunkX + columnsX; x++) {
+            writer.prefetch(x, firstChunkZ - 1);
+            writer.prefetch(x, firstChunkZ + columnsZ);
+        }
+        for (int z = firstChunkZ; z < firstChunkZ + columnsZ; z++) {
+            writer.prefetch(firstChunkX - 1, z);
+            writer.prefetch(firstChunkX + columnsX, z);
+        }
     }
 
     // Resolve internal metadata or fail before any instance mutation begins.

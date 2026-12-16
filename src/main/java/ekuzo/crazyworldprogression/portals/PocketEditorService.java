@@ -402,18 +402,19 @@ public final class PocketEditorService {
                     int worldX = (chunkX << 4) + x, worldY = baseY + y, worldZ = (chunkZ << 4) + z;
                     minX = Math.min(minX, worldX); minY = Math.min(minY, worldY); minZ = Math.min(minZ, worldZ);
                     maxX = Math.max(maxX, worldX); maxY = Math.max(maxY, worldY); maxZ = Math.max(maxZ, worldZ);
-                    cursor.set(worldX, worldY, worldZ);
-                    if (!state.isFaceSturdy(level, cursor, Direction.UP)
-                            || !level.getBlockState(cursor.above()).isAir()
-                            || !level.getBlockState(cursor.above(2)).isAir()) continue;
+                    // Cheapest test first: only blocks closer than the best entry so far can matter, and only
+                    // those need the world lookups below (same result as testing every block).
                     long dx = (long) worldX - preferred.getX();
                     long dy = (long) worldY + 1 - preferred.getY();
                     long dz = (long) worldZ - preferred.getZ();
                     long distance = dx * dx + dy * dy * 4 + dz * dz;
-                    if (distance < bestDistance) {
-                        bestDistance = distance;
-                        safeSpawn = new BlockPos(worldX, worldY + 1, worldZ);
-                    }
+                    if (distance >= bestDistance) continue;
+                    cursor.set(worldX, worldY, worldZ);
+                    if (!state.isFaceSturdy(level, cursor, Direction.UP)
+                            || !level.getBlockState(cursor.above()).isAir()
+                            || !level.getBlockState(cursor.above(2)).isAir()) continue;
+                    bestDistance = distance;
+                    safeSpawn = new BlockPos(worldX, worldY + 1, worldZ);
                 }
             }
         }

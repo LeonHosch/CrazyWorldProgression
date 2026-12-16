@@ -43,7 +43,7 @@ class BuildingWritesTest {
                 BlockPos pos = new BlockPos((patch.chunkX() << 4) + PocketSnapshot.indexX(index),
                         (patch.sectionY() << 4) + PocketSnapshot.indexY(index),
                         (patch.chunkZ() << 4) + PocketSnapshot.indexZ(index));
-                assertNull(result.put(pos, patch.states()[i]), "each position once");
+                assertNull(result.put(pos, patch.state(i)), "each position once");
             }
         return result;
     }
@@ -81,6 +81,61 @@ class BuildingWritesTest {
         assertEquals(4, written.size());
         assertTrue(written.values().stream().allMatch(BlockState::isAir));
         for (BuildingWrites.Patch patch : patches) assertNull(patch.data());
+    }
+
+    @Test void boxRemovalCoversEveryPositionOnce() {
+        BuildingWrites.Patch[] patches = BuildingWrites.boxPatches(new BlockPos(5, 60, -3), 20, 10, 4, -4, 19);
+        assertEquals(20 * 10 * 4, written(patches).size());
+    }
+
+    @Test void swapsKnowWhatChangesAndWhenThePocketIsBack() {
+        // A pocket section with a stone floor and a chest; the building puts glowstone and a furnace on it.
+        var pocketStates = PocketSnapshot.emptyContainer();
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) pocketStates.getAndSetUnchecked(x, 0, z, Blocks.STONE.defaultBlockState());
+        pocketStates.getAndSetUnchecked(3, 1, 3, Blocks.CHEST.defaultBlockState());
+        var sections = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<PocketSnapshot.Section>();
+        sections.put(net.minecraft.core.SectionPos.asLong(0, 4, 0), new PocketSnapshot.Section(pocketStates,
+                new it.unimi.dsi.fastutil.shorts.Short2ObjectOpenHashMap<>()));
+        PocketSnapshot snapshot = new PocketSnapshot(0, 64, 0, 16, 16, 16, sections,
+                new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>());
+        var biomes = new net.minecraft.world.level.chunk.PalettedContainer<net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>>(
+                net.minecraft.core.Holder.direct(null), net.minecraft.world.level.chunk.Strategy.createForBiomes(biomeIds()));
+        BuildingWrites.PocketSections pocket = new BuildingWrites.PocketSections(snapshot, "pocket", 0, 0, 0, biomes);
+        CompoundTag furnace = new CompoundTag();
+        furnace.putString("id", "minecraft:furnace");
+        List<StructureTemplate.StructureBlockInfo> building = List.of(
+                new StructureTemplate.StructureBlockInfo(new BlockPos(0, 0, 0), Blocks.GLOWSTONE.defaultBlockState(), null),
+                new StructureTemplate.StructureBlockInfo(new BlockPos(2, 0, 2), Blocks.FURNACE.defaultBlockState(), furnace),
+                new StructureTemplate.StructureBlockInfo(new BlockPos(3, 0, 3), Blocks.STONE.defaultBlockState(), null));
+        BlockPos origin = new BlockPos(0, 65, 0);
+        BuildingWrites.Patch place = BuildingWrites.patches(building, origin, BuildingWrites.Mode.SKIP_AIR, -4, 19)[0];
+        BuildingWrites.Swap on = BuildingWrites.swap(pocket.states(place), place, pocket);
+        assertEquals(3, on.changed());
+        assertEquals(Blocks.GLOWSTONE.defaultBlockState(), on.section().getBlockState(0, 1, 0));
+        assertEquals(Blocks.STONE.defaultBlockState(), on.section().getBlockState(0, 0, 0), "the pocket stays around it");
+        assertEquals(1, on.newBlockEntities().length, "the furnace");
+        assertEquals(1, on.removedBlockEntities().length, "the chest the stone replaces");
+        assertEquals(3, on.lightChecks().length, "glowstone, furnace and stone all change light");
+        assertTrue(!on.pocketOnly());
+        // Taking it off again: the stone where the chest stood becomes air, so this is not the pocket again.
+        BuildingWrites.Patch clear = BuildingWrites.patches(building, origin, BuildingWrites.Mode.CLEAR, -4, 19)[0];
+        BuildingWrites.Swap off = BuildingWrites.swap(BuildingWrites.written(pocket.states(clear), place), clear, pocket);
+        assertEquals(Blocks.AIR.defaultBlockState(), off.section().getBlockState(3, 1, 3));
+        assertTrue(!off.pocketOnly());
+        // A building only in the pocket's empty space comes off as the pocket's own section.
+        List<StructureTemplate.StructureBlockInfo> inAir = building.subList(0, 2);
+        BuildingWrites.Patch placeInAir = BuildingWrites.patches(inAir, origin, BuildingWrites.Mode.SKIP_AIR, -4, 19)[0];
+        BuildingWrites.Patch clearInAir = BuildingWrites.patches(inAir, origin, BuildingWrites.Mode.CLEAR, -4, 19)[0];
+        assertTrue(BuildingWrites.swap(BuildingWrites.written(pocket.states(clearInAir), placeInAir), clearInAir, pocket)
+                .pocketOnly());
+        // Untouched by the swap: the pocket's own containers.
+        assertEquals(Blocks.CHEST.defaultBlockState(), pocketStates.get(3, 1, 3));
+    }
+
+    private static net.minecraft.core.IdMapper<net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>> biomeIds() {
+        var ids = new net.minecraft.core.IdMapper<net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>>();
+        ids.add(net.minecraft.core.Holder.direct(null));
+        return ids;
     }
 
     @Test void sectionsAreOrderedChunkByChunkAndLeaveOutBlocksOutsideTheWorld() {

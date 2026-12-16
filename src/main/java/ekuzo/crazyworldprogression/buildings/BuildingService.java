@@ -29,7 +29,7 @@ import ekuzo.crazyworldprogression.portals.PortalRegistry;
 
 /** Capture once, then place or clear copies in a world or pocket instance. */
 public final class BuildingService {
-    public static final long MAX_VOLUME = 131_072L;
+    public static final long MAX_VOLUME = 524_288L;
     public static final Identifier SELECTION_OWNER = CrazyWorldProgression.id("building_capture");
     private static final Map<MinecraftServer, Map<Identifier, ScheduledClear>> SCHEDULED_CLEARS = new WeakHashMap<>();
     private BuildingService() { }
@@ -146,7 +146,7 @@ public final class BuildingService {
         if (info.empty()) return -1L;
         List<StructureTemplate.StructureBlockInfo> blocks = savedBlocks(level.getServer(), id);
         if (blocks == null) throw new IllegalStateException("Missing saved blocks for building " + id);
-        long next = ekuzo.crazyworldprogression.portals.BuildingWrites.place(level, id.toString(), blocks, origin, replace,
+        long next = ekuzo.crazyworldprogression.portals.BuildingWrites.place(level, id, blocks, origin, replace,
                 start, ekuzo.crazyworldprogression.cleanup.TickBudget.Priority.SCRIPT);
         if (next >= 0) return next;
         if (PortalRegistry.instanceSlots().contains(level.dimension().identifier()))
@@ -347,10 +347,10 @@ public final class BuildingService {
     private static long clearPlacementBatch(ServerLevel level, Identifier id, BlockPos origin, int sizeX, int sizeY,
                                             int sizeZ, boolean replace, long start,
                                             ekuzo.crazyworldprogression.cleanup.TickBudget.Priority priority) {
-        List<StructureTemplate.StructureBlockInfo> blocks = replace ? null : savedBlocks(level.getServer(), id);
+        List<StructureTemplate.StructureBlockInfo> blocks = savedBlocks(level.getServer(), id);
         if (blocks == null) return clearRangeBatch(level, origin, sizeX, sizeY, sizeZ, start, priority);
-        return ekuzo.crazyworldprogression.portals.BuildingWrites.clearBlocks(level, id.toString(), blocks, origin, start,
-                priority);
+        return ekuzo.crazyworldprogression.portals.BuildingWrites.remove(level, id, blocks, origin, sizeX, sizeY, sizeZ,
+                replace, start, priority);
     }
 
     private static long clearRangeBatch(ServerLevel level, BlockPos origin, int sizeX, int sizeY,

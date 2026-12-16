@@ -96,7 +96,7 @@ public final class InstanceBuilds {
                 SectionPlan.Placed planned = current.sections()[section++];
                 int index = chunk.getSectionIndexFromSectionY(planned.sectionY());
                 writer.placeSection(chunk, index, planned);
-                if (index >= 0 && index < chunk.getSections().length) TrackedSection.track(chunk.getSection(index));
+                if (index >= 0 && index < chunk.getSections().length) TrackedSection.track(chunk.getSection(index), built);
                 placed += planned.blocks();
             }
             nextColumnIfDone(current);
@@ -150,7 +150,8 @@ public final class InstanceBuilds {
                 return;
             }
             TrackedSection tracked = TrackedSection.of(existing);
-            if (trustTracking && tracked != null && tracked.cwp$tracked() && !tracked.cwp$overflowed()) {
+            if (trustTracking && tracked != null && tracked.cwp$tracked() && !tracked.cwp$overflowed()
+                    && built.equals(tracked.cwp$content())) {
                 ShortSet changes = tracked.cwp$changes();
                 if (changes != null && !changes.isEmpty()) {
                     LevelChunk chunk = writer.chunk(current.chunkX(), current.chunkZ());
@@ -164,12 +165,12 @@ public final class InstanceBuilds {
                 }
                 // Also puts back the saved data of block entities the loop above just created.
                 writer.resetBlockEntities(loaded, index, planned);
-                TrackedSection.track(loaded.getSection(index));
+                TrackedSection.track(loaded.getSection(index), built);
                 return;
             }
             LevelChunk chunk = writer.chunk(current.chunkX(), current.chunkZ());
             writer.placeSection(chunk, index, planned);
-            TrackedSection.track(chunk.getSection(index));
+            TrackedSection.track(chunk.getSection(index), built);
         }
     }
 

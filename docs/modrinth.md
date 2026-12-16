@@ -91,7 +91,8 @@ CWP is in beta (0.x). Expect changes before 1.0.
 - Saving a pocket in the workshop is much faster and also stores its sections and light (`generated/<namespace>/cwp_sections/`). Pockets saved with older versions still work; save them once in the workshop to get the full speed
 - New instances are placed so their sections line up with the workshop (moved by at most 15 blocks inside their own slot); scripts, raids and portals follow the instance as before
 - Raid wipes put back only the blocks that changed since the instance was built (chests are refilled), instead of building the whole pocket again; players inside get only those blocks
-- Script buildings are placed and removed straight in the chunk sections, with light worked out per chunk instead of per block
+- Script buildings are placed and removed straight in the chunk sections, with light worked out per chunk instead of per block. In instances, untouched sections are swapped in one step (a building of 500,000 blocks takes well under a millisecond on the server thread), also when the same building is removed and placed again
+- Buildings can now hold up to 524,288 blocks (was 131,072)
 - New option `performance.copy_pocket_light` (default `true`)
 ```
 

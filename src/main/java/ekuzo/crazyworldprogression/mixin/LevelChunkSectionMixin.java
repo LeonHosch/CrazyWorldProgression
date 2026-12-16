@@ -23,12 +23,20 @@ public abstract class LevelChunkSectionMixin implements TrackedSection {
     private boolean cwp$overflowed;
     @Unique
     private ShortOpenHashSet cwp$changes;
+    @Unique
+    private Object cwp$content;
 
     @Override
-    public void cwp$track() {
+    public void cwp$track(Object content) {
         cwp$tracked = true;
         cwp$overflowed = false;
         cwp$changes = null;
+        cwp$content = content;
+    }
+
+    @Override
+    public Object cwp$content() {
+        return cwp$content;
     }
 
     @Override

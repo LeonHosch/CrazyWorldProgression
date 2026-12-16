@@ -240,6 +240,52 @@ final class FastBlockWriter {
     }
 
     /**
+     * Swaps in a section worked out off the server thread from what the current one holds (a script building put on
+     * or taken off a tracked section; see {@link BuildingWrites}). Only the given positions changed, so block
+     * entities, points of interest, light and fluid ticks are handled there only; block entities elsewhere stay as
+     * they are (with their contents). The chunk is sent to players again once it is completed.
+     */
+    void swapSection(LevelChunk chunk, int sectionIndex, BuildingWrites.Swap swap) {
+        LevelChunkSection old = chunk.getSection(sectionIndex);
+        boolean oldEmpty = old.hasOnlyAir();
+        int sectionY = chunk.getSectionYFromSectionIndex(sectionIndex);
+        int baseX = chunk.getPos().getMinBlockX(), baseY = sectionY << 4, baseZ = chunk.getPos().getMinBlockZ();
+        LevelChunkSection fresh = swap.section().copy();
+        for (short index : swap.removedBlockEntities())
+            chunk.removeBlockEntity(cursor.set(baseX + PocketSnapshot.indexX(index), baseY + PocketSnapshot.indexY(index),
+                    baseZ + PocketSnapshot.indexZ(index)));
+        for (short index : swap.poi()) {
+            int x = PocketSnapshot.indexX(index), y = PocketSnapshot.indexY(index), z = PocketSnapshot.indexZ(index);
+            level.updatePOIOnBlockStateChange(new BlockPos(baseX + x, baseY + y, baseZ + z), old.getBlockState(x, y, z),
+                    fresh.getBlockState(x, y, z));
+        }
+        pendingLight.addElements(pendingLight.size(), swap.lightChecks());
+        lightChecks += swap.lightChecks().length;
+        chunk.getSections()[sectionIndex] = fresh;
+        resend.add(chunk.getPos().pack());
+        if (oldEmpty != fresh.hasOnlyAir()) light.updateSectionStatus(SectionPos.of(chunk.getPos(), sectionY), fresh.hasOnlyAir());
+        for (int i = 0; i < swap.newBlockEntities().length; i++) {
+            int index = swap.newBlockEntities()[i];
+            BlockPos pos = new BlockPos(baseX + PocketSnapshot.indexX(index), baseY + PocketSnapshot.indexY(index),
+                    baseZ + PocketSnapshot.indexZ(index));
+            BlockEntity blockEntity = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE);
+            CompoundTag nbt = swap.newData()[i];
+            if (blockEntity == null || nbt == null) continue;
+            CompoundTag data = nbt.copy();
+            if (blockEntity instanceof RandomizableContainer) data.putLong("LootTableSeed", level.getRandom().nextLong());
+            blockEntity.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), data));
+        }
+        // Placed fluids start to flow, as they would after Level.setBlock.
+        for (long packed : swap.fluidTicks()) {
+            BlockPos pos = BlockPos.of(packed);
+            var fluid = fresh.getFluidState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
+            if (!fluid.isEmpty()) level.scheduleTick(pos, fluid.getType(), fluid.getType().getTickDelay(level));
+        }
+        changed += swap.changed();
+        sections++;
+    }
+
+    /**
      * On a wipe, for a section whose blocks are as planned again: its block entities are put back to their saved data
      * (chests refilled and the like). The chunk is not sent again; players get the block entities on their own.
      */

@@ -75,6 +75,7 @@
     "WorkshopTeleportMixin",
     "StructureTemplateAccessor",
     "StructureTemplateManagerAccessor",
+    "LevelChunkSectionAccessor",
     "StructureTemplatePaletteInvoker",
     "EnchantmentProtectionMixin",
     "EntityNoVehicleMixin",

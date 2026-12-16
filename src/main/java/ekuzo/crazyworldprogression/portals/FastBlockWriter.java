@@ -275,7 +275,7 @@ final class FastBlockWriter {
         BlockState air = Blocks.AIR.defaultBlockState();
         sections++;
         if (!checkLight) {
-            section.getStates().count((state, amount) -> { if (!state.isAir()) changed += amount; });
+            changed += ((ekuzo.crazyworldprogression.mixin.LevelChunkSectionAccessor) section).cwp$nonEmptyBlockCount();
         } else for (int y = 0; y < 16; y++)
             for (int z = 0; z < 16; z++)
                 for (int x = 0; x < 16; x++) {

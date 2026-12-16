@@ -83,7 +83,17 @@ CWP is in beta (0.x). Expect changes before 1.0.
 
 ---
 
-## 2. Version 0.7.1 changelog
+## 2. Version 0.8.0 changelog
+
+```markdown
+- Instances build up to about 100 times faster: whole chunk sections and their light are copied from the saved pocket, and planning runs off the server thread, so even huge pockets build within seconds without lag spikes
+- Deleting and wiping instances clears whole sections at once instead of block by block
+- Saving a pocket in the workshop is much faster and also stores its sections and light (`generated/<namespace>/cwp_sections/`). Pockets saved with older versions still work; save them once in the workshop to get the full speed
+- New instances are placed so their sections line up with the workshop (moved by at most 15 blocks inside their own slot); scripts, raids and portals follow the instance as before
+- New option `performance.copy_pocket_light` (default `true`)
+```
+
+## Version 0.7.1 changelog
 
 ```markdown
 - Map (JourneyMap): roads and the route on the minimap are clipped at its edge; names of areas show on the fullscreen map only
@@ -179,9 +189,9 @@ First public beta.
 
 | Field | Value |
 |---|---|
-| File | `crazy-world-progression-0.7.1.jar` (not the `-sources` jar) |
-| Version number | `0.7.1` |
-| Version title | `0.7.1` |
+| File | `crazy-world-progression-0.8.0.jar` (not the `-sources` jar) |
+| Version number | `0.8.0` |
+| Version title | `0.8.0` |
 | Release channel | **Beta** |
 | Loaders | Fabric |
 | Game versions | 26.2 |

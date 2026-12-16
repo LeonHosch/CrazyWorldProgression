@@ -154,7 +154,8 @@ final class FastBlockWriter {
     }
 
     /**
-     * Writes a whole planned section in one step: the section is replaced by a copy of the planned one. Block entities of the old section go, those of the new one are created and get their saved data.
+     * Writes a whole planned section in one step: the section is replaced by a copy of the planned one. Block
+     * entities of the old section go, those of the new one are created and get their saved data.
      * Points of interest are updated block by block, only where a section holds some. Light: when the plan copies
      * light nothing is checked here (see {@link #queueLight}); otherwise blocks whose light behaves differently from
      * before are checked, like {@link #place}.

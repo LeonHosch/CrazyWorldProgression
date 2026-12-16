@@ -267,7 +267,8 @@ public final class PortalTemplateService {
                         writer.prefetch(firstChunkX + (int) (ahead % columnsX), firstChunkZ + (int) (ahead / columnsX));
                     first = false;
                 }
-                if (!writer.ready(chunkX, chunkZ)) break;
+                if (!writer.ready(chunkX, chunkZ)
+                        || !neighboursReady(writer, chunkX, chunkZ, (x, z) -> cleared.test(x, firstSectionY, z))) break;
                 index++;
                 LevelChunk chunk = writer.chunk(chunkX, chunkZ);
                 int sectionIndex = chunk.getSectionIndexFromSectionY(sectionY);
@@ -320,7 +321,8 @@ public final class PortalTemplateService {
                         writer.prefetch(ChunkPos.getX(columns[ahead]), ChunkPos.getZ(columns[ahead]));
                     first = false;
                 }
-                if (!writer.ready(ChunkPos.getX(packed), ChunkPos.getZ(packed))) break;
+                if (!writer.ready(ChunkPos.getX(packed), ChunkPos.getZ(packed)) || !neighboursReady(writer,
+                        ChunkPos.getX(packed), ChunkPos.getZ(packed), (x, z) -> set.contains(ChunkPos.pack(x, z)))) break;
                 index++;
                 LevelChunk chunk = writer.chunk(ChunkPos.getX(packed), ChunkPos.getZ(packed));
                 LevelChunkSection section = chunk.getSection(sectionIndex);
@@ -353,6 +355,23 @@ public final class PortalTemplateService {
     }
 
     /** Loads the ring of chunk columns around a rectangle in the background. */
+    /**
+     * True when the chunks around a column that are not being cleared themselves are loaded. Until then the column
+     * waits (they are asked for in the background): the light decision has to look at them, and an unloaded neighbour
+     * counts as holding blocks, which would make clearing check light block by block for nothing.
+     */
+    private static boolean neighboursReady(FastBlockWriter writer, int chunkX, int chunkZ,
+                                           java.util.function.BiPredicate<Integer, Integer> cleared) {
+        boolean ready = true;
+        for (int x = chunkX - 1; x <= chunkX + 1; x++)
+            for (int z = chunkZ - 1; z <= chunkZ + 1; z++) {
+                if (cleared.test(x, z) || writer.ready(x, z)) continue;
+                writer.prefetch(x, z);
+                ready = false;
+            }
+        return ready;
+    }
+
     private static void prefetchRing(FastBlockWriter writer, int firstChunkX, int firstChunkZ, int columnsX, int columnsZ) {
         for (int x = firstChunkX - 1; x <= firstChunkX + columnsX; x++) {
             writer.prefetch(x, firstChunkZ - 1);

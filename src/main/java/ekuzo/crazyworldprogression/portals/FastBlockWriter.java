@@ -154,8 +154,7 @@ final class FastBlockWriter {
     }
 
     /**
-     * Writes a whole planned section in one step: the section is replaced by a copy of the planned one (keeping its
-     * biomes). Block entities of the old section go, those of the new one are created and get their saved data.
+     * Writes a whole planned section in one step: the section is replaced by a copy of the planned one. Block entities of the old section go, those of the new one are created and get their saved data.
      * Points of interest are updated block by block, only where a section holds some. Light: when the plan copies
      * light nothing is checked here (see {@link #queueLight}); otherwise blocks whose light behaves differently from
      * before are checked, like {@link #place}.
@@ -166,7 +165,9 @@ final class FastBlockWriter {
         boolean oldEmpty = old.hasOnlyAir();
         int sectionY = chunk.getSectionYFromSectionIndex(sectionIndex);
         int baseX = chunk.getPos().getMinBlockX(), baseY = sectionY << 4, baseZ = chunk.getPos().getMinBlockZ();
-        LevelChunkSection fresh = new LevelChunkSection(planned.states().copy(), old.getBiomes());
+        // copy() copies blocks, biomes and the block counts worked out off-thread; the biomes are painted per chunk.
+        LevelChunkSection fresh = planned.section() != null ? planned.section().copy()
+                : new LevelChunkSection(planned.states().copy(), old.getBiomes());
         if (!oldEmpty && old.maybeHas(BlockState::hasBlockEntity)) {
             for (BlockPos pos : java.util.List.copyOf(chunk.getBlockEntitiesPos()))
                 if (SectionPos.blockToSectionCoord(pos.getY()) == sectionY) chunk.removeBlockEntity(pos);

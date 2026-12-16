@@ -11,7 +11,11 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.core.Holder;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.chunk.DataLayer;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.lighting.LightEngine;
 
@@ -41,11 +45,13 @@ final class SectionPlan {
     record Column(int chunkX, int chunkZ, Placed[] sections, LightSection[] light) { }
 
     /**
-     * One section to write. blockEntities are indices (see {@link PocketSnapshot#index}) of every block that has a
+     * One section to write. section is the finished chunk section (block counts already worked out, default biomes)
+     * when the plan was given biomes, so writing it is a plain copy; otherwise null and the states are used.
+     * blockEntities are indices (see {@link PocketSnapshot#index}) of every block that has a
      * block entity, with saved data where the pocket had some (null otherwise). lightChecks are the positions to
      * check when the section replaces one of only air and light is not copied; null when light is copied.
      */
-    record Placed(int sectionY, PalettedContainer<BlockState> states, short[] blockEntities,
+    record Placed(int sectionY, PalettedContainer<BlockState> states, LevelChunkSection section, short[] blockEntities,
                   CompoundTag[] blockEntityData, long[] lightChecks, boolean poi, long blocks) { }
 
     record LightSection(int sectionY, DataLayer sky, DataLayer block) { }
@@ -69,6 +75,12 @@ final class SectionPlan {
      */
     static SectionPlan prepare(PocketSnapshot snapshot, BlockPos origin, int minSectionY, int maxSectionY,
                                boolean copyLight) {
+        return prepare(snapshot, origin, minSectionY, maxSectionY, copyLight, null);
+    }
+
+    /** Like above; with biomes (the destination's default biome container) sections are finished off-thread too. */
+    static SectionPlan prepare(PocketSnapshot snapshot, BlockPos origin, int minSectionY, int maxSectionY,
+                               boolean copyLight, PalettedContainerRO<Holder<Biome>> biomes) {
         int dx = origin.getX() - snapshot.originX, dy = origin.getY() - snapshot.originY,
                 dz = origin.getZ() - snapshot.originZ;
         boolean aligned = (dx & 15) == 0 && (dy & 15) == 0 && (dz & 15) == 0;
@@ -83,7 +95,7 @@ final class SectionPlan {
             long key = entry.getLongKey();
             int sectionX = SectionPos.x(key), sectionY = SectionPos.y(key), sectionZ = SectionPos.z(key);
             if (sectionY < minSectionY || sectionY > maxSectionY) continue;
-            Placed placed = place(entry.getValue(), sectionX, sectionY, sectionZ, lightCopied);
+            Placed placed = place(entry.getValue(), sectionX, sectionY, sectionZ, lightCopied, biomes);
             if (placed.blocks() == 0 && placed.blockEntities().length == 0) continue;
             filled.add(key);
             total += placed.blocks();
@@ -162,7 +174,7 @@ final class SectionPlan {
 
     /** Works out block count, block entities, points of interest and light checks of one section. */
     private static Placed place(PocketSnapshot.Section section, int sectionX, int sectionY, int sectionZ,
-                                boolean lightCopied) {
+                                boolean lightCopied, PalettedContainerRO<Holder<Biome>> biomes) {
         PalettedContainer<BlockState> states = section.states();
         long[] blocks = new long[1];
         states.count((state, amount) -> { if (!state.isAir()) blocks[0] += amount; });
@@ -187,7 +199,9 @@ final class SectionPlan {
                             lightChecks.add(BlockPos.asLong(baseX + x, baseY + y, baseZ + z));
                     }
         }
-        return new Placed(sectionY, states, blockEntities.toShortArray(), blockEntityData.toArray(CompoundTag[]::new),
+        // Counting a section's blocks reads all 4096 of them; done here, writing only copies the counts.
+        LevelChunkSection finished = biomes == null ? null : new LevelChunkSection(states, biomes);
+        return new Placed(sectionY, states, finished, blockEntities.toShortArray(), blockEntityData.toArray(CompoundTag[]::new),
                 lightChecks == null ? null : lightChecks.toLongArray(), states.maybeHas(PoiTypes::hasPoi), blocks[0]);
     }
 

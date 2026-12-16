@@ -109,11 +109,13 @@ public final class PortalTemplateService {
         String key = destination.dimension().identifier().toString();
         int minSectionY = destination.getMinSectionY(), maxSectionY = destination.getMaxSectionY();
         boolean copyLight = ekuzo.crazyworldprogression.config.CwpConfig.get().copyPocketLight();
+        // Default biomes for the finished sections; each chunk is painted plains once it is complete anyway.
+        var biomes = destination.palettedContainerFactory().createForBiomes();
         // Reading the pocket and laying it out for this origin happen off the server thread; the build counts as
         // building from the start, also while that runs.
         java.util.concurrent.CompletableFuture<SectionPlan> plan = PocketSnapshots.load(server, id,
                         metadata.sizeX(), metadata.sizeY(), metadata.sizeZ())
-                .thenApplyAsync(snapshot -> SectionPlan.prepare(snapshot, origin, minSectionY, maxSectionY, copyLight));
+                .thenApplyAsync(snapshot -> SectionPlan.prepare(snapshot, origin, minSectionY, maxSectionY, copyLight, biomes));
         // Biomes are recoloured chunk by chunk as the build completes them, instead of all at the end.
         var plains = server.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
         var sampler = destination.getChunkSource().randomState().sampler();

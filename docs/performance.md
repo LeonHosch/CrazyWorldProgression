@@ -15,6 +15,16 @@ This page records why CWP schedules work as it does. Counts and cadences below d
 
 Sources: [initialization](../src/main/java/ekuzo/crazyworldprogression/CrazyWorldProgression.java), [portal maintenance](../src/main/java/ekuzo/crazyworldprogression/portals/PortalService.java), [portal networking](../src/main/java/ekuzo/crazyworldprogression/portals/PortalNetworking.java), [building preview](../src/main/java/ekuzo/crazyworldprogression/buildings/BuildingPreviewNetworking.java), [random events](../src/main/java/ekuzo/crazyworldprogression/events/RandomEventService.java), and [mob AI](../src/main/java/ekuzo/crazyworldprogression/mobforge/ai/MobAiRegistry.java).
 
+## Many players online
+
+Changes for 50-100 players at once. None of them changes how often something happens for a player; they only change when in the second it happens and how much work it takes.
+
+- **Per-player checks are spread over the ticks** ([PlayerCadence](../src/main/java/ekuzo/crazyworldprogression/cleanup/PlayerCadence.java)). Quicksort, pets, buff food, build mode and quest checks still run every 20 (buff food: 10) ticks for each player, but each player on a tick offset by their entity id instead of everyone on the same tick.
+- **Loaded mobs and NPCs come from an index** ([LoadedEntityIndex](../src/main/java/ekuzo/crazyworldprogression/cleanup/LoadedEntityIndex.java)) kept by the entity load and unload events. Mob abilities and `Npcs.loaded` no longer walk every entity of every world (items, orbs, projectiles included).
+- **Quicksort** reads the block entity lists of the few chunks around the player instead of looking up all 1,331 positions of its cube, in the same order as before.
+- **Instance start and end** no longer resend the restriction snapshot to every player when no restriction changed, and encode it once for everyone without player-specific states. The portal broadcast sends only the part that changed (usually the small hidden-dimension list, not the portal geometry).
+- **Placed-block marks** are kept unboxed (`LongOpenHashSet`) and saved as long arrays; older saves load unchanged.
+
 ## Block work time budget
 
 All block work (instance building, wipe rebuilds, script building pastes and removals, instance deletion and area clearing) runs inside one adjusting time budget per server tick, implemented in [TickBudget](../src/main/java/ekuzo/crazyworldprogression/cleanup/TickBudget.java):

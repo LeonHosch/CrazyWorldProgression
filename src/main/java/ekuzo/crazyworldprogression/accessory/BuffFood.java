@@ -81,8 +81,8 @@ public final class BuffFood {
     }
 
     private static void tick(MinecraftServer server) {
-        if (server.getTickCount() % CHECK_TICKS != 0) return;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (!ekuzo.crazyworldprogression.cleanup.PlayerCadence.due(server, player, CHECK_TICKS)) continue;
             if (!player.isAlive() || player.isSpectator()) continue;
             ItemStack stack = get(player);
             if (stack.isEmpty()) continue;

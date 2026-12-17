@@ -50,12 +50,35 @@ public final class Quicksort {
 
     static void initialize() {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
-            if (server.getTickCount() % 20 != 0) return;
             for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                if (!ekuzo.crazyworldprogression.cleanup.PlayerCadence.due(server, player, 20)) continue;
                 Settings settings = player.getAttachedOrCreate(SETTINGS);
                 if (settings.on() && !settings.categories().isEmpty() && !player.isSpectator()) run(player, settings);
             }
         });
+    }
+
+    /**
+     * The block entity positions in the cube of {@code reach} around {@code center}, in the order a block-by-block walk
+     * of that cube would find them. Reads the few loaded chunks' block entity lists instead of looking up all
+     * (2 reach + 1)^3 positions, which matters when many players have quicksort on.
+     */
+    static List<BlockPos> nearbyBlockEntities(ServerLevel level, BlockPos center, int reach) {
+        int minX = center.getX() - reach, maxX = center.getX() + reach;
+        int minY = center.getY() - reach, maxY = center.getY() + reach;
+        int minZ = center.getZ() - reach, maxZ = center.getZ() + reach;
+        List<BlockPos> found = new ArrayList<>();
+        for (int cx = minX >> 4; cx <= maxX >> 4; cx++)
+            for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
+                net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null) continue;
+                for (BlockPos pos : chunk.getBlockEntitiesPos())
+                    if (pos.getX() >= minX && pos.getX() <= maxX && pos.getY() >= minY && pos.getY() <= maxY
+                            && pos.getZ() >= minZ && pos.getZ() <= maxZ) found.add(pos.immutable());
+            }
+        found.sort(java.util.Comparator.comparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getY)
+                .thenComparingInt(BlockPos::getX));
+        return found;
     }
 
     /** One pass for one player. */
@@ -66,7 +89,7 @@ public final class Quicksort {
         int reach = (int) Math.ceil(RADIUS);
         Set<BlockPos> done = new HashSet<>();
         int moved = 0;
-        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-reach, -reach, -reach), center.offset(reach, reach, reach))) {
+        for (BlockPos pos : nearbyBlockEntities(level, center, reach)) {
             if (pos.distToCenterSqr(player.getX(), player.getY() + 1, player.getZ()) > RADIUS * RADIUS) continue;
             if (!(level.getBlockEntity(pos) instanceof ChestBlockEntity chest) || done.contains(pos)) continue;
             BlockPos immutable = pos.immutable();

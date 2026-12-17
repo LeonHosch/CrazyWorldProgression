@@ -55,6 +55,8 @@ public final class Npcs {
     private static final List<DeathListener> DEATH = new CopyOnWriteArrayList<>();
     private static final List<Consumer<NpcEntity>> ARRIVAL = new CopyOnWriteArrayList<>();
     private static final Map<UUID, Revive> REVIVES = new HashMap<>();
+    /** Loaded NPCs per world, kept by the entity events; null until {@link #initialize()}. */
+    private static ekuzo.crazyworldprogression.cleanup.LoadedEntityIndex<NpcEntity> index;
 
     static {
         FabricDefaultAttributeRegistry.register(TYPE, NpcEntity.createAttributes());
@@ -81,6 +83,7 @@ public final class Npcs {
     }
 
     public static void initialize() {
+        index = ekuzo.crazyworldprogression.cleanup.LoadedEntityIndex.track(NpcEntity.class);
         if (ekuzo.crazyworldprogression.config.CwpModule.MOBFORGE.enabled()) NpcNatives.register();
         ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> {
             if (!(entity instanceof NpcEntity npc) || npc.settings().vulnerability() != NpcSettings.Vulnerability.DOWNABLE
@@ -219,6 +222,10 @@ public final class Npcs {
 
     public static List<NpcEntity> loaded(ServerLevel level) {
         List<NpcEntity> npcs = new ArrayList<>();
+        if (index != null) {
+            for (NpcEntity npc : index.in(level)) if (npc.isAlive()) npcs.add(npc);
+            return npcs;
+        }
         for (Entity entity : level.getAllEntities()) if (entity instanceof NpcEntity npc && npc.isAlive()) npcs.add(npc);
         return npcs;
     }

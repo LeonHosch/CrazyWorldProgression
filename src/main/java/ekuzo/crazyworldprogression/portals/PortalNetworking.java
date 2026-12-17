@@ -24,6 +24,7 @@ public final class PortalNetworking {
     private static final Gson GSON = new Gson();
     private static final Type SNAPSHOT_LIST_TYPE = new TypeToken<List<PortalSnapshot>>() { }.getType();
     private static final Map<MinecraftServer, Integer> LAST_BROADCAST_HASH = new WeakHashMap<>();
+    private static final Map<MinecraftServer, Integer> LAST_VISIBILITY_HASH = new WeakHashMap<>();
 
     // Prevent construction of the static portal network bridge.
     private PortalNetworking() {
@@ -77,36 +78,48 @@ public final class PortalNetworking {
 
     private static void broadcast(MinecraftServer server, List<PortalSnapshot> snapshot,
                                   List<String> hiddenDimensions) {
+        send(server, snapshot, hiddenDimensions);
+    }
+
+    // Send the portal snapshot and/or the hidden-dimension list (null: unchanged, not sent) to every compatible client.
+    private static void send(MinecraftServer server, List<PortalSnapshot> snapshot, List<String> hiddenDimensions) {
         synchronized (LAST_BROADCAST_HASH) {
-            LAST_BROADCAST_HASH.put(server, java.util.Objects.hash(snapshot, hiddenDimensions));
+            if (snapshot != null) LAST_BROADCAST_HASH.put(server, snapshot.hashCode());
+            if (hiddenDimensions != null) LAST_VISIBILITY_HASH.put(server, hiddenDimensions.hashCode());
         }
-        PortalSnapshotPayload payload = new PortalSnapshotPayload(GSON.toJson(snapshot));
-        PortalVisibilityPayload visibility = new PortalVisibilityPayload(GSON.toJson(hiddenDimensions));
+        PortalSnapshotPayload payload = snapshot == null ? null : new PortalSnapshotPayload(GSON.toJson(snapshot));
+        PortalVisibilityPayload visibility = hiddenDimensions == null ? null
+                : new PortalVisibilityPayload(GSON.toJson(hiddenDimensions));
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (ServerPlayNetworking.canSend(player, PortalSnapshotPayload.TYPE)) {
+            if (payload != null && ServerPlayNetworking.canSend(player, PortalSnapshotPayload.TYPE)) {
                 ekuzo.crazyworldprogression.CwpPayloads.send(player, payload);
             }
-            if (ServerPlayNetworking.canSend(player, PortalVisibilityPayload.TYPE)) {
+            if (visibility != null && ServerPlayNetworking.canSend(player, PortalVisibilityPayload.TYPE)) {
                 ekuzo.crazyworldprogression.CwpPayloads.send(player, visibility);
             }
         }
     }
 
-    // Broadcast only when a real-time schedule boundary changes an open portal set.
+    // Broadcast only what changed: an instance starting or ending usually changes the small hidden-dimension list but
+    // not the portal geometry, so every player gets the small packet and not the whole portal snapshot again.
     public static void broadcastIfChanged(MinecraftServer server) {
         List<PortalSnapshot> snapshot = snapshot(server);
         List<String> hiddenDimensions = hiddenPlayerDimensions(server);
-        int hash = java.util.Objects.hash(snapshot, hiddenDimensions);
+        boolean snapshotChanged;
+        boolean visibilityChanged;
         synchronized (LAST_BROADCAST_HASH) {
-            if (LAST_BROADCAST_HASH.getOrDefault(server, Integer.MIN_VALUE) == hash) return;
+            snapshotChanged = LAST_BROADCAST_HASH.getOrDefault(server, Integer.MIN_VALUE) != snapshot.hashCode();
+            visibilityChanged = LAST_VISIBILITY_HASH.getOrDefault(server, Integer.MIN_VALUE) != hiddenDimensions.hashCode();
         }
-        broadcast(server, snapshot, hiddenDimensions);
+        if (!snapshotChanged && !visibilityChanged) return;
+        send(server, snapshotChanged ? snapshot : null, visibilityChanged ? hiddenDimensions : null);
     }
 
     // Forget one stopped server's cached synchronization state.
     public static void clear(MinecraftServer server) {
         synchronized (LAST_BROADCAST_HASH) {
             LAST_BROADCAST_HASH.remove(server);
+            LAST_VISIBILITY_HASH.remove(server);
         }
     }
 

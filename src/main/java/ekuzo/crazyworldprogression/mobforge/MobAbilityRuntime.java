@@ -1,6 +1,7 @@
 package ekuzo.crazyworldprogression.mobforge;
 
 import ekuzo.crazyworldprogression.api.mobforge.MobAbilities;
+import ekuzo.crazyworldprogression.cleanup.LoadedEntityIndex;
 import ekuzo.crazyworldprogression.mobforge.entity.MobForgeEntityData;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.resources.Identifier;
@@ -25,10 +26,13 @@ final class MobAbilityRuntime {
     static final int INTERVAL = 10;
     static final int GAP = 40;
     private static final Map<Entity, Long> LAST_CAST = new WeakHashMap<>();
+    /** Loaded mobs per world, so the check below doesn't walk every item, orb and projectile too. */
+    private static LoadedEntityIndex<Mob> mobs;
 
     private MobAbilityRuntime() { }
 
     static void initialize() {
+        mobs = LoadedEntityIndex.track(Mob.class);
         ServerTickEvents.END_SERVER_TICK.register(server -> server.getAllLevels().forEach(MobAbilityRuntime::tick));
     }
 
@@ -36,8 +40,8 @@ final class MobAbilityRuntime {
         long now = level.getGameTime();
         if (now % INTERVAL != 0) return;
         List<Mob> casters = new ArrayList<>();
-        for (Entity entity : level.getAllEntities())
-            if (entity instanceof Mob mob && mob.isAlive() && !mob.isNoAi() && mob.getTarget() != null) casters.add(mob);
+        for (Mob mob : mobs.in(level))
+            if (mob.getTarget() != null && mob.isAlive() && !mob.isNoAi()) casters.add(mob);
         for (Mob mob : casters) {
             LivingEntity target = mob.getTarget();
             if (target == null || !target.isAlive() || target.level() != level) continue;

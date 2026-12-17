@@ -64,6 +64,20 @@ final class BuildingData extends SavedData {
         }
     }
 
+    /** Moves the records of one world to another (a pocket's workshop world changes). */
+    void move(Identifier from, Identifier to) {
+        boolean changed = false;
+        for (Map<String, java.util.List<Placement>> records : java.util.List.of(placements, scriptEdits)) {
+            java.util.List<Placement> moved = records.remove(from.toString());
+            if (moved == null) continue;
+            var merged = new java.util.ArrayList<>(records.getOrDefault(to.toString(), java.util.List.of()));
+            merged.addAll(moved);
+            records.put(to.toString(), java.util.List.copyOf(merged));
+            changed = true;
+        }
+        if (changed) setDirty();
+    }
+
     void forget(Identifier dimension) {
         boolean changed = placements.remove(dimension.toString()) != null;
         changed |= scriptEdits.remove(dimension.toString()) != null;

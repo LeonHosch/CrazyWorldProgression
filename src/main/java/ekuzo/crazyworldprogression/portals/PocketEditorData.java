@@ -14,7 +14,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Persistent pocket-to-authoring-dimension assignments. Retired slots are never reassigned. */
+/**
+ * Which pocket has which workshop world open, plus each pocket's entry, capture origin and scripts (kept while its
+ * workshop is closed). A slot becomes free again once its workshop has been emptied.
+ */
 final class PocketEditorData extends SavedData {
     private static final Codec<PocketEditorData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.unboundedMap(Codec.STRING, Codec.INT).optionalFieldOf("pockets", Map.of())
@@ -143,6 +146,13 @@ final class PocketEditorData extends SavedData {
         var updated = new java.util.ArrayList<>(usedSlots);
         updated.remove(Integer.valueOf(slot));
         usedSlots = List.copyOf(updated);
+        setDirty();
+    }
+
+    /** The pocket's workshop is closed: it keeps its entry, origin and scripts, the slot is emptied and then freed. */
+    void unassign(Identifier id) {
+        if (pockets.remove(id.toString()) == null) return;
+        builtChunks.remove(id.toString());
         setDirty();
     }
 

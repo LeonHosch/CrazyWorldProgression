@@ -60,11 +60,20 @@ public final class PortalService {
     }
 
     // Register server lifecycle restoration and lightweight portal enforcement ticks.
+    /**
+     * The pocket whose workshop the player last went into. Workshops are given to other pockets once closed, so a
+     * player who logged out in one is only put back there if it still holds that pocket.
+     */
+    static final net.fabricmc.fabric.api.attachment.v1.AttachmentType<String> WORKSHOP_POCKET =
+            net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry.create(CrazyWorldProgression.id("workshop_pocket"),
+                    builder -> builder.persistent(com.mojang.serialization.Codec.STRING));
+
     public static void initialize() {
         RaidService.initialize();
         InstanceEntityLeases.initialize();
         InstanceBuilds.initialize();
         WorkshopWipes.initialize();
+        ServerLifecycleEvents.SERVER_STARTED.register(PocketEditorService::closeMissingWorkshops);
         InstanceSlotResets.initialize();
         PocketCaptures.initialize();
         net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register(
@@ -124,8 +133,7 @@ public final class PortalService {
             if ((PortalRegistry.instanceSlots().contains(current)
                     && ((!RaidService.isRaid(server, current) && !partyMember) || unauthorizedInstance))
                     || current.equals(CrazyWorldProgression.id("portal_workshop"))
-                    || (PocketEditorService.isEditorDimension(current)
-                    && !PocketEditorService.isAssignedDimension(server, current))) {
+                    || (PocketEditorService.isEditorDimension(current) && !inOwnWorkshop(server, player, current))) {
                 teleportBack(server, player);
                 if ((orphanInstance || unauthorizedInstance) && player.isSpectator())
                     player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
@@ -223,6 +231,31 @@ public final class PortalService {
         PortalData.PortalLocation previous = PortalData.get(server).locations(id).get(name);
         PortalData.get(server).putLocation(id, name, new PortalData.PortalLocation(dimension, block.immutable(),
                 previous == null ? "" : previous.plane()));
+        rebuildIndex(server);
+        PortalNetworking.broadcast(server);
+    }
+
+    /**
+     * Moves every portal copy (and portal definition) standing in {@code from} to the same place in {@code to}. A
+     * pocket's workshop world changes when its workshop is closed and opened again, and its portals move with it.
+     */
+    static void moveDimension(MinecraftServer server, Identifier from, Identifier to) {
+        PortalData data = PortalData.get(server);
+        boolean changed = false;
+        for (PortalDefinition portal : data.portals().values()) {
+            if (portal.dimension().equals(from)) {
+                data.putPortal(portal.movedTo(to, new Vec3(portal.centerX(), portal.centerY(), portal.centerZ())));
+                changed = true;
+            }
+            for (var entry : data.locations(portal.id()).entrySet()) {
+                PortalData.PortalLocation location = entry.getValue();
+                if (!location.dimension().equals(from)) continue;
+                data.putLocation(portal.id(), entry.getKey(),
+                        new PortalData.PortalLocation(to, location.block(), location.plane()));
+                changed = true;
+            }
+        }
+        if (!changed) return;
         rebuildIndex(server);
         PortalNetworking.broadcast(server);
     }
@@ -523,6 +556,13 @@ public final class PortalService {
             throw new IllegalStateException("Pocket editor teleport was rejected; try again");
         }
         player.resetFallDistance();
+        player.setAttached(WORKSHOP_POCKET, pocketId.toString());
+    }
+
+    /** True when the workshop the player is in still holds the pocket they went in for. */
+    private static boolean inOwnWorkshop(MinecraftServer server, ServerPlayer player, Identifier workshop) {
+        Identifier pocket = PocketEditorService.pocketForDimension(server, workshop);
+        return pocket != null && pocket.toString().equals(player.getAttached(WORKSHOP_POCKET));
     }
 
     private static final Map<MinecraftServer, Map<Identifier, Map<UUID, Identifier>>> WORKSHOP_WAITERS = new WeakHashMap<>();

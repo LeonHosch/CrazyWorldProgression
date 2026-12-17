@@ -60,19 +60,12 @@ public final class PortalService {
     }
 
     // Register server lifecycle restoration and lightweight portal enforcement ticks.
-    /**
-     * The pocket whose workshop the player last went into. Workshops are given to other pockets once closed, so a
-     * player who logged out in one is only put back there if it still holds that pocket.
-     */
-    static final net.fabricmc.fabric.api.attachment.v1.AttachmentType<String> WORKSHOP_POCKET =
-            net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry.create(CrazyWorldProgression.id("workshop_pocket"),
-                    builder -> builder.persistent(com.mojang.serialization.Codec.STRING));
-
     public static void initialize() {
         RaidService.initialize();
         InstanceEntityLeases.initialize();
         InstanceBuilds.initialize();
         WorkshopWipes.initialize();
+        WorkshopVisits.initialize();
         ServerLifecycleEvents.SERVER_STARTED.register(PocketEditorService::closeMissingWorkshops);
         InstanceSlotResets.initialize();
         PocketCaptures.initialize();
@@ -133,7 +126,7 @@ public final class PortalService {
             if ((PortalRegistry.instanceSlots().contains(current)
                     && ((!RaidService.isRaid(server, current) && !partyMember) || unauthorizedInstance))
                     || current.equals(CrazyWorldProgression.id("portal_workshop"))
-                    || (PocketEditorService.isEditorDimension(current) && !inOwnWorkshop(server, player, current))) {
+                    || (PocketEditorService.isEditorDimension(current) && !WorkshopVisits.inOwnWorkshop(server, player, current))) {
                 teleportBack(server, player);
                 if ((orphanInstance || unauthorizedInstance) && player.isSpectator())
                     player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
@@ -556,13 +549,7 @@ public final class PortalService {
             throw new IllegalStateException("Pocket editor teleport was rejected; try again");
         }
         player.resetFallDistance();
-        player.setAttached(WORKSHOP_POCKET, pocketId.toString());
-    }
-
-    /** True when the workshop the player is in still holds the pocket they went in for. */
-    private static boolean inOwnWorkshop(MinecraftServer server, ServerPlayer player, Identifier workshop) {
-        Identifier pocket = PocketEditorService.pocketForDimension(server, workshop);
-        return pocket != null && pocket.toString().equals(player.getAttached(WORKSHOP_POCKET));
+        WorkshopVisits.entered(player, pocketId);
     }
 
     private static final Map<MinecraftServer, Map<Identifier, Map<UUID, Identifier>>> WORKSHOP_WAITERS = new WeakHashMap<>();

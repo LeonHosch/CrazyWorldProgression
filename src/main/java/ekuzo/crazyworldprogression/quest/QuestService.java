@@ -90,10 +90,10 @@ public final class QuestService {
             OFFERS.remove(handler.player.getUUID());
         });
         ServerTickEvents.END_SERVER_TICK.register(server -> {
-            if (server.getTickCount() % 20 != 0) return;
-            long today = QuestDaily.today();
-            boolean newDay = lastDay != Long.MIN_VALUE && today != lastDay;
-            lastDay = today;
+            boolean second = server.getTickCount() % 20 == 0;
+            long today = second ? QuestDaily.today() : lastDay;
+            boolean newDay = second && lastDay != Long.MIN_VALUE && today != lastDay;
+            if (second) lastDay = today;
             for (ServerPlayer player : List.copyOf(server.getPlayerList().getPlayers())) {
                 if (newDay) {
                     expireDailies(player, today);
@@ -101,11 +101,13 @@ public final class QuestService {
                         player.sendSystemMessage(Component.literal("New daily quests are available.").withStyle(ChatFormatting.GOLD));
                     QuestNetworking.sync(player);
                 }
+                // Once a second per player as before, but each player on a tick of their own.
+                if (!ekuzo.crazyworldprogression.cleanup.PlayerCadence.due(server, player, 20)) continue;
                 reach(player);
                 placeStarts(player);
                 QuestItems.checkLost(player);
             }
-            QuestProps.tick(server);
+            if (second) QuestProps.tick(server);
         });
         Npcs.onDeath((npc, npcId, tag, level, position) -> npcDied(level.getServer(), npcId));
         Npcs.onArrival(QuestService::npcArrived);

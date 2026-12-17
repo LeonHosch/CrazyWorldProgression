@@ -23,7 +23,8 @@ public final class PetService {
 
     static void initialize() {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
-            if (server.getTickCount() % 20 == 0) for (ServerPlayer player : server.getPlayerList().getPlayers()) refresh(player);
+            for (ServerPlayer player : server.getPlayerList().getPlayers())
+                if (ekuzo.crazyworldprogression.cleanup.PlayerCadence.due(server, player, 20)) refresh(player);
         });
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> remove(handler.player.getUUID()));
     }

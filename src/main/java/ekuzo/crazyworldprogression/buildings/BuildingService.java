@@ -253,6 +253,11 @@ public final class BuildingService {
         for (long origin : inside) data.removePlacement(dimension, origin);
     }
 
+    /** Moves the building records of one world to another (a pocket's workshop world changes). */
+    public static void moveDimension(MinecraftServer server, Identifier from, Identifier to) {
+        BuildingData.get(server).move(from, to);
+    }
+
     /** Drops the building and script-edit records of a world whose blocks are gone (a reset instance slot). */
     public static void forgetDimension(MinecraftServer server, Identifier dimension) {
         BuildingData.get(server).forget(dimension);

@@ -37,8 +37,8 @@ public final class CwpConfig {
     private final Map<CwpModule, Boolean> modules = new EnumMap<>(CwpModule.class);
     /** Parts other mods need, with those mods' ids; they stay on whatever the file says. */
     private final Map<CwpModule, TreeSet<String>> requiredBy = new EnumMap<>(CwpModule.class);
-    private int instances = 8;
-    private int workshops = 32;
+    private int instances = 20;
+    private int workshops = 4;
     private double tickBufferMs = 10.0, minBudgetMs = 2.0, maxBudgetMs = 30.0, scriptMaxMs = 30.0, cleanupFloorMs = 1.0;
     private boolean replaceBuildings = false;
     private boolean copyPocketLight = true;
@@ -228,8 +228,9 @@ public final class CwpConfig {
                 worlds:
                   # Instance worlds: each running instance (a dungeon run, a raid) uses one, so this is how many can run at once.
                   instances: %d
-                  # Workshop worlds: each pocket being built has its own, so this is how many pockets can exist.
-                  # Lowering it below the pockets you have hides the pockets in the higher workshops until you raise it again.
+                  # Workshop worlds: how many pockets can be open for building at once. Any number of pockets can be saved;
+                  # opening one builds it into a free workshop from its saved blocks, and a workshop closes (saved, emptied,
+                  # free again) 5 minutes after the last person left it.
                   workshops: %d
 
                 # Time budget per server tick for block work (building and clearing instances, scripts), in milliseconds.

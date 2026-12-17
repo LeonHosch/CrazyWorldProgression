@@ -236,7 +236,9 @@ public final class PocketContent {
                     List<Placement> placements = new ArrayList<>();
                     if (locations != null) for (String name : locations.keySet()) {
                         JsonObject point = locations.getAsJsonObject(name);
-                        Identifier dimension = PocketEditorService.dimension(server, Identifier.parse(point.get("pocket").getAsString()));
+                        Identifier pocketId = Identifier.parse(point.get("pocket").getAsString());
+                        Identifier dimension = PocketEditorService.exists(server, pocketId)
+                                ? PocketEditorService.contentDimension(server, pocketId) : null;
                         if (dimension == null) {
                             notes.add("Portal " + definition.id() + ": its place " + name + " is in a pocket that is not here");
                             continue;

@@ -68,18 +68,18 @@ A required part stays on even if the file says `false`. CWP logs a warning when 
 
 ```yaml
 worlds:
-  instances: 8
-  workshops: 32
+  instances: 20
+  workshops: 4
 ```
 
 - **instances:** how many instances (dungeon runs, raids, public instances) can run at once. Each one needs its own world.
-- **workshops:** how many pockets can exist. Each pocket is built in its own workshop world.
+- **workshops:** how many pockets can be open for building at once. Any number of pockets can be saved. Opening a pocket builds it into a free workshop world from its saved blocks, like an instance; 5 minutes after the last person left, it is saved once more, its restrictions, portals and building records are put aside (under `crazy-world-progression:stored_pocket/<pocket>`), and the workshop is emptied and free for the next pocket. When all workshops are taken, opening another pocket says so.
 
 Both can be set from 0 to 256. Every world is a loaded world, so only create as many as you need. With `portals` off, CWP creates no worlds, not even the shared portal workshop.
 
 Minecraft can't add or remove worlds while a server is running, so CWP writes them as a data pack at startup. The pack goes in `.crazy-world-progression/worlds-pack` in the game folder and is always enabled. Lowering a count is safe:
 
-- Pockets assigned to a workshop above the new count are hidden until you raise it again. Their saved builds aren't touched.
+- Pockets open in a workshop above the new count are closed at startup with what they were last saved as (always the latest unless the server crashed). A pocket that was never saved stays hidden until you raise the count again.
 - The next load logs one `Failed to parse saved data for 'SavedDataType[minecraft:world_clocks]'` error for the removed instance worlds' clocks. It is harmless.
 
 ## Performance

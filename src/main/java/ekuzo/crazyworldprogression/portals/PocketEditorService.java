@@ -26,10 +26,23 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.stream.Stream;
 
-/** Allocates one persistent, isolated build dimension for every pocket. */
+/**
+ * Pockets and their workshops. Any number of pockets can be saved (their blocks are the structure file instances are
+ * built from); a workshop world is only taken while a pocket is being edited. Opening a pocket builds it into a free
+ * workshop from its saved file, like an instance. When nobody has been in it for {@link #RELEASE_AFTER_TICKS} it is
+ * saved, its restrictions, portals and building records move to {@link #storedDimension} and the workshop is emptied
+ * for the next pocket.
+ */
 public final class PocketEditorService {
     /** Workshop worlds, as many as config/crazy-world-progression.yml asks for (GeneratedWorlds makes them). */
     public static final int MAX_POCKETS = ekuzo.crazyworldprogression.config.CwpConfig.get().workshops();
+    /** How long a workshop stays open with nobody in it, so leaving and coming back soon needs no rebuild. */
+    static final long RELEASE_AFTER_TICKS = 5L * 60L * 20L;
+    private static final String STORED_PREFIX = "stored_pocket/";
+    /** Per server: since when each open workshop has been empty (server tick). */
+    private static final Map<MinecraftServer, Map<Identifier, Long>> EMPTY_SINCE = new WeakHashMap<>();
+    /** Per server: pockets saved once more before closing, so nothing unsaved from before a restart is lost. */
+    private static final Map<MinecraftServer, Set<Identifier>> CLOSING_SAVED = new WeakHashMap<>();
     private static final BlockPos ORIGIN = new BlockPos(0, 64, 0);
     private static final long SAVE_DELAY_TICKS = 200L;
     private static final long MAX_SAVE_DELAY_TICKS = 1_200L;
@@ -67,7 +80,28 @@ public final class PocketEditorService {
                 .anyMatch(slot -> slotDimension(slot).equals(dimension));
     }
 
+    /**
+     * The world id a closed pocket's restrictions, portals and building records are kept under. It is no real world;
+     * the records move to the workshop world when the pocket is opened, and back when it closes.
+     */
+    public static Identifier storedDimension(Identifier pocket) {
+        return CrazyWorldProgression.id(STORED_PREFIX + pocket.getNamespace() + "/" + pocket.getPath());
+    }
+
+    /** Where this pocket's restrictions, portals and building records are right now: its workshop, or stored. */
+    public static Identifier contentDimension(MinecraftServer server, Identifier pocket) {
+        Identifier open = dimension(server, pocket);
+        return open != null ? open : storedDimension(pocket);
+    }
+
     public static Identifier pocketForDimension(MinecraftServer server, Identifier dimension) {
+        if (dimension.getNamespace().equals(CrazyWorldProgression.MOD_ID) && dimension.getPath().startsWith(STORED_PREFIX)) {
+            String rest = dimension.getPath().substring(STORED_PREFIX.length());
+            int slash = rest.indexOf('/');
+            if (slash <= 0) return null;
+            Identifier pocket = Identifier.tryBuild(rest.substring(0, slash), rest.substring(slash + 1));
+            return pocket != null && exists(server, pocket) ? pocket : null;
+        }
         for (int slot = 1; slot <= MAX_POCKETS; slot++) {
             if (slotDimension(slot).equals(dimension)) return PocketEditorData.get(server).pocketForSlot(slot);
         }
@@ -84,14 +118,17 @@ public final class PocketEditorService {
         return allocate(server, id, false);
     }
 
-    /** Give a preexisting structure its own authoring dimension when opened for editing. */
+    /** Opens the pocket's workshop, building it from its saved blocks into a free workshop world if needed. */
     public static Identifier ensureEditor(MinecraftServer server, Identifier id) {
         Identifier assigned = dimension(server, id);
         if (assigned != null) return assigned;
         if (PortalTemplateService.template(server, id) == null) {
             throw new IllegalArgumentException("Unknown pocket: " + id);
         }
-        return allocate(server, id, true);
+        // Rebuilt where it was captured from, so its scripts', portals' and restrictions' coordinates stay right.
+        PocketEditorData data = PocketEditorData.get(server);
+        BlockPos origin = data.captureOrigin(id);
+        return origin != null ? allocate(server, id, true, origin, data.entry(id)) : allocate(server, id, true);
     }
 
     private static Identifier allocate(MinecraftServer server, Identifier id, boolean reconstruct) {
@@ -102,9 +139,12 @@ public final class PocketEditorService {
      * An imported pocket gets a workshop with its saved blocks rebuilt at the same place they were captured from,
      * so its scripts' and portals' workshop coordinates stay correct.
      */
-    static Identifier importEditor(MinecraftServer server, Identifier id, BlockPos origin, BlockPos entry) {
+    static void importEditor(MinecraftServer server, Identifier id, BlockPos origin, BlockPos entry) {
         if (dimension(server, id) != null) throw new IllegalArgumentException("Pocket already has a workshop: " + id);
-        return allocate(server, id, true, origin, entry);
+        // Stored closed: its workshop is built the first time someone opens it.
+        PocketEditorData data = PocketEditorData.get(server);
+        data.setCaptureOrigin(id, origin);
+        data.setEntry(id, entry);
     }
 
     private static Identifier allocate(MinecraftServer server, Identifier id, boolean reconstruct, BlockPos origin,
@@ -127,6 +167,8 @@ public final class PocketEditorService {
                 level.setBlock(ORIGIN.below(), Blocks.STONE.defaultBlockState(), 3);
             }
             data.assign(id, slot);
+            // The pocket's restrictions, portals and building records come along from where they were kept.
+            moveContent(server, storedDimension(id), dimension);
             data.noteBuiltChunk(id, ChunkPos.pack(origin));
             if (reconstruct) {
                 PortalTemplateService.TemplateInfo template = PortalTemplateService.template(server, id);
@@ -137,7 +179,8 @@ public final class PocketEditorService {
             markDirty(server, id);
             return dimension;
         }
-        throw new IllegalStateException("All " + MAX_POCKETS + " pocket editor dimensions have been allocated in this world");
+        throw new IllegalStateException("All " + MAX_POCKETS + " workshops are in use right now. A workshop closes "
+                + RELEASE_AFTER_TICKS / 1200L + " minutes after the last person left it; try again then.");
     }
 
     public static BlockPos entry(MinecraftServer server, Identifier id) {
@@ -234,13 +277,23 @@ public final class PocketEditorService {
         long now = server.getTickCount();
         java.util.Set<Identifier> occupied = OCCUPIED.computeIfAbsent(server, ignored -> new java.util.HashSet<>());
         if (now % 20L == 0L) {
+            Map<Identifier, Long> emptySince = EMPTY_SINCE.computeIfAbsent(server, ignored -> new java.util.HashMap<>());
             for (Identifier id : pockets(server)) {
                 Identifier editor = dimension(server, id);
                 ServerLevel level = editor == null ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, editor));
                 boolean inside = level != null && !level.players().isEmpty();
                 if (inside) occupied.add(id);
                 else if (occupied.remove(id)) saveNow(server, id);
+                if (editor == null || inside) {
+                    emptySince.remove(id);
+                    Set<Identifier> closing = CLOSING_SAVED.get(server);
+                    if (closing != null) closing.remove(id);
+                    continue;
+                }
+                long since = emptySince.computeIfAbsent(id, ignored -> now);
+                if (now - since >= RELEASE_AFTER_TICKS) closeWhenSaved(server, id);
             }
+            emptySince.keySet().removeIf(id -> dimension(server, id) == null);
         }
         Map<Identifier, AutoSave> pending = AUTO_SAVES.get(server);
         if (pending == null || pending.isEmpty()) return;
@@ -252,6 +305,74 @@ public final class PocketEditorService {
                     && now - state.firstTick() < MAX_SAVE_DELAY_TICKS) continue;
             saveNow(server, id);
             break;
+        }
+    }
+
+    /**
+     * Closes an empty workshop: first one more save (a restart may have left edits that were never saved), then, once
+     * that is done, {@link #release}. Called every second until it closes; does nothing while the workshop is being
+     * built or saved.
+     */
+    private static void closeWhenSaved(MinecraftServer server, Identifier id) {
+        if (preparing(server, id) || PocketCaptures.capturing(server, id)) return;
+        Set<Identifier> saved = CLOSING_SAVED.computeIfAbsent(server, ignored -> new java.util.HashSet<>());
+        if (saved.add(id)) {
+            markDirty(server, id);
+            saveNow(server, id);
+            return;
+        }
+        if (!saveSettled(server, id)) return;
+        // A pocket with no saved blocks (nothing built yet) keeps its workshop; it is not saved again and again.
+        if (release(server, id)) saved.remove(id);
+    }
+
+    /**
+     * Closes the pocket's workshop now: its restrictions, portals and building records move to
+     * {@link #storedDimension}, and the workshop world is emptied in the background and then free for another pocket.
+     * Only for a pocket with saved blocks and nobody inside; the caller saves first.
+     */
+    static boolean release(MinecraftServer server, Identifier id) {
+        PocketEditorData data = PocketEditorData.get(server);
+        Integer slot = data.pockets().get(id.toString());
+        if (slot == null || PortalTemplateService.template(server, id) == null) return false;
+        Identifier editor = slotDimension(slot);
+        ServerLevel level = server.getLevel(ResourceKey.create(Registries.DIMENSION, editor));
+        if (level != null && !level.players().isEmpty()) return false;
+        Set<Long> chunks = workshopChunks(server, id);
+        moveContent(server, editor, storedDimension(id));
+        data.unassign(id);
+        clearAutoSave(server, id);
+        Map<Identifier, Long> emptySince = EMPTY_SINCE.get(server);
+        if (emptySince != null) emptySince.remove(id);
+        if (level != null) WorkshopWipes.start(server, slot, level, chunks);
+        else data.freeSlot(slot);
+        CrazyWorldProgression.LOGGER.info("Closed the workshop of pocket {} (workshop {})", id, slot);
+        return true;
+    }
+
+    /** Moves a pocket's restrictions, portals and building records from one world id to another. */
+    private static void moveContent(MinecraftServer server, Identifier from, Identifier to) {
+        if (from.equals(to)) return;
+        ekuzo.crazyworldprogression.worldboundary.restriction.RestrictionService.moveDimension(server, from, to);
+        PortalService.moveDimension(server, from, to);
+        ekuzo.crazyworldprogression.buildings.BuildingService.moveDimension(server, from, to);
+    }
+
+    /**
+     * At startup: pockets whose workshop is above the configured number of workshops (the number was lowered) are
+     * closed without emptying, since their world doesn't exist; their saved blocks are what they were last saved as.
+     */
+    static void closeMissingWorkshops(MinecraftServer server) {
+        PocketEditorData data = PocketEditorData.get(server);
+        for (var entry : data.pockets().entrySet()) {
+            if (entry.getValue() <= MAX_POCKETS) continue;
+            Identifier id = Identifier.parse(entry.getKey());
+            if (PortalTemplateService.template(server, id) == null) continue;
+            moveContent(server, slotDimension(entry.getValue()), storedDimension(id));
+            data.unassign(id);
+            data.freeSlot(entry.getValue());
+            CrazyWorldProgression.LOGGER.info("Closed the workshop of pocket {}: workshop {} is above the configured count",
+                    id, entry.getValue());
         }
     }
 
@@ -339,6 +460,8 @@ public final class PocketEditorService {
 
     public static void clearAutoSaves(MinecraftServer server) {
         AUTO_SAVES.remove(server);
+        EMPTY_SINCE.remove(server);
+        CLOSING_SAVED.remove(server);
     }
 
     private record AutoSave(long firstTick, long lastTick, long nextAttemptTick, String error) { }
@@ -593,9 +716,10 @@ public final class PocketEditorService {
         if (PocketCaptures.capturing(server, id)) throw new IllegalStateException("This pocket is being saved; try again in a moment");
         if (preparing(server, id)) InstanceBuilds.cancel(server, dimension(server, id).toString());
         Identifier editor = dimension(server, id);
-        if (editor != null && PortalService.portals(server).stream()
+        Identifier content = contentDimension(server, id);
+        if (PortalService.portals(server).stream()
                 .anyMatch(portal -> PortalService.locations(server, portal.id()).values().stream()
-                        .anyMatch(location -> location.dimension().equals(editor)))) {
+                        .anyMatch(location -> location.dimension().equals(content)))) {
             throw new IllegalStateException("Remove portals placed inside this pocket before deleting it");
         }
         Set<Long> workshopChunks = workshopChunks(server, id);
@@ -605,6 +729,8 @@ public final class PocketEditorService {
         if (level != null) {
             for (var player : List.copyOf(level.players())) PortalService.leavePocketEditor(player);
         }
+        // What was set up in the workshop must not turn up in the next pocket that gets this workshop.
+        if (editor != null) moveContent(server, editor, storedDimension(id));
         PocketEditorData.get(server).remove(id);
         // Empty the workshop in the background; its slot is free for a new pocket once that is done.
         if (level != null && slot != null) WorkshopWipes.start(server, slot, level, workshopChunks);

@@ -232,6 +232,23 @@ public final class RestrictionService {
         rebuild(server, true);
     }
 
+    /**
+     * Moves every restriction standing in {@code from} to the same place in {@code to}. A pocket's workshop world
+     * changes when its workshop is closed and opened again, and its restrictions move with it.
+     */
+    public static void moveDimension(MinecraftServer server, Identifier from, Identifier to) {
+        RestrictionData data = RestrictionData.get(server);
+        boolean changed = false;
+        for (Restriction restriction : data.values().values()) {
+            if (!restriction.dimension().equals(from)) continue;
+            data.put(new Restriction(restriction.id(), to, restriction.shape(), restriction.centerX(),
+                    restriction.centerY(), restriction.centerZ(), restriction.sizeX(), restriction.sizeY(),
+                    restriction.sizeZ(), restriction.boundaryMode(), restriction.states()));
+            changed = true;
+        }
+        if (changed) rebuild(server, true);
+    }
+
     // Delete an restriction and immediately remove it from collision and client state.
     public static boolean remove(MinecraftServer server, Identifier id) {
         if (RestrictionData.get(server).remove(id) == null) return false;
@@ -636,7 +653,8 @@ public final class RestrictionService {
         List<ProjectionSpec> specs = new ArrayList<>();
         for (PortalService.ActiveInstance instance : PortalService.activeInstances(server)) {
             Identifier pocketId = instance.templateId();
-            Identifier editor = PocketEditorService.dimension(server, pocketId);
+            // The pocket's restrictions: in its workshop while that is open, otherwise where they are kept meanwhile.
+            Identifier editor = PocketEditorService.contentDimension(server, pocketId);
             if (editor == null) continue;
             BlockPos origin = PocketEditorService.captureOrigin(server, pocketId);
             if (origin == null) {

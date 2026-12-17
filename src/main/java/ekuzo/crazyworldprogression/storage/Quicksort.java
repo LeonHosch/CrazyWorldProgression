@@ -76,8 +76,8 @@ public final class Quicksort {
                     if (pos.getX() >= minX && pos.getX() <= maxX && pos.getY() >= minY && pos.getY() <= maxY
                             && pos.getZ() >= minZ && pos.getZ() <= maxZ) found.add(pos.immutable());
             }
-        found.sort(java.util.Comparator.comparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getY)
-                .thenComparingInt(BlockPos::getX));
+        found.sort(java.util.Comparator.<BlockPos>comparingInt(pos -> pos.getZ()).thenComparingInt(pos -> pos.getY())
+                .thenComparingInt(pos -> pos.getX()));
         return found;
     }
 

@@ -83,7 +83,22 @@ CWP is in beta (0.x). Expect changes before 1.0.
 
 ---
 
-## 2. Version 0.8.0 changelog
+## 2. Version 0.8.2 changelog
+
+```markdown
+- Admin panel: quest editor with tabs (General, Graph, Quest file, Scripts); the visual quest graph is built in, shows the quests needed before and after, and opens them with a click
+- Admin panel: NPC editor; quests, NPCs and loot pools are listed like Pockets, with categories and a + button
+- One ID system: everything built in the panel gets an ID made once from its first name (pockets, buildings, portals, kits, loot pools, tiers, boss encounters, quests, quest steps, NPCs, dialogs, mobs, scripts). Nobody types IDs any more, renaming changes only the name, and editors show the ID as read-only
+- Names instead of IDs everywhere in the panel: search boxes, dropdowns, the quest graph and the script editor show names (items and mobs too) and save IDs; typing an ID still finds the entry. Script files keep their IDs
+- Equipment set balancing in the admin panel: name and bonuses per set, saved in `config/cwp/equipment-sets/` over the mod's values and used at once
+- Boss encounters: the boss can be any monster or a MobForge mob (`mobforge:<id>`); mounts, pets and animals can no longer be bosses
+- The admin panel keeps its layout at every GUI scale; suggestion lists open downward
+- Menu shell for CWP's screens with tabs, saved waypoints, route planner terrain, UI text that no longer overflows
+- Fixed: pages with several rows of the same field (such as Roads) always reported unsaved changes and showed wrong values
+- Instances wait for neighbouring chunks before clearing their edge columns
+```
+
+## Version 0.8.0 changelog
 
 ```markdown
 - Instances build up to about 100 times faster: whole chunk sections and their light are copied from the saved pocket, and planning runs off the server thread, so even huge pockets build within seconds without lag spikes
@@ -192,9 +207,9 @@ First public beta.
 
 | Field | Value |
 |---|---|
-| File | `crazy-world-progression-0.8.0.jar` (not the `-sources` jar) |
-| Version number | `0.8.0` |
-| Version title | `0.8.0` |
+| File | `crazy-world-progression-0.8.2.jar` (not the `-sources` jar) |
+| Version number | `0.8.2` |
+| Version title | `0.8.2` |
 | Release channel | **Beta** |
 | Loaders | Fabric |
 | Game versions | 26.2 |

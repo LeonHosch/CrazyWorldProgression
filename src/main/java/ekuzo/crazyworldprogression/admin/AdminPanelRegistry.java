@@ -98,16 +98,44 @@ public final class AdminPanelRegistry {
      * columns across the content area and {@link #EDITOR_ROWS} rows of {@link #EDITOR_ROW_UNIT} design units
      * (the whole grid fits the panel without scrolling). The label may carry a count, such as "Locations (3)".
      */
-    public record EditorTab(String id, String label, List<EditorCard> cards) {
+    public record EditorTab(String id, String label, List<EditorCard> cards, String view) {
         public EditorTab {
             if (id == null || id.isBlank() || label == null) throw new IllegalArgumentException("Invalid editor tab");
             cards = cards == null ? List.of() : List.copyOf(cards);
+            if (view == null) view = VIEW_CARDS;
+        }
+
+        // Tabs of cards on the editor grid.
+        public EditorTab(String id, String label, List<EditorCard> cards) {
+            this(id, label, cards, VIEW_CARDS);
         }
 
         public static EditorTab of(String id, String label, EditorCard... cards) {
             return new EditorTab(id, label, List.of(cards));
         }
+
+        /**
+         * A tab that is one code editor filling the tab: the source field (script_source, or an id ending in
+         * yaml_source) of the page's entries in {@code section}. The section's other actions show under the editor;
+         * its Save action becomes the panel's Save while the tab is open.
+         */
+        public static EditorTab code(String id, String label, String section) {
+            return new EditorTab(id, label, List.of(EditorCard.at(section, 0, 0, EDITOR_COLUMNS, EDITOR_ROWS)), VIEW_CODE);
+        }
+
+        /**
+         * A tab that is a visual node graph filling the tab (quests): the field {@link #GRAPH_FIELD} of the entries
+         * in {@code section} holds the JSON the graph edits; its suggestions carry lists as "list\tvalue".
+         */
+        public static EditorTab graph(String id, String label, String section) {
+            return new EditorTab(id, label, List.of(EditorCard.at(section, 0, 0, EDITOR_COLUMNS, EDITOR_ROWS)), VIEW_GRAPH);
+        }
     }
+
+    /** How an editor tab shows its content: cards on the grid, one code editor, or a node graph. */
+    public static final String VIEW_CARDS = "cards", VIEW_CODE = "code", VIEW_GRAPH = "graph";
+    /** The field a graph tab edits. */
+    public static final String GRAPH_FIELD = "graph_json";
 
     public static final int EDITOR_COLUMNS = 6;
     public static final int EDITOR_ROWS = 20;

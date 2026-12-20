@@ -78,7 +78,6 @@ public class CrazyWorldProgressionClient implements ClientModInitializer {
 			QuestHud.initialize();
 			FishingJournalScreen.initializeQuests();
 			DialogScreen.initialize();
-			QuestGraphScreen.initialize();
 		}
 	}
 }

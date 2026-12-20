@@ -1,22 +1,13 @@
 package ekuzo.crazyworldprogression.client;
 
 import com.google.gson.Gson;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import ekuzo.crazyworldprogression.CrazyWorldProgression;
-import ekuzo.crazyworldprogression.admin.AdminPanelNetworking;
-import ekuzo.crazyworldprogression.quest.QuestEditorNetworking;
 import ekuzo.crazyworldprogression.quest.QuestFiles;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -33,32 +24,59 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * The visual quest editor (opened from the quest's Graph tab in the admin panel): a blueprint-like canvas where the
- * quest's start, every step and every ending is a node. A wire from a node's right pin to another node sets what comes
- * next (a step's {@code next}, or its ending and outcome); a dashed red line shows {@code reset_to}. Clicking a node
- * opens its fields on the right. Save sends the quest's fields back to the server, which checks and writes the file;
- * node positions are kept in the file under {@code editor}.
+ * The visual quest editor inside the admin panel's Graph tab: a blueprint-like canvas where the quest's start, every
+ * step and every ending is a node. A wire from a node's right pin to another node sets what comes next (a step's
+ * {@code next}, or its ending and outcome); a dashed red line shows {@code reset_to}. Clicking a node opens its fields
+ * on the right. Quests this one needs stand left of Start, quests that follow it right of the endings; clicking one
+ * opens that quest's graph. Every change writes the quest's fields as JSON into the page's graph field, so the panel's
+ * Save, Discard and unsaved-changes checks work as for any other field. Node positions are kept under {@code editor}.
+ * All coordinates are the panel's design units, so the graph does not depend on Minecraft's GUI scale.
  */
-final class QuestGraphScreen extends Screen {
+final class QuestGraphEditor {
+    /** What the panel does for the graph. */
+    interface Host {
+        <T extends AbstractWidget> T add(T widget);
+
+        /** Rebuilds the panel's widgets (the side panel shows the selected node). */
+        void rebuild();
+
+        /** The graph changed: its new JSON for the page's graph field. */
+        void changed(String json);
+
+        /** Opens another quest's graph (asks about unsaved changes first). */
+        void openQuest(String questId);
+
+        boolean typing();
+
+        void unfocus();
+
+        Font font();
+    }
+
+    /** A quest linked to this one: needed before it (before) or following it (after). */
+    record Link(String questId, String title, String why) { }
+
     private static final Gson GSON = new Gson();
     private static final List<String> TYPES = List.of("talk", "kill", "reach", "deliver", "harvest", "defend", "escort",
             "dungeon_phase", "script");
     private static final List<String> QUALITIES = List.of("", "miserable", "normal", "fine", "superior", "perfect");
     private static final List<String> START_KINDS = List.of("none", "npc", "location", "dungeon");
     private static final String START_KEY = "@start", END_KEY = "@end", OUTCOME_PREFIX = "@end:";
-    private static final int TOP_BAR = 26, STATUS_BAR = 14, SIDE_WIDTH = 230;
+    private static final int TOOL_BAR = 22, STATUS_BAR = 13, SIDE_WIDTH = 210;
     private static final int NODE_WIDTH = 176, HEADER = 16, LINE = 10, PIN = 5;
     private static final int GRID = 32;
-    private static final double MIN_ZOOM = 0.35, MAX_ZOOM = 2.0;
+    private static final double MIN_ZOOM = 0.3, MAX_ZOOM = 2.0;
     private static final int COLUMN_GAP = 240, ROW_GAP = 130;
+    private static final int LINK_COLOR = 0xFFB79CFF;
 
-    private enum Kind { START, STEP, END }
+    private enum Kind { START, STEP, END, BEFORE, AFTER }
 
-    /** One node: the start, a step (its YAML map) or an ending (the plain end, or an outcome with its map). */
+    /** One node: the start, a step (its YAML map), an ending (plain or an outcome) or a linked quest. */
     private static final class Node {
         final Kind kind;
         final Map<String, Object> data;
         String outcome;
+        Link link;
         double x, y;
         Node target;
 
@@ -69,9 +87,11 @@ final class QuestGraphScreen extends Screen {
 
         boolean plainEnd() { return kind == Kind.END && outcome == null; }
 
-        boolean hasOutput() { return kind != Kind.END; }
+        boolean linked() { return kind == Kind.BEFORE || kind == Kind.AFTER; }
 
-        boolean hasInput() { return kind != Kind.START; }
+        boolean hasOutput() { return kind == Kind.START || kind == Kind.STEP; }
+
+        boolean hasInput() { return kind == Kind.STEP || kind == Kind.END; }
 
         String id() { return kind == Kind.STEP ? text(data, "id") : ""; }
 
@@ -85,22 +105,28 @@ final class QuestGraphScreen extends Screen {
                 case START -> START_KEY;
                 case END -> outcome == null ? END_KEY : OUTCOME_PREFIX + outcome;
                 case STEP -> id();
+                default -> "";
             };
         }
     }
 
     private record MenuItem(String label, Runnable action) { }
 
+    private final Host host;
     private final String questId;
-    private final Map<String, Object> quest;
-    private final Map<String, List<String>> lists = new LinkedHashMap<>();
+    private final Map<String, List<String>> lists;
+    private final List<Link> before, after;
+    private Map<String, Object> quest;
     private final List<Node> nodes = new ArrayList<>();
+    /** The JSON last loaded or written; the panel's field holding anything else means it was reset or reloaded. */
+    private String json;
     private Node selected;
-    private double camX = -40, camY = -40, zoom = 1.0;
-    private boolean dirty, closeWarned;
+    private double camX = -40, camY = -60, zoom = 1.0;
+    private boolean framed;
     private String status = "";
     private boolean statusError;
     private long statusAt;
+    private int left, top, width, height;
 
     // Mouse gestures.
     private Node dragging, wireFrom;
@@ -108,45 +134,48 @@ final class QuestGraphScreen extends Screen {
     private double wireX, wireY;
     private List<MenuItem> menu = List.of();
     private int menuX, menuY;
-    private double menuWorldX, menuWorldY;
 
     // Side panel inputs and their suggestion lists.
     private final Map<EditBox, List<String>> suggestions = new LinkedHashMap<>();
+    private final List<Label> labels = new ArrayList<>();
     private String rewardProblem;
     private int sideTextY;
 
-    private QuestGraphScreen(String questId, JsonObject root) {
-        super(Component.literal("Quest graph"));
+    QuestGraphEditor(Host host, String questId, String json, Map<String, List<String>> lists, List<Link> before,
+                     List<Link> after) {
+        this.host = host;
         this.questId = questId;
-        Object parsed = QuestFiles.fromJson(root.get("quest"));
-        this.quest = parsed instanceof Map<?, ?> ? map(parsed) : new LinkedHashMap<>();
-        JsonObject listJson = root.has("lists") && root.get("lists").isJsonObject() ? root.getAsJsonObject("lists") : new JsonObject();
-        for (Map.Entry<String, JsonElement> entry : listJson.entrySet()) {
-            List<String> values = new ArrayList<>();
-            if (entry.getValue().isJsonArray()) entry.getValue().getAsJsonArray().forEach(item -> values.add(item.getAsString()));
-            lists.put(entry.getKey(), values);
-        }
-        load();
+        this.lists = lists;
+        this.before = List.copyOf(before);
+        this.after = List.copyOf(after);
+        load(json);
     }
 
-    static void initialize() {
-        ClientPlayNetworking.registerGlobalReceiver(QuestEditorNetworking.OpenPayload.TYPE, (payload, context) -> {
-            JsonElement root = JsonParser.parseString(payload.json());
-            if (!root.isJsonObject()) return;
-            context.client().gui.setScreen(new QuestGraphScreen(payload.questId(), root.getAsJsonObject()));
-        });
-        ClientPlayNetworking.registerGlobalReceiver(QuestEditorNetworking.ResultPayload.TYPE, (payload, context) -> {
-            if (context.client().gui.screen() instanceof QuestGraphScreen screen) screen.saved(payload.message(), payload.error());
-            else context.client().gui.hud.setOverlayMessage(Component.literal(payload.message()), false);
-        });
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
-            if (client.gui.screen() instanceof QuestGraphScreen) client.execute(() -> client.gui.setScreen(null));
-        });
+    String questId() { return questId; }
+
+    String json() { return json; }
+
+    /** Loads the quest again from JSON (after a save, Discard, or a reload); the camera stays where it is. */
+    void load(String json) {
+        this.json = json;
+        Object parsed;
+        try {
+            parsed = QuestFiles.fromJson(JsonParser.parseString(json == null || json.isBlank() ? "{}" : json));
+        } catch (RuntimeException exception) {
+            parsed = null;
+        }
+        quest = parsed instanceof Map<?, ?> ? map(parsed) : new LinkedHashMap<>();
+        nodes.clear();
+        selected = null;
+        dragging = null;
+        wireFrom = null;
+        menu = List.of();
+        buildNodes();
     }
 
     // ---- model: YAML fields <-> nodes ----
 
-    private void load() {
+    private void buildNodes() {
         Map<String, Object> layout = map(map(quest.get(QuestFiles.EDITOR_KEY)).get("nodes"));
         Node start = new Node(Kind.START, null);
         nodes.add(start);
@@ -186,6 +215,37 @@ final class QuestGraphScreen extends Screen {
             } else placed = false;
         }
         if (!placed) autoLayout();
+        for (Link link : before) {
+            Node node = new Node(Kind.BEFORE, null);
+            node.link = link;
+            nodes.add(node);
+        }
+        for (Link link : after) {
+            Node node = new Node(Kind.AFTER, null);
+            node.link = link;
+            nodes.add(node);
+        }
+        placeLinks();
+    }
+
+    /** Needed quests in a column left of Start, following quests in a column right of the rightmost ending. */
+    private void placeLinks() {
+        Node start = start();
+        double right = -Double.MAX_VALUE, endTop = Double.MAX_VALUE;
+        for (Node node : nodes) {
+            if (node.kind == Kind.END) endTop = Math.min(endTop, node.y);
+            if (!node.linked()) right = Math.max(right, node.x);
+        }
+        int beforeRow = 0, afterRow = 0;
+        for (Node node : nodes) {
+            if (node.kind == Kind.BEFORE) {
+                node.x = start.x - COLUMN_GAP;
+                node.y = start.y + beforeRow++ * (ROW_GAP / 1.6);
+            } else if (node.kind == Kind.AFTER) {
+                node.x = right + COLUMN_GAP;
+                node.y = (endTop == Double.MAX_VALUE ? 0 : endTop) + afterRow++ * (ROW_GAP / 1.6);
+            }
+        }
     }
 
     /** Columns by distance from the start along the wires; unreached steps go in a row below. */
@@ -311,6 +371,23 @@ final class QuestGraphScreen extends Screen {
         return null;
     }
 
+    /** The first problem that would stop the quest from saving (the node gets selected), or null. */
+    String problemBeforeSave() {
+        for (Node node : nodes) {
+            String problem = problem(node);
+            if (problem != null) {
+                select(node);
+                setStatus(nodeTitle(node) + ": " + problem, true);
+                return nodeTitle(node) + ": " + problem;
+            }
+        }
+        if (nodes.stream().noneMatch(node -> node.kind == Kind.STEP)) {
+            setStatus("A quest needs at least one step", true);
+            return "A quest needs at least one step";
+        }
+        return null;
+    }
+
     private Node stepById(String id) {
         for (Node node : nodes) if (node.kind == Kind.STEP && node.id().equals(id)) return node;
         return null;
@@ -323,41 +400,60 @@ final class QuestGraphScreen extends Screen {
     }
 
     private void changed() {
-        dirty = true;
-        closeWarned = false;
+        json = GSON.toJson(QuestFiles.toJson(fields()));
+        host.changed(json);
     }
 
-    // ---- screen ----
+    // ---- layout and widgets ----
 
-    @Override
-    protected void init() {
+    /** Places the graph in the tab's area and adds the toolbar and side panel widgets. */
+    void init(int left, int top, int width, int height) {
+        this.left = left;
+        this.top = top;
+        this.width = width;
+        this.height = height;
         suggestions.clear();
         labels.clear();
-        int right = width - 6;
-        addRenderableWidget(AdminStyle.button("Save", AdminStyle.Kind.PRIMARY, ignored -> save(), right - 60, 4, 60, 18));
-        addRenderableWidget(AdminStyle.button("Back to panel", AdminStyle.Kind.SECONDARY, ignored -> backToPanel(),
-                right - 160, 4, 96, 18));
-        addRenderableWidget(AdminStyle.button("Auto layout", AdminStyle.Kind.SECONDARY, ignored -> {
-            autoLayout();
-            changed();
-        }, right - 244, 4, 80, 18));
-        addRenderableWidget(AdminStyle.button("+ Step", AdminStyle.Kind.SECONDARY, ignored -> {
+        if (!framed) {
+            framed = true;
+            frameAll();
+        }
+        int x = left + 6;
+        x += toolButton("+ Step", x, () -> {
             double cx = camX + (canvasRight() - canvasLeft()) / 2.0 / zoom, cy = camY + (canvasBottom() - canvasTop()) / 2.0 / zoom;
-            openAddMenu(canvasLeft() + 40, TOP_BAR + 4, cx, cy);
-        }, right - 300, 4, 52, 18));
+            openAddMenu(x0Menu(), canvasTop() + 2, cx, cy);
+        });
+        x += toolButton("Auto layout", x, () -> {
+            autoLayout();
+            placeLinks();
+            changed();
+        });
+        toolButton("Fit (F)", x, this::frameAll);
         if (selected != null) buildSidePanel();
     }
 
-    private int canvasLeft() { return 0; }
+    private int x0Menu() { return left + 6; }
 
-    private int canvasTop() { return TOP_BAR; }
+    private int toolButton(String label, int x, Runnable action) {
+        int w = host.font().width(label) + 14;
+        host.add(AdminStyle.button(label, AdminStyle.Kind.SECONDARY, ignored -> action.run(), x, top + 3, w, 16));
+        return w + 4;
+    }
 
-    private int canvasRight() { return selected == null ? width : width - SIDE_WIDTH; }
+    private int canvasLeft() { return left; }
 
-    private int canvasBottom() { return height - STATUS_BAR; }
+    private int canvasTop() { return top + TOOL_BAR; }
 
-    private boolean inCanvas(double x, double y) {
+    private int canvasRight() { return selected == null ? left + width : left + width - SIDE_WIDTH; }
+
+    private int canvasBottom() { return top + height - STATUS_BAR; }
+
+    boolean inCanvas(double x, double y) {
         return x >= canvasLeft() && x < canvasRight() && y >= canvasTop() && y < canvasBottom();
+    }
+
+    boolean inArea(double x, double y) {
+        return x >= left && x < left + width && y >= top && y < top + height;
     }
 
     private double worldX(double screenX) { return camX + (screenX - canvasLeft()) / zoom; }
@@ -366,21 +462,22 @@ final class QuestGraphScreen extends Screen {
 
     private void select(Node node) {
         if (selected == node) return;
-        selected = node;
+        selected = node != null && node.linked() ? null : node;
         rewardProblem = null;
-        rebuildWidgets();
+        host.rebuild();
     }
 
     // ---- side panel ----
 
     private void buildSidePanel() {
-        int x = width - SIDE_WIDTH + 8, w = SIDE_WIDTH - 16;
-        int y = TOP_BAR + 22;
+        int x = left + width - SIDE_WIDTH + 8, w = SIDE_WIDTH - 16;
+        int y = canvasTop() + 18;
         Node node = selected;
         switch (node.kind) {
             case START -> y = buildStartPanel(x, y, w);
             case END -> y = buildEndPanel(node, x, y, w);
             case STEP -> y = buildStepPanel(node, x, y, w);
+            default -> { }
         }
         sideTextY = y;
     }
@@ -396,7 +493,7 @@ final class QuestGraphScreen extends Screen {
         });
         y = textField(x, y, w, "Text (journal)", text(node.data, "text"), 300, List.of(), value -> set(node.data, "text", value));
         String type = node.type();
-        addRenderableWidget(AdminStyle.button("Type: " + type + "  ▸", AdminStyle.Kind.SELECT, ignored -> {
+        host.add(AdminStyle.button("Type: " + type + "  ▸", AdminStyle.Kind.SELECT, ignored -> {
             String next = TYPES.get((TYPES.indexOf(node.type()) + 1) % TYPES.size());
             changeType(node, next);
         }, x, y + 10, w, 16));
@@ -406,12 +503,12 @@ final class QuestGraphScreen extends Screen {
                 y = textField(x, y, w, "NPC", text(node.data, "npc"), 64, lists.getOrDefault("npcs", List.of()),
                         value -> set(node.data, "npc", value));
                 boolean action = text(node.data, "complete").equals("action");
-                addRenderableWidget(AdminStyle.button(action ? "Completes: by a dialog action" : "Completes: when the dialog opens",
+                host.add(AdminStyle.button(action ? "Completes: by a dialog action" : "Completes: when the dialog opens",
                         AdminStyle.Kind.SELECT, ignored -> {
                             if (action) node.data.remove("complete");
                             else node.data.put("complete", "action");
                             changed();
-                            rebuildWidgets();
+                            host.rebuild();
                         }, x, y + 10, w, 16));
                 y += 30;
             }
@@ -428,11 +525,11 @@ final class QuestGraphScreen extends Screen {
                 y = textField(x, y, w, "Item (or #tag)", text(node.data, "item"), 120, items(), value -> set(node.data, "item", value));
                 y = countField(node, x, y, w);
                 String quality = text(node.data, "min_quality");
-                addRenderableWidget(AdminStyle.button("Min quality: " + (quality.isEmpty() ? "any" : quality) + "  ▸",
+                host.add(AdminStyle.button("Min quality: " + (quality.isEmpty() ? "any" : quality) + "  ▸",
                         AdminStyle.Kind.SELECT, ignored -> {
                             String next = QUALITIES.get((Math.max(0, QUALITIES.indexOf(text(node.data, "min_quality"))) + 1) % QUALITIES.size());
                             set(node.data, "min_quality", next);
-                            rebuildWidgets();
+                            host.rebuild();
                         }, x, y + 10, w, 16));
                 y += 30;
             }
@@ -460,7 +557,7 @@ final class QuestGraphScreen extends Screen {
         }
         y = locationField(node.data, x, y, w);
         y = rewardsField(node.data, "rewards", "Step rewards", x, y, w);
-        addRenderableWidget(AdminStyle.button("Delete step", AdminStyle.Kind.DANGER, ignored -> delete(node), x, y + 6, w, 16));
+        host.add(AdminStyle.button("Delete step", AdminStyle.Kind.DANGER, ignored -> delete(node), x, y + 6, w, 16));
         return y + 28;
     }
 
@@ -469,7 +566,7 @@ final class QuestGraphScreen extends Screen {
         String kind = start.containsKey("npc") ? "npc" : start.containsKey("location") ? "location"
                 : start.containsKey("dungeon") || start.containsKey("pocket") ? "dungeon" : "none";
         y = textField(x, y, w, "Quest title", text(quest, "title"), 120, List.of(), value -> set(quest, "title", value));
-        addRenderableWidget(AdminStyle.button("Starts by: " + kind + "  ▸", AdminStyle.Kind.SELECT, ignored -> {
+        host.add(AdminStyle.button("Starts by: " + kind + "  ▸", AdminStyle.Kind.SELECT, ignored -> {
             String next = START_KINDS.get((START_KINDS.indexOf(kind) + 1) % START_KINDS.size());
             Map<String, Object> fresh = new LinkedHashMap<>();
             switch (next) {
@@ -481,7 +578,7 @@ final class QuestGraphScreen extends Screen {
             if (fresh.isEmpty()) quest.remove("start");
             else quest.put("start", fresh);
             changed();
-            rebuildWidgets();
+            host.rebuild();
         }, x, y + 10, w, 16));
         y += 30;
         switch (kind) {
@@ -492,13 +589,13 @@ final class QuestGraphScreen extends Screen {
                     changed();
                 });
                 boolean byDialog = Boolean.TRUE.equals(start.get("by_dialog"));
-                addRenderableWidget(AdminStyle.button(byDialog ? "Its dialog starts the quest itself" : "Its dialog offers the quest",
+                host.add(AdminStyle.button(byDialog ? "Its dialog starts the quest itself" : "Its dialog offers the quest",
                         AdminStyle.Kind.SELECT, ignored -> {
                             if (byDialog) start.remove("by_dialog");
                             else start.put("by_dialog", true);
                             quest.put("start", start);
                             changed();
-                            rebuildWidgets();
+                            host.rebuild();
                         }, x, y + 10, w, 16));
                 y += 30;
             }
@@ -512,11 +609,11 @@ final class QuestGraphScreen extends Screen {
                         changed();
                     }
                 });
-                addRenderableWidget(AdminStyle.button("Use my position", AdminStyle.Kind.SECONDARY, ignored -> {
+                host.add(AdminStyle.button("Use my position", AdminStyle.Kind.SECONDARY, ignored -> {
                     start.put("location", playerLocation());
                     quest.put("start", start);
                     changed();
-                    rebuildWidgets();
+                    host.rebuild();
                 }, x, y + 2, w, 16));
                 y += 22;
             }
@@ -540,13 +637,13 @@ final class QuestGraphScreen extends Screen {
         });
         y = textField(x, y, w, "Ending text", text(node.data, "text"), 300, List.of(), value -> set(node.data, "text", value));
         y = rewardsField(node.data, "rewards", "Rewards of this ending", x, y, w);
-        addRenderableWidget(AdminStyle.button("Delete ending", AdminStyle.Kind.DANGER, ignored -> delete(node), x, y + 6, w, 16));
+        host.add(AdminStyle.button("Delete ending", AdminStyle.Kind.DANGER, ignored -> delete(node), x, y + 6, w, 16));
         return y + 28;
     }
 
-    /** A labelled text field (label drawn in extractRenderState); returns the y below it. */
+    /** A labelled text field (label drawn in renderOverlay); returns the y below it. */
     private int textField(int x, int y, int w, String label, String value, int max, List<String> values, Consumer<String> onChange) {
-        AdminStyle.FlatEditBox box = new AdminStyle.FlatEditBox(font, x, y + 10, w, 16, Component.literal(label));
+        AdminStyle.FlatEditBox box = new AdminStyle.FlatEditBox(host.font(), x, y + 10, w, 16, Component.literal(label));
         box.setMaxLength(max);
         box.setValue(value);
         box.moveCursorToStart(false);
@@ -554,15 +651,13 @@ final class QuestGraphScreen extends Screen {
             onChange.accept(text);
             updateSuggestion(box);
         });
-        addRenderableWidget(box);
+        host.add(box);
         if (!values.isEmpty()) suggestions.put(box, values);
         labels.add(new Label(label, x, y));
         return y + 30;
     }
 
     private record Label(String text, int x, int y) { }
-
-    private final List<Label> labels = new ArrayList<>();
 
     private int countField(Node node, int x, int y, int w) {
         return textField(x, y, w, "Count", text(node.data, "count"), 6, List.of(), value -> setNumber(node.data, "count", value));
@@ -582,10 +677,10 @@ final class QuestGraphScreen extends Screen {
                 changed();
             }
         });
-        addRenderableWidget(AdminStyle.button("Use my position", AdminStyle.Kind.SECONDARY, ignored -> {
+        host.add(AdminStyle.button("Use my position", AdminStyle.Kind.SECONDARY, ignored -> {
             data.put("location", playerLocation());
             changed();
-            rebuildWidgets();
+            host.rebuild();
         }, x, y + 2, w, 16));
         return y + 22;
     }
@@ -610,18 +705,18 @@ final class QuestGraphScreen extends Screen {
         if (type.equals("talk") || type.equals("defend") || type.equals("escort") || type.equals("deliver"))
             node.data.putIfAbsent("npc", "");
         changed();
-        rebuildWidgets();
+        host.rebuild();
     }
 
     private void delete(Node node) {
-        if (node.kind == Kind.START || node.plainEnd()) return;
+        if (node.kind == Kind.START || node.plainEnd() || node.linked()) return;
         for (Node other : nodes) if (other.target == node) other.target = node.kind == Kind.STEP ? node.target : plainEnd();
         if (node.kind == Kind.STEP)
             for (Node other : nodes) if (other.kind == Kind.STEP && node.id().equals(text(other.data, "reset_to"))) other.data.remove("reset_to");
         nodes.remove(node);
         if (selected == node) selected = null;
         changed();
-        rebuildWidgets();
+        host.rebuild();
     }
 
     private Node addStep(String type, double x, double y) {
@@ -691,39 +786,14 @@ final class QuestGraphScreen extends Screen {
         for (String type : TYPES) items.add(new MenuItem("Add " + type.replace('_', ' ') + " step",
                 () -> select(addStep(type, worldX, worldY))));
         items.add(new MenuItem("Add ending (outcome)", () -> addOutcome(worldX, worldY)));
-        openMenu(items, screenX, screenY, worldX, worldY);
+        openMenu(items, screenX, screenY);
     }
 
-    private void openMenu(List<MenuItem> items, int screenX, int screenY, double worldX, double worldY) {
+    private void openMenu(List<MenuItem> items, int screenX, int screenY) {
         menu = items;
-        menuX = Math.min(screenX, width - 150);
-        menuY = Math.min(screenY, height - items.size() * 14 - 4);
-        menuWorldX = worldX;
-        menuWorldY = worldY;
-    }
-
-    // ---- saving and leaving ----
-
-    private void save() {
-        for (Node node : nodes) {
-            String problem = problem(node);
-            if (problem != null) {
-                select(node);
-                setStatus(nodeTitle(node) + ": " + problem, true);
-                return;
-            }
-        }
-        if (nodes.stream().noneMatch(node -> node.kind == Kind.STEP)) {
-            setStatus("A quest needs at least one step", true);
-            return;
-        }
-        setStatus("Saving…", false);
-        CwpClientPayloads.send(new QuestEditorNetworking.SavePayload(questId, GSON.toJson(QuestFiles.toJson(fields()))));
-    }
-
-    private void saved(String message, boolean error) {
-        if (!error) dirty = false;
-        setStatus(message, error);
+        menuX = Math.min(screenX, left + width - 150);
+        // Menus open downward from where they were asked for; only a menu that would leave the graph moves up.
+        menuY = Math.min(screenY, top + height - items.size() * 14 - 4);
     }
 
     private void setStatus(String message, boolean error) {
@@ -732,80 +802,65 @@ final class QuestGraphScreen extends Screen {
         statusAt = net.minecraft.util.Util.getMillis();
     }
 
-    private void backToPanel() {
-        if (dirty && !closeWarned) {
-            closeWarned = true;
-            setStatus("Unsaved changes: press again to leave without saving", true);
-            return;
-        }
-        minecraft.gui.setScreen(null);
-        CwpClientPayloads.send(new AdminPanelNetworking.RequestPanelPayload(CrazyWorldProgression.id("admin").toString(),
-                "quests/edit/" + questId));
+    // ---- input (panel coordinates) ----
+
+    boolean menuOpen() { return !menu.isEmpty(); }
+
+    /** Closes the context menu; true when one was open (Esc). */
+    boolean closeMenu() {
+        if (menu.isEmpty()) return false;
+        menu = List.of();
+        return true;
     }
 
-    @Override
-    public void onClose() {
-        if (!menu.isEmpty()) {
-            menu = List.of();
-            return;
-        }
-        if (dirty && !closeWarned) {
-            closeWarned = true;
-            setStatus("Unsaved changes: press Esc again to close without saving (Ctrl+S saves)", true);
-            return;
-        }
-        minecraft.gui.setScreen(null);
+    /** A click while the context menu is open: runs the item under the mouse and closes it. */
+    boolean clickMenu(double mx, double my) {
+        if (menu.isEmpty()) return false;
+        int index = menuIndex(mx, my);
+        List<MenuItem> items = menu;
+        menu = List.of();
+        if (index >= 0) items.get(index).action().run();
+        return true;
     }
 
-    @Override
-    public boolean isPauseScreen() { return false; }
-
-    // ---- input ----
-
-    private boolean typing() { return getFocused() instanceof EditBox; }
-
-    @Override
-    public boolean keyPressed(KeyEvent event) {
-        int key = event.key();
-        if (key == GLFW.GLFW_KEY_S && event.hasControlDownWithQuirk()) {
-            save();
-            return true;
-        }
-        if (key == GLFW.GLFW_KEY_TAB && getFocused() instanceof EditBox box && suggestions.containsKey(box)) {
-            String match = match(box);
-            if (match != null) {
-                box.setValue(match);
-                box.moveCursorToEnd(false);
-                return true;
+    boolean keyPressed(int key, boolean typing) {
+        if (key == GLFW.GLFW_KEY_ESCAPE && closeMenu()) return true;
+        if (typing) {
+            if (key == GLFW.GLFW_KEY_TAB) {
+                for (Map.Entry<EditBox, List<String>> entry : suggestions.entrySet()) {
+                    EditBox box = entry.getKey();
+                    if (!box.isFocused()) continue;
+                    String match = match(box);
+                    if (match == null) return false;
+                    box.setValue(match);
+                    box.moveCursorToEnd(false);
+                    return true;
+                }
             }
+            return false;
         }
-        if (!typing() && selected != null && key == GLFW.GLFW_KEY_DELETE) {
+        if (selected != null && key == GLFW.GLFW_KEY_DELETE) {
             delete(selected);
             return true;
         }
-        if (!typing() && key == GLFW.GLFW_KEY_F) {
+        if (key == GLFW.GLFW_KEY_F) {
             frameAll();
             return true;
         }
-        return super.keyPressed(event);
+        return false;
     }
 
-    @Override
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        double mx = event.x(), my = event.y();
-        if (!menu.isEmpty()) {
-            int index = menuIndex(mx, my);
-            List<MenuItem> items = menu;
-            menu = List.of();
-            if (index >= 0) items.get(index).action().run();
+    /** A click in the canvas (widgets had their turn first). */
+    boolean mouseClicked(double mx, double my, int button) {
+        if (!inCanvas(mx, my)) return false;
+        host.unfocus();
+        double wx = worldX(mx), wy = worldY(my);
+        Node node = nodeAt(wx, wy);
+        if (node != null && node.linked()) {
+            if (button == 0) host.openQuest(node.link.questId());
             return true;
         }
-        if (super.mouseClicked(event, doubleClick)) return true;
-        if (!inCanvas(mx, my)) return false;
-        setFocused(null);
-        double wx = worldX(mx), wy = worldY(my);
-        if (event.button() == 1) {
-            Node node = nodeAt(wx, wy);
+        if (button == 1) {
             if (node == null) openAddMenu((int) mx, (int) my, wx, wy);
             else {
                 select(node);
@@ -821,17 +876,18 @@ final class QuestGraphScreen extends Screen {
                     copy.data.clear();
                     copy.data.putAll(deepCopy(node.data));
                     copy.data.put("id", id);
+                    changed();
                     select(copy);
                 }));
-                if (!items.isEmpty()) openMenu(items, (int) mx, (int) my, wx, wy);
+                if (!items.isEmpty()) openMenu(items, (int) mx, (int) my);
             }
             return true;
         }
-        if (event.button() == 2) {
+        if (button == 2) {
             panning = true;
             return true;
         }
-        if (event.button() != 0) return false;
+        if (button != 0) return false;
         Node pin = outputPinAt(wx, wy);
         if (pin != null) {
             wireFrom = pin;
@@ -839,7 +895,6 @@ final class QuestGraphScreen extends Screen {
             wireY = wy;
             return true;
         }
-        Node node = nodeAt(wx, wy);
         if (node != null) {
             select(node);
             dragging = node;
@@ -850,17 +905,18 @@ final class QuestGraphScreen extends Screen {
         return true;
     }
 
-    @Override
-    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+    boolean dragging() { return wireFrom != null || dragging != null || panning; }
+
+    boolean mouseDragged(double mx, double my, double dragX, double dragY) {
         if (wireFrom != null) {
-            wireX = worldX(event.x());
-            wireY = worldY(event.y());
+            wireX = worldX(mx);
+            wireY = worldY(my);
             return true;
         }
         if (dragging != null) {
             dragging.x += dragX / zoom;
             dragging.y += dragY / zoom;
-            changed();
+            if (dragging.kind == Kind.START || dragging.kind == Kind.END) placeLinks();
             return true;
         }
         if (panning) {
@@ -868,13 +924,12 @@ final class QuestGraphScreen extends Screen {
             camY -= dragY / zoom;
             return true;
         }
-        return super.mouseDragged(event, dragX, dragY);
+        return false;
     }
 
-    @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
+    boolean mouseReleased(double mx, double my) {
         if (wireFrom != null) {
-            Node target = nodeAt(worldX(event.x()), worldY(event.y()));
+            Node target = nodeAt(worldX(mx), worldY(my));
             if (target == null || target.hasInput() && target != wireFrom) {
                 wireFrom.target = target;
                 changed();
@@ -886,25 +941,24 @@ final class QuestGraphScreen extends Screen {
             dragging.x = Math.round(dragging.x / 8.0) * 8.0;
             dragging.y = Math.round(dragging.y / 8.0) * 8.0;
             dragging = null;
+            placeLinks();
+            changed();
             return true;
         }
         if (panning) {
             panning = false;
             return true;
         }
-        return super.mouseReleased(event);
+        return false;
     }
 
-    @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-        if (inCanvas(mouseX, mouseY) && verticalAmount != 0) {
-            double beforeX = worldX(mouseX), beforeY = worldY(mouseY);
-            zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * (verticalAmount > 0 ? 1.1 : 1 / 1.1)));
-            camX = beforeX - (mouseX - canvasLeft()) / zoom;
-            camY = beforeY - (mouseY - canvasTop()) / zoom;
-            return true;
-        }
-        return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+    boolean mouseScrolled(double mouseX, double mouseY, double amount) {
+        if (!inCanvas(mouseX, mouseY) || amount == 0) return false;
+        double beforeX = worldX(mouseX), beforeY = worldY(mouseY);
+        zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * (amount > 0 ? 1.1 : 1 / 1.1)));
+        camX = beforeX - (mouseX - canvasLeft()) / zoom;
+        camY = beforeY - (mouseY - canvasTop()) / zoom;
+        return true;
     }
 
     /** Fits every node into the canvas (F). */
@@ -917,6 +971,7 @@ final class QuestGraphScreen extends Screen {
             maxY = Math.max(maxY, node.y + height(node));
         }
         double w = canvasRight() - canvasLeft() - 40, h = canvasBottom() - canvasTop() - 40;
+        if (w <= 0 || h <= 0) return;
         zoom = Math.max(MIN_ZOOM, Math.min(1.0, Math.min(w / Math.max(1, maxX - minX), h / Math.max(1, maxY - minY))));
         camX = minX - 20 / zoom;
         camY = minY - 20 / zoom;
@@ -967,42 +1022,47 @@ final class QuestGraphScreen extends Screen {
 
     // ---- drawing ----
 
-    @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        // The canvas fills the whole screen.
-    }
-
-    @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        graphics.fill(0, 0, width, height, 0xFF111318);
+    /** The canvas, nodes and side panel background; drawn before the panel's widgets. */
+    void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+        Font font = host.font();
+        graphics.fill(left, top, left + width, top + height, 0xFF111318);
+        graphics.fill(left, top, left + width, top + TOOL_BAR, AdminStyle.SIDEBAR);
+        graphics.fill(left, top + TOOL_BAR - 1, left + width, top + TOOL_BAR, AdminStyle.BORDER);
         drawGrid(graphics);
         graphics.enableScissor(canvasLeft(), canvasTop(), canvasRight(), canvasBottom());
         graphics.pose().pushMatrix();
         graphics.pose().translate((float) (canvasLeft() - camX * zoom), (float) (canvasTop() - camY * zoom));
         graphics.pose().scale((float) zoom, (float) zoom);
         drawWires(graphics);
-        for (Node node : nodes) drawNode(graphics, node);
+        for (Node node : nodes) drawNode(graphics, node, font);
         if (wireFrom != null) bezier(graphics, wireFrom.x + NODE_WIDTH, wireFrom.y + HEADER / 2.0, wireX, wireY, 0xFFFFD27C);
         graphics.pose().popMatrix();
         graphics.disableScissor();
-        // Top bar.
-        graphics.fill(0, 0, width, TOP_BAR, AdminStyle.SIDEBAR);
-        graphics.fill(0, TOP_BAR - 1, width, TOP_BAR, AdminStyle.BORDER);
-        String title = "Quest graph · " + text(quest, "title") + " (" + questId + ")" + (dirty ? "  ● unsaved" : "");
-        graphics.text(font, Component.literal(title), 8, 9, dirty ? AdminStyle.CHANGED : AdminStyle.HEADING, false);
-        // Side panel.
-        if (selected != null) drawSidePanel(graphics);
-        // Status bar.
-        graphics.fill(0, height - STATUS_BAR, width, height, AdminStyle.FOOTER);
+        if (selected != null) drawSidePanel(graphics, font);
+        graphics.fill(left, top + height - STATUS_BAR, left + width, top + height, AdminStyle.FOOTER);
         boolean fresh = !status.isEmpty() && (statusError || net.minecraft.util.Util.getMillis() - statusAt < 8000);
         String bottom = fresh ? status
                 : "Right-click: add node · drag a right pin onto a node: connect · drag empty space: move · scroll: zoom · "
-                + "F: fit · Del: delete · Ctrl+S: save";
-        graphics.text(font, Component.literal(trim(bottom, width - 12)), 6, height - STATUS_BAR + 3,
+                + "click a purple quest: open it · F: fit · Del: delete";
+        graphics.text(font, Component.literal(trim(font, bottom, width - 12)), left + 6, top + height - STATUS_BAR + 3,
                 fresh ? (statusError ? 0xFFFF7A7A : 0xFF8FE3A1) : AdminStyle.HINT, false);
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        // Graph boundaries: a thin frame so the tab reads as one area.
+        AdminStyle.card(graphics, left - 1, top - 1, left + width + 1, top + height + 1, 0x00000000, AdminStyle.BORDER);
+    }
+
+    /** Field labels and the context menu; drawn after the panel's widgets. */
+    void renderOverlay(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+        Font font = host.font();
         for (Label label : labels) graphics.text(font, Component.literal(label.text()), label.x(), label.y() + 1, AdminStyle.LABEL, false);
-        if (!menu.isEmpty()) drawMenu(graphics, mouseX, mouseY);
+        if (!menu.isEmpty()) drawMenu(graphics, mouseX, mouseY, font);
+        Node hovered = inCanvas(mouseX, mouseY) ? nodeAt(worldX(mouseX), worldY(mouseY)) : null;
+        if (hovered != null && hovered.linked()) {
+            String tip = "Click to open " + hovered.link.questId() + " · " + hovered.link.why();
+            int w = font.width(tip) + 8;
+            int x = Math.min(mouseX + 8, left + width - w), y = mouseY + 12;
+            graphics.fill(x, y, x + w, y + 14, 0xF0101318);
+            graphics.text(font, Component.literal(tip), x + 4, y + 3, 0xFFE6E6E6, false);
+        }
     }
 
     private void drawGrid(GuiGraphicsExtractor graphics) {
@@ -1010,9 +1070,9 @@ final class QuestGraphScreen extends Screen {
         if (step < 8) return;
         double offsetX = -((camX * zoom) % step), offsetY = -((camY * zoom) % step);
         for (double x = canvasLeft() + offsetX; x < canvasRight(); x += step)
-            graphics.fill((int) x, canvasTop(), (int) x + 1, canvasBottom(), 0xFF181B22);
+            if (x >= canvasLeft()) graphics.fill((int) x, canvasTop(), (int) x + 1, canvasBottom(), 0xFF181B22);
         for (double y = canvasTop() + offsetY; y < canvasBottom(); y += step)
-            graphics.fill(canvasLeft(), (int) y, canvasRight(), (int) y + 1, 0xFF181B22);
+            if (y >= canvasTop()) graphics.fill(canvasLeft(), (int) y, canvasRight(), (int) y + 1, 0xFF181B22);
     }
 
     private void drawWires(GuiGraphicsExtractor graphics) {
@@ -1031,14 +1091,33 @@ final class QuestGraphScreen extends Screen {
             dashed(graphics, node.x + NODE_WIDTH / 2.0, node.y + height(node), reset.x + NODE_WIDTH / 2.0,
                     reset.y + height(reset), 0xFFE05555);
         }
+        // Quest links: needed quests lead into Start, the endings lead on to the following quests.
+        Node start = start();
+        for (Node node : nodes) {
+            if (node.kind == Kind.BEFORE)
+                dashedWire(graphics, node.x + NODE_WIDTH, node.y + HEADER / 2.0, start.x, start.y + HEADER / 2.0, LINK_COLOR);
+            else if (node.kind == Kind.AFTER)
+                for (Node end : nodes)
+                    if (end.kind == Kind.END && (end.plainEnd() || after.size() == 1))
+                        dashedWire(graphics, end.x + NODE_WIDTH, end.y + HEADER / 2.0, node.x, node.y + HEADER / 2.0, LINK_COLOR);
+        }
     }
 
     /** An S-shaped wire like a blueprint's, drawn as small squares along a cubic curve. */
     private static void bezier(GuiGraphicsExtractor graphics, double x0, double y0, double x1, double y1, int color) {
+        curve(graphics, x0, y0, x1, y1, color, false);
+    }
+
+    private static void dashedWire(GuiGraphicsExtractor graphics, double x0, double y0, double x1, double y1, int color) {
+        curve(graphics, x0, y0, x1, y1, color, true);
+    }
+
+    private static void curve(GuiGraphicsExtractor graphics, double x0, double y0, double x1, double y1, int color, boolean dashed) {
         double bend = Math.max(40, Math.abs(x1 - x0) * 0.5);
         double cx0 = x0 + bend, cx1 = x1 - bend;
-        int samples = (int) Math.max(16, Math.min(120, (Math.abs(x1 - x0) + Math.abs(y1 - y0)) / 3));
+        int samples = (int) Math.max(16, Math.min(160, (Math.abs(x1 - x0) + Math.abs(y1 - y0)) / 3));
         for (int i = 0; i <= samples; i++) {
+            if (dashed && (i / 3) % 2 == 1) continue;
             double t = i / (double) samples, u = 1 - t;
             double x = u * u * u * x0 + 3 * u * u * t * cx0 + 3 * u * t * t * cx1 + t * t * t * x1;
             double y = u * u * u * y0 + 3 * u * u * t * y0 + 3 * u * t * t * y1 + t * t * t * y1;
@@ -1059,7 +1138,7 @@ final class QuestGraphScreen extends Screen {
         }
     }
 
-    private int height(Node node) { return HEADER + bodyLines(node).size() * LINE + 8; }
+    private int height(Node node) { return HEADER + bodyLines(node) * LINE + 8; }
 
     private List<String> details(Node node) {
         List<String> lines = new ArrayList<>();
@@ -1080,6 +1159,10 @@ final class QuestGraphScreen extends Screen {
                 List<Object> rewards = list((node.outcome == null ? quest : node.data).get("rewards"));
                 lines.add(rewards.isEmpty() ? "No rewards" : rewards.size() + " reward(s)");
                 if (node.outcome != null && !text(node.data, "text").isEmpty()) lines.add(text(node.data, "text"));
+            }
+            case BEFORE, AFTER -> {
+                lines.add(node.link.title());
+                lines.add(node.link.why());
             }
             case STEP -> {
                 String type = node.type();
@@ -1107,42 +1190,41 @@ final class QuestGraphScreen extends Screen {
         return lines;
     }
 
-    private List<String> bodyLines(Node node) {
-        List<String> lines = new ArrayList<>();
-        if (node.kind == Kind.STEP) {
-            String text = text(node.data, "text");
-            List<FormattedCharSequence> wrapped = font.split(Component.literal(text.isEmpty() ? "(no text)" : text), NODE_WIDTH - 12);
-            for (int i = 0; i < Math.min(2, wrapped.size()); i++) lines.add("\u0000" + i);
-        }
-        for (String detail : details(node)) lines.add(detail);
-        return lines;
+    private List<FormattedCharSequence> stepText(Node node) {
+        String text = text(node.data, "text");
+        List<FormattedCharSequence> wrapped = host.font().split(Component.literal(text.isEmpty() ? "(no text)" : text), NODE_WIDTH - 12);
+        return wrapped.size() > 2 ? wrapped.subList(0, 2) : wrapped;
     }
 
-    private void drawNode(GuiGraphicsExtractor graphics, Node node) {
+    private int bodyLines(Node node) {
+        return (node.kind == Kind.STEP ? stepText(node).size() : 0) + details(node).size();
+    }
+
+    private void drawNode(GuiGraphicsExtractor graphics, Node node, Font font) {
         int x = (int) node.x, y = (int) node.y, h = height(node);
         String problem = problem(node);
-        int border = node == selected ? 0xFFB79CFF : problem != null ? 0xFFE05555 : 0xFF2A2F3A;
+        int border = node == selected ? 0xFFB79CFF : problem != null ? 0xFFE05555 : node.linked() ? 0xFF5B4A8A : 0xFF2A2F3A;
         graphics.fill(x + 3, y + 3, x + NODE_WIDTH + 3, y + h + 3, 0x60000000);
-        AdminStyle.card(graphics, x, y, x + NODE_WIDTH, y + h, 0xF0181C24, border);
-        int header = headerColor(node);
-        graphics.fill(x + 1, y + 1, x + NODE_WIDTH - 1, y + HEADER, header);
-        graphics.text(font, Component.literal(trim(nodeTitle(node), NODE_WIDTH - 16)), x + 6, y + 4, 0xFFFFFFFF, true);
+        AdminStyle.card(graphics, x, y, x + NODE_WIDTH, y + h, node.linked() ? 0xF01A1726 : 0xF0181C24, border);
+        graphics.fill(x + 1, y + 1, x + NODE_WIDTH - 1, y + HEADER, headerColor(node));
+        graphics.text(font, Component.literal(trim(font, nodeTitle(node), NODE_WIDTH - 16)), x + 6, y + 4, 0xFFFFFFFF, true);
         int lineY = y + HEADER + 4;
         if (node.kind == Kind.STEP) {
-            String text = text(node.data, "text");
-            List<FormattedCharSequence> wrapped = font.split(Component.literal(text.isEmpty() ? "(no text)" : text), NODE_WIDTH - 12);
-            for (int i = 0; i < Math.min(2, wrapped.size()); i++) {
-                graphics.text(font, wrapped.get(i), x + 6, lineY, 0xFFE6E6E6, false);
+            for (FormattedCharSequence line : stepText(node)) {
+                graphics.text(font, line, x + 6, lineY, 0xFFE6E6E6, false);
                 lineY += LINE;
             }
         }
         for (String detail : details(node)) {
-            graphics.text(font, Component.literal(trim(detail, NODE_WIDTH - 12)), x + 6, lineY, AdminStyle.DETAIL, false);
+            graphics.text(font, Component.literal(trim(font, detail, NODE_WIDTH - 12)), x + 6, lineY,
+                    node.linked() && lineY == y + HEADER + 4 ? 0xFFE6E6E6 : AdminStyle.DETAIL, false);
             lineY += LINE;
         }
         if (node.hasInput()) pin(graphics, x, y + HEADER / 2, node.kind == Kind.END ? 0xFFE0B050 : 0xFFE8E8E8, true);
         if (node.hasOutput()) pin(graphics, x + NODE_WIDTH, y + HEADER / 2, node.target == null ? 0xFF707680 : 0xFFE8E8E8,
                 node.target != null);
+        if (node.kind == Kind.BEFORE) pin(graphics, x + NODE_WIDTH, y + HEADER / 2, LINK_COLOR, true);
+        if (node.kind == Kind.AFTER) pin(graphics, x, y + HEADER / 2, LINK_COLOR, true);
     }
 
     private static void pin(GuiGraphicsExtractor graphics, int cx, int cy, int color, boolean filled) {
@@ -1156,6 +1238,8 @@ final class QuestGraphScreen extends Screen {
             case START -> "▶ Start";
             case END -> node.outcome == null ? "■ End · quest done" : "■ Ending · " + node.outcome;
             case STEP -> node.type().replace('_', ' ').toUpperCase(Locale.ROOT) + " · " + node.id();
+            case BEFORE -> "◀ Needs quest · " + node.link.questId();
+            case AFTER -> "▶ Leads to · " + node.link.questId();
         };
     }
 
@@ -1163,6 +1247,7 @@ final class QuestGraphScreen extends Screen {
         return switch (node.kind) {
             case START -> 0xFF2E7D4F;
             case END -> node.outcome == null ? 0xFF4A505C : 0xFF8A6A1E;
+            case BEFORE, AFTER -> 0xFF4B3A7A;
             case STEP -> switch (node.type()) {
                 case "talk" -> 0xFF2F5E9E;
                 case "kill" -> 0xFF9E2F2F;
@@ -1177,23 +1262,23 @@ final class QuestGraphScreen extends Screen {
         };
     }
 
-    private void drawSidePanel(GuiGraphicsExtractor graphics) {
-        int left = width - SIDE_WIDTH;
-        graphics.fill(left, TOP_BAR, width, height - STATUS_BAR, AdminStyle.PANEL);
-        graphics.fill(left, TOP_BAR, left + 1, height - STATUS_BAR, AdminStyle.BORDER);
-        graphics.text(font, Component.literal(trim(nodeTitle(selected), SIDE_WIDTH - 16)), left + 8, TOP_BAR + 8,
+    private void drawSidePanel(GuiGraphicsExtractor graphics, Font font) {
+        int sideLeft = left + width - SIDE_WIDTH, bottom = canvasBottom();
+        graphics.fill(sideLeft, canvasTop(), left + width, bottom, AdminStyle.PANEL);
+        graphics.fill(sideLeft, canvasTop(), sideLeft + 1, bottom, AdminStyle.BORDER);
+        graphics.text(font, Component.literal(trim(font, nodeTitle(selected), SIDE_WIDTH - 16)), sideLeft + 8, canvasTop() + 6,
                 AdminStyle.HEADING, false);
         int y = sideTextY + 4;
         String problem = problem(selected);
         if (problem != null) {
             for (FormattedCharSequence line : font.split(Component.literal("⚠ " + problem), SIDE_WIDTH - 16)) {
-                graphics.text(font, line, left + 8, y, 0xFFFF7A7A, false);
+                graphics.text(font, line, sideLeft + 8, y, 0xFFFF7A7A, false);
                 y += LINE;
             }
         }
         if (rewardProblem != null) {
             for (FormattedCharSequence line : font.split(Component.literal("Rewards: " + rewardProblem), SIDE_WIDTH - 16)) {
-                graphics.text(font, line, left + 8, y, 0xFFFF7A7A, false);
+                graphics.text(font, line, sideLeft + 8, y, 0xFFFF7A7A, false);
                 y += LINE;
             }
         }
@@ -1203,16 +1288,17 @@ final class QuestGraphScreen extends Screen {
                     : "Steps wired here end the quest with this outcome's rewards instead.";
             case STEP -> "Rewards: kind id amount, split by ; (item minecraft:bread 3; currency mod:coin 25; "
                     + "skill_xp fighting 200; reputation npc_id 10; loot_pool mod:pool; clan_xp 100).";
+            default -> "";
         };
         y += 4;
         for (FormattedCharSequence line : font.split(Component.literal(help), SIDE_WIDTH - 16)) {
-            if (y > height - STATUS_BAR - LINE) break;
-            graphics.text(font, line, left + 8, y, AdminStyle.HINT, false);
+            if (y > bottom - LINE) break;
+            graphics.text(font, line, sideLeft + 8, y, AdminStyle.HINT, false);
             y += LINE;
         }
     }
 
-    private void drawMenu(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+    private void drawMenu(GuiGraphicsExtractor graphics, int mouseX, int mouseY, Font font) {
         int h = menu.size() * 14 + 4;
         AdminStyle.card(graphics, menuX, menuY, menuX + 150, menuY + h, AdminStyle.CARD, AdminStyle.ACCENT);
         int hovered = menuIndex(mouseX, mouseY);
@@ -1223,7 +1309,7 @@ final class QuestGraphScreen extends Screen {
         }
     }
 
-    private String trim(String text, int room) {
+    private static String trim(Font font, String text, int room) {
         if (font.width(text) <= room) return text;
         return font.plainSubstrByWidth(text, Math.max(1, room - font.width("…"))) + "…";
     }
@@ -1334,11 +1420,16 @@ final class QuestGraphScreen extends Screen {
         }
     }
 
-    private List<String> items() {
-        List<String> items = new ArrayList<>();
-        BuiltInRegistries.ITEM.keySet().forEach(id -> items.add(id.toString()));
-        items.sort(String::compareTo);
-        return items;
+    private static List<String> itemCache;
+
+    private static List<String> items() {
+        if (itemCache == null) {
+            List<String> items = new ArrayList<>();
+            BuiltInRegistries.ITEM.keySet().forEach(id -> items.add(id.toString()));
+            items.sort(String::compareTo);
+            itemCache = List.copyOf(items);
+        }
+        return itemCache;
     }
 
     private void set(Map<String, Object> data, String key, String value) {

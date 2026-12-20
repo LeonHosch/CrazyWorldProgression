@@ -59,7 +59,6 @@ public final class QuestService {
 
     public static void initialize() {
         QuestNetworking.initialize();
-        QuestEditorNetworking.initialize();
         if (CwpModule.MOBFORGE.enabled()) QuestNatives.register();
         ServerLifecycleEvents.SERVER_STARTED.register(server -> reload(server));
         ServerLivingEntityEvents.AFTER_DEATH.register(QuestService::killed);

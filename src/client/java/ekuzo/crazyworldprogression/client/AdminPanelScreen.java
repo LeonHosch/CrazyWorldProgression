@@ -88,6 +88,11 @@ public final class AdminPanelScreen extends Screen {
     private long codeLastEditAt, codeChordUntil;
     private boolean codeBreakUndo, codeSwallowChar;
     private String codeSourceId = "script_source";
+    /** The code editor's field on pages that edit a YAML file (quests) instead of a MobForge script. */
+    private static final String YAML_SOURCE = "yaml_source";
+
+    /** Whether the open code editor holds YAML: no script completion, checked as YAML, colored as YAML. */
+    private boolean yamlCode() { return YAML_SOURCE.equals(codeSourceId); }
     private String codeLayoutValue;
     private List<List<ScriptEditorText.Span>> codeSpans = List.of();
     private int[] codeGuides = new int[0];
@@ -719,8 +724,9 @@ public final class AdminPanelScreen extends Screen {
     private void buildCodeWidgets() {
         AdminPanelRegistry.AdminField source = snapshot.page().entries().stream()
                 .flatMap(entry -> entry.fields().stream())
-                .filter(field -> field.id().equals("script_source"))
+                .filter(field -> field.id().equals("script_source") || field.id().equals(YAML_SOURCE))
                 .findFirst().orElseThrow();
+        boolean yaml = source.id().equals(YAML_SOURCE);
         int x = left + 14;
         int y = contentTop() + 18;
         int areaWidth = panelWidth - 28;
@@ -733,8 +739,8 @@ public final class AdminPanelScreen extends Screen {
         codeGutterX = x;
         int gutter = codeGutterWidth();
         codeBox = MultiLineEditBox.builder().setX(x + gutter).setY(y)
-                .setPlaceholder(Component.literal("script <id>"))
-                .build(font, editorWidth - gutter, editorHeight, Component.literal("MobForge script source"));
+                .setPlaceholder(Component.literal(yaml ? "id: my_quest" : "script <id>"))
+                .build(font, editorWidth - gutter, editorHeight, Component.literal(yaml ? "Quest file" : "MobForge script source"));
         codeBox.setCharacterLimit(source.maxLength());
         String full = formValues.getOrDefault(source.id(), source.initialValue());
         if (!full.equals(codeFolds.source())) {
@@ -1220,6 +1226,7 @@ public final class AdminPanelScreen extends Screen {
             }
             String header = codeProblem != null
                     ? "⚠ " + (codeProblem.line() > 0 ? "Line " + codeProblem.line() + ": " : "") + codeProblem.message()
+                    : yamlCode() ? "Tab indents · Ctrl+K C / U comment · Ctrl+F find · Ctrl+G line · Ctrl+P position · Ctrl+Z undo"
                     : "Tab completes · Ctrl+K C / U comment · Ctrl+F find · Ctrl+G line · Ctrl+P position · Ctrl+Z undo";
             if (headerWidth > 20)
                 graphics.text(font, Component.literal(trim(header, headerWidth)), left + 16, contentTop() + 4,
@@ -1930,6 +1937,10 @@ public final class AdminPanelScreen extends Screen {
      */
     private void completeCode() {
         MultilineTextField field = ((MultiLineEditBoxAccessor) codeBox).cwp$textField();
+        if (yamlCode()) {
+            field.insertText("  ");
+            return;
+        }
         String source = field.value();
         int cursor = field.cursor();
         CodeInsertion insertion = pendingInsertion(source, cursor);
@@ -2011,7 +2022,7 @@ public final class AdminPanelScreen extends Screen {
      * Recomputed only when the typed text or the input changes.
      */
     private List<String> updateCodeMatches() {
-        if (codeBox == null || !codeBox.isFocused()) return codeMatches = List.of();
+        if (codeBox == null || !codeBox.isFocused() || yamlCode()) return codeMatches = List.of();
         MultilineTextField field = ((MultiLineEditBoxAccessor) codeBox).cwp$textField();
         String source = field.value();
         int cursor = field.cursor();
@@ -2252,6 +2263,63 @@ public final class AdminPanelScreen extends Screen {
 
     // ---- Source editor: colors, problems, undo, find, comments and indentation ----
 
+    /** YAML colors: comments, keys, list dashes, numbers, booleans and quoted text. */
+    private static List<ScriptEditorText.Span> yamlHighlight(String line) {
+        List<ScriptEditorText.Span> spans = new ArrayList<>();
+        int length = line.length();
+        int comment = -1;
+        boolean quoted = false;
+        char quote = 0;
+        for (int i = 0; i < length; i++) {
+            char c = line.charAt(i);
+            if (quoted) { if (c == quote) quoted = false; continue; }
+            if (c == '"' || c == '\'') { quoted = true; quote = c; continue; }
+            if (c == '#' && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) { comment = i; break; }
+        }
+        int end = comment < 0 ? length : comment;
+        int index = 0;
+        while (index < end && line.charAt(index) == ' ') index++;
+        if (index < end && line.charAt(index) == '-' && (index + 1 == end || line.charAt(index + 1) == ' ')) {
+            spans.add(new ScriptEditorText.Span(0, index + 1, ScriptEditorText.Kind.KEYWORD));
+            index++;
+        } else if (index > 0) spans.add(new ScriptEditorText.Span(0, index, ScriptEditorText.Kind.TEXT));
+        int colon = -1;
+        for (int i = index; i < end; i++) {
+            char c = line.charAt(i);
+            if (c == '"' || c == '\'' || c == '{' || c == '[') break;
+            if (c == ':' && (i + 1 == end || line.charAt(i + 1) == ' ')) { colon = i; break; }
+        }
+        if (colon > index) {
+            spans.add(new ScriptEditorText.Span(index, colon, ScriptEditorText.Kind.ARGUMENT));
+            index = colon;
+        }
+        if (index < end) {
+            String value = line.substring(index, end).replaceFirst("^:", "").trim();
+            ScriptEditorText.Kind kind = value.startsWith("\"") || value.startsWith("'") ? ScriptEditorText.Kind.STRING
+                    : value.matches("-?[0-9]+(\\.[0-9]+)?") ? ScriptEditorText.Kind.NUMBER
+                    : value.equals("true") || value.equals("false") ? ScriptEditorText.Kind.KEYWORD
+                    : ScriptEditorText.Kind.TEXT;
+            spans.add(new ScriptEditorText.Span(index, end, kind));
+        }
+        if (comment >= 0) spans.add(new ScriptEditorText.Span(comment, length, ScriptEditorText.Kind.COMMENT));
+        return spans;
+    }
+
+    /** The first YAML syntax problem in the text, with its line, or null. */
+    private static ScriptEditorText.Problem yamlProblem(String source) {
+        try {
+            new org.yaml.snakeyaml.Yaml(new org.yaml.snakeyaml.constructor.SafeConstructor(
+                    new org.yaml.snakeyaml.LoaderOptions())).load(source);
+            return null;
+        } catch (org.yaml.snakeyaml.error.MarkedYAMLException exception) {
+            var mark = exception.getProblemMark();
+            String problem = exception.getProblem() == null ? "YAML error" : exception.getProblem();
+            return new ScriptEditorText.Problem(mark == null ? -1 : mark.getLine() + 1, problem);
+        } catch (RuntimeException exception) {
+            return new ScriptEditorText.Problem(-1, exception.getMessage() == null ? "YAML error" : exception.getMessage());
+        }
+    }
+
     private static int codeColor(ScriptEditorText.Kind kind) {
         return switch (kind) {
             case KEYWORD -> 0xFFC586C0;
@@ -2272,11 +2340,12 @@ public final class AdminPanelScreen extends Screen {
         String[] lines = value.split("\n", -1);
         codeSpans = new ArrayList<>(lines.length);
         codeGuides = new int[lines.length];
-        for (String line : lines) codeSpans.add(ScriptEditorText.highlight(line));
+        boolean yaml = yamlCode();
+        for (String line : lines) codeSpans.add(yaml ? yamlHighlight(line) : ScriptEditorText.highlight(line));
         int next = 0;
         for (int line = lines.length - 1; line >= 0; line--) {
             if (lines[line].isBlank()) codeGuides[line] = next;
-            else codeGuides[line] = next = ScriptEditorText.indent(lines[line]) / 4;
+            else codeGuides[line] = next = ScriptEditorText.indent(lines[line]) / (yaml ? 2 : 4);
         }
         // A blank line takes the smaller depth of the lines around it.
         int previous = 0;
@@ -2367,6 +2436,10 @@ public final class AdminPanelScreen extends Screen {
         String source = codeFolds.source();
         if (source.equals(codeProblemSource)) return;
         codeProblemSource = source;
+        if (yamlCode()) {
+            codeProblem = yamlProblem(source);
+            return;
+        }
         try {
             CODE_CHECK.decode(source);
             codeProblem = null;
@@ -2517,6 +2590,12 @@ public final class AdminPanelScreen extends Screen {
             if (hit instanceof BlockHitResult block && hit.getType() != HitResult.Type.MISS) pos = block.getBlockPos();
         }
         MultilineTextField field = ((MultiLineEditBoxAccessor) codeBox).cwp$textField();
+        if (yamlCode()) {
+            codeBreakUndo = true;
+            field.insertText("{x: " + pos.getX() + ", y: " + pos.getY() + ", z: " + pos.getZ() + "}");
+            codeBreakUndo = true;
+            return;
+        }
         int[] existing = ScriptEditorText.position(field.value(), field.cursor());
         if (existing != null) selectCode(field, existing[0], existing[1]);
         codeBreakUndo = true;
@@ -2698,6 +2777,29 @@ public final class AdminPanelScreen extends Screen {
         int x = codeHintX, y = codeHintY, right = codeHintX + codeHintWidth, bottom = codeHintY + codeHintHeight;
         graphics.fill(x, y, right, bottom, 0xFF1A1E26);
         graphics.fill(x, y, right, y + 1, 0xFF2C3240);
+        if (yamlCode()) {
+            HintWriter out = new HintWriter(graphics, x + 7, y + 6, codeHintWidth - 14, bottom - 4);
+            out.line("Quest file", 0xFFE1D8FF);
+            out.gap();
+            out.wrap("Top: id, title, description, chain, order, giver, requires, repeatable, hidden, daily, scope, start, "
+                    + "steps, rewards, outcomes.", 0xFFA7AFBA);
+            out.gap();
+            out.line("Step types", 0xFFAEB6C2);
+            out.wrap("talk (npc, complete: open/action), kill (entity, count), reach (location), deliver (npc, item, "
+                    + "count), harvest (crop, count), defend / escort (npc), dungeon_phase (dungeon, encounter), script.",
+                    0xFF8E96A3);
+            out.gap();
+            out.line("Every step", 0xFFAEB6C2);
+            out.wrap("id, text, type, location {x, y, z, radius}, rewards, next (a step id or end), outcome, reset_to.",
+                    0xFF8E96A3);
+            out.gap();
+            out.line("Rewards", 0xFFAEB6C2);
+            out.wrap("currency + amount, item + count, skill_xp + amount, reputation + amount, loot_pool, loot_table, "
+                    + "clan_xp.", 0xFF8E96A3);
+            out.gap();
+            out.wrap("The editor key holds the graph's node positions.", 0xFF8E96A3);
+            return;
+        }
         MultilineTextField field = ((MultiLineEditBoxAccessor) codeBox).cwp$textField();
         ScriptSignatures.Context context = ScriptSignatures.at(field.value(), field.cursor());
         HintWriter out = new HintWriter(graphics, x + 7, y + 6, codeHintWidth - 14, bottom - 4);

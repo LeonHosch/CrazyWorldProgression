@@ -1140,8 +1140,8 @@ public final class CwpAdminModule {
             return AdminFletchingEditor.action(player, actionId, values);
         if (AdminNpcEditor.owns(pageId) && actionId.startsWith("npc."))
             return AdminNpcEditor.action(player, actionId, values);
-        if (AdminQuestEditor.owns(pageId) && actionId.startsWith("quest."))
-            return AdminQuestEditor.action(player, actionId, values);
+        if (AdminQuestEditor.owns(pageId) && (actionId.startsWith("quest.") || actionId.startsWith("script.")))
+            return AdminQuestEditor.action(player, pageId, actionId, values);
         if (ekuzo.crazyworldprogression.encounter.BossEncounterAdmin.owns(pageId) && actionId.startsWith("encounter."))
             return ekuzo.crazyworldprogression.encounter.BossEncounterAdmin.action(player, pageId, actionId, values);
         if (AdminStatsEditor.owns(pageId) && actionId.startsWith("stat."))

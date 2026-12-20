@@ -2278,7 +2278,9 @@ public final class AdminPanelScreen extends Screen {
         if (ScriptSignatures.SCRIPT_VALUES.contains(list)) return ScriptSignatures.scriptValues(list, source);
         // Server lists can carry names: the editor offers and inserts the names (saving turns them into IDs).
         if (!ScriptSignatures.CLIENT_VALUES.contains(list))
-            return codeValues.getOrDefault(list, List.of()).stream().map(ekuzo.crazyworldprogression.config.Named::name).toList();
+            return withRegistryNames(codeValues.getOrDefault(list, List.of())).stream().map(ekuzo.crazyworldprogression.config.Named::name).toList();
+        if (list.equals("item") || list.equals("entity"))
+            return scriptLists(List.of()).get(list).stream().map(ekuzo.crazyworldprogression.config.Named::name).toList();
         return CLIENT_VALUE_CACHE.computeIfAbsent(list, ignored -> {
             var registry = switch (list) {
                 case "sound" -> BuiltInRegistries.SOUND_EVENT.keySet();
@@ -3201,6 +3203,46 @@ public final class AdminPanelScreen extends Screen {
      * it) and, on a category tab, without the objects of other categories. Other cards (Active, info) always stay.
      */
     /** A script's source arrives with IDs; the editor shows known ones as names (ScriptNames), saving turns them back. */
+    /** The in-game name of an item or entity type ID, or null when it is neither. */
+    private static String registryName(String id) {
+        return REGISTRY_NAMES.computeIfAbsent(id, key -> {
+            Identifier parsed = Identifier.tryParse(key);
+            if (parsed == null) return "";
+            if (BuiltInRegistries.ITEM.containsKey(parsed) && !parsed.getPath().equals("air"))
+                return new ItemStack(BuiltInRegistries.ITEM.getValue(parsed)).getHoverName().getString();
+            if (BuiltInRegistries.ENTITY_TYPE.containsKey(parsed))
+                return BuiltInRegistries.ENTITY_TYPE.getValue(parsed).getDescription().getString();
+            return "";
+        });
+    }
+
+    private static final Map<String, String> REGISTRY_NAMES = new HashMap<>();
+
+    /** Suggestions with names: item and entity IDs get their in-game name (entries with a name keep it). */
+    private static List<String> withRegistryNames(List<String> suggestions) {
+        boolean any = false;
+        for (String entry : suggestions)
+            if (!ekuzo.crazyworldprogression.config.Named.named(entry) && !registryName(entry).isEmpty()) { any = true; break; }
+        if (!any) return suggestions;
+        Map<String, String> names = new java.util.LinkedHashMap<>();
+        for (String entry : suggestions)
+            names.put(ekuzo.crazyworldprogression.config.Named.id(entry), ekuzo.crazyworldprogression.config.Named.named(entry) ? ekuzo.crazyworldprogression.config.Named.name(entry) : registryName(entry));
+        return ekuzo.crazyworldprogression.config.Named.list(names);
+    }
+
+    /** The script editor's value lists with names: the server's, plus items and entity types from the game. */
+    private static Map<String, List<String>> scriptLists(List<String> suggestions) {
+        Map<String, List<String>> lists = new HashMap<>();
+        ScriptNames.lists(suggestions).forEach((list, values) -> lists.put(list, withRegistryNames(values)));
+        lists.put("item", CLIENT_NAMED.computeIfAbsent("item", ignored -> withRegistryNames(
+                BuiltInRegistries.ITEM.keySet().stream().map(Identifier::toString).sorted().toList())));
+        lists.put("entity", CLIENT_NAMED.computeIfAbsent("entity", ignored -> withRegistryNames(
+                BuiltInRegistries.ENTITY_TYPE.keySet().stream().map(Identifier::toString).sorted().toList())));
+        return lists;
+    }
+
+    private static final Map<String, List<String>> CLIENT_NAMED = new HashMap<>();
+
     private static AdminPanelNetworking.PanelSnapshot namedCode(AdminPanelNetworking.PanelSnapshot value) {
         if (value == null || value.page() == null) return value;
         AdminPanelRegistry.AdminPage source = value.page();
@@ -3210,8 +3252,20 @@ public final class AdminPanelScreen extends Screen {
             List<AdminPanelRegistry.AdminField> fields = new ArrayList<>();
             boolean entryChanged = false;
             for (AdminPanelRegistry.AdminField field : entry.fields()) {
+                boolean plain = (field.type() == AdminPanelRegistry.FieldType.TEXT || field.type() == AdminPanelRegistry.FieldType.SELECT)
+                        && !field.id().equals("script_source") && !field.id().equals(AdminPanelRegistry.GRAPH_FIELD)
+                        && !field.id().endsWith(YAML_SOURCE);
+                if (plain && !field.suggestions().isEmpty()) {
+                    // Item and entity IDs in a suggestion list show their in-game names too.
+                    List<String> named = withRegistryNames(field.suggestions());
+                    if (named != field.suggestions()) {
+                        field = new AdminPanelRegistry.AdminField(field.id(), field.label(), field.placeholder(),
+                                field.initialValue(), field.maxLength(), named, field.type());
+                        entryChanged = true;
+                    }
+                }
                 if (field.id().equals("script_source")) {
-                    String shown = ScriptNames.toNames(field.initialValue(), ScriptNames.lists(field.suggestions()));
+                    String shown = ScriptNames.toNames(field.initialValue(), scriptLists(field.suggestions()));
                     if (!shown.equals(field.initialValue()) && shown.length() <= field.maxLength()) {
                         field = new AdminPanelRegistry.AdminField(field.id(), field.label(), field.placeholder(), shown,
                                 field.maxLength(), field.suggestions(), field.type());
@@ -3241,7 +3295,7 @@ public final class AdminPanelScreen extends Screen {
             for (AdminPanelRegistry.AdminField field : entry.fields())
                 if (field.id().equals("script_source")) {
                     Map<String, String> copy = new java.util.HashMap<>(values);
-                    copy.put("script_source", ScriptNames.toIds(script, ScriptNames.lists(field.suggestions())));
+                    copy.put("script_source", ScriptNames.toIds(script, scriptLists(field.suggestions())));
                     return copy;
                 }
         return values;
@@ -3676,15 +3730,9 @@ public final class AdminPanelScreen extends Screen {
                 graphics.item(icon(item ? candidate : egg), x + 2, rowY + 1);
                 textX = x + 22;
             }
-            String name = displayName(entry);
-            String label = trim(name, width - (textX - x) - 4);
+            // Only the name: the ID stays behind it (typing the ID still finds it).
+            String label = trim(displayName(entry), width - (textX - x) - 4);
             graphics.text(font, Component.literal(label), textX, rowY + 5, 0xFFF0F1F3, false);
-            if (!name.equals(candidate)) {
-                int idX = textX + font.width(label) + 6;
-                int room = x + width - 4 - idX;
-                if (room > 30) graphics.text(font, Component.literal(trim(candidate, room)), idX, rowY + 5,
-                        0xFF7D8590, false);
-            }
         }
     }
 

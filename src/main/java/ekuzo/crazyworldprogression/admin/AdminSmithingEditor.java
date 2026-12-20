@@ -86,11 +86,10 @@ final class AdminSmithingEditor {
 
     private static AdminPanelRegistry.AdminPage create(List<AdminPanelRegistry.AdminTab> tabs) {
         return new AdminPanelRegistry.AdminPage(NEW, "Create " + systemName() + " tier",
-                "Choose a permanent name. Add items and their costs in its editor.", tabs,
+                "Give it a name; its ID is made from it and never changes. Add items and their costs in its editor.", tabs,
                 List.of(AdminPanelRegistry.AdminEntry.editor("Tier", "Identity",
                         "The name is what players see at the anvil.",
-                        List.of(field("id", "Tier name", "smith_tier_1", "", List.of()),
-                                field("name", "Display name", "Apprentice", "", List.of())),
+                        List.of(field("name", "Name", "Apprentice", "", List.of())),
                         List.of(new AdminPanelRegistry.AdminAction("smithing.create", "Create", false),
                                 AdminPanelRegistry.AdminAction.navigate("Back", ROOT)))),
                 AdminPanelRegistry.PageLayout.EDITOR);
@@ -170,7 +169,8 @@ final class AdminSmithingEditor {
     static AdminPanelRegistry.ActionResult action(ServerPlayer player, String actionId, Map<String, String> values) {
         MinecraftServer server = player.level().getServer();
         if (actionId.equals("smithing.create")) {
-            Identifier id = AdminIds.createAvailable(values.get("id"),
+            String typed = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("name"));
+            Identifier id = AdminIds.fromName(typed,
                     SmithingService.tiers(server).stream().map(SmithingData.Tier::id).toList());
             String name = values.getOrDefault("name", "").trim();
             SmithingService.createTier(server, id, name.isEmpty() ? id.getPath() : name);

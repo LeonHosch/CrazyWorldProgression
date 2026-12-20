@@ -33,6 +33,15 @@ final class AdminScriptEditor {
                                               Identifier pocketId, String scriptId,
                                               List<AdminPanelRegistry.AdminTab> tabs) {
         requirePocket(player, pocketId);
+        if (scriptId.equals(NEW_SCRIPT))
+            return new AdminPanelRegistry.AdminPage(pageId, "New MobForge script",
+                    (pocketId == null ? "MobForge" : "Pocket " + pocketId) + " · its ID is made from the name", tabs,
+                    List.of(row("Script", "New script", "Give it a name; its ID (the first line of the script) is made "
+                                    + "from it and never changes. The script opens in the code editor right after.",
+                            List.of(new AdminPanelRegistry.AdminField("script_name", "Name", "Ember Hall waves", "", 64, List.of())),
+                            List.of(AdminPanelRegistry.AdminAction.wide("script.create", "Create script", false),
+                                    AdminPanelRegistry.AdminAction.navigate("Back", backPage)))),
+                    AdminPanelRegistry.PageLayout.EDITOR);
         // Python-style scripts are saved with tabs; the editor shows them as four spaces.
         String source = ekuzo.crazyworldprogression.mobforge.script.ScriptEditorText.tabsToSpaces(source(scriptId));
         String subtitle = (pocketId == null ? "MobForge" : "Pocket " + pocketId) + " · "
@@ -52,8 +61,8 @@ final class AdminScriptEditor {
                                 + "Scripts are saved with tabs.",
                         List.of(new AdminPanelRegistry.AdminField("script_source", "Source", "", source,
                                 MAX_SOURCE_LENGTH, valueLists(player.level().getServer()))), List.of()),
-                row("Actions", "Save", "The server validates every command before saving. Change the ID in the first "
-                        + "line to save a copy.", List.of(), actions));
+                row("Actions", "Save", "The server validates every command before saving. The ID in the first line "
+                        + "never changes.", List.of(), actions));
         return new AdminPanelRegistry.AdminPage(pageId, scriptId.equals(NEW_SCRIPT) ? "New MobForge script"
                 : "Edit MobForge script", subtitle, tabs, rows, AdminPanelRegistry.PageLayout.CODE);
     }
@@ -62,14 +71,26 @@ final class AdminScriptEditor {
                                                    Map<String, String> values, String backPage,
                                                    Identifier pocketId, String scriptId) {
         requirePocket(player, pocketId);
+        if (actionId.equals("script.create")) {
+            String name = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("script_name"));
+            String id = ekuzo.crazyworldprogression.config.Ids.unique(name, existing -> MobForge.SCRIPTS.get(existing).isPresent());
+            if (pocketId != null) PocketEditorService.ensureEditor(player.level().getServer(), pocketId);
+            try { MobForge.SCRIPTS.saveSource(CODE.encode(new MobScript(id, List.of()))); }
+            catch (IOException exception) { throw new IllegalStateException("Could not save script: " + exception.getMessage(), exception); }
+            if (pocketId != null) PocketEditorService.attachScript(player.level().getServer(), pocketId, id);
+            AdminNames.set(player.level().getServer(), "script", id, name);
+            return AdminPanelRegistry.ActionResult.success("Created script " + name + " (" + id + ")",
+                    pageId.substring(0, pageId.length() - NEW_SCRIPT.length()) + id);
+        }
         if (actionId.equals("script.save")) {
             String source = values.get("script_source");
             if (source == null || source.length() > MAX_SOURCE_LENGTH)
                 throw new IllegalArgumentException("Script source is missing or too large");
             MobScript script = CODE.decode(source);
-            boolean copy = !scriptId.equals(NEW_SCRIPT) && !script.id().equals(scriptId);
-            if ((copy || scriptId.equals(NEW_SCRIPT)) && MobForge.SCRIPTS.get(script.id()).isPresent())
-                throw new IllegalArgumentException("Script ID already exists: " + script.id());
+            if (scriptId.equals(NEW_SCRIPT)) throw new IllegalArgumentException("Create the script with a name first");
+            if (!script.id().equals(scriptId))
+                throw new IllegalArgumentException("The ID in the first line never changes: keep " + scriptId);
+            boolean copy = false;
             if (pocketId != null) PocketEditorService.ensureEditor(player.level().getServer(), pocketId);
             String saved = source;
             String tabbed = ekuzo.crazyworldprogression.mobforge.script.ScriptEditorText.spacesToTabs(source);
@@ -99,18 +120,21 @@ final class AdminScriptEditor {
      */
     private static List<String> valueLists(MinecraftServer server) {
         List<String> values = new ArrayList<>();
-        MobForge.TEMPLATES.all().forEach(template -> values.add("template	" + template.id()));
-        java.util.Set<String> mobs = new java.util.TreeSet<>();
-        MobForge.mobs().all().keySet().forEach(id -> mobs.add(id.toString()));
-        MobForge.TEMPLATES.all().forEach(template -> mobs.add(MobForge.id(template.id()).toString()));
-        BuiltInRegistries.ENTITY_TYPE.keySet().forEach(id -> mobs.add(id.toString()));
-        mobs.forEach(id -> values.add("mob	" + id));
+        // "list<TAB>id" or, for things with a name, "list<TAB>id<US>name" (Named): the code editor shows the names.
+        AdminSuggestions.mobs().forEach(entry -> values.add("template	" + entry));
+        java.util.Map<String, String> mobs = new java.util.TreeMap<>();
+        MobForge.mobs().all().keySet().forEach(id -> mobs.put(id.toString(), ""));
+        BuiltInRegistries.ENTITY_TYPE.keySet().forEach(id -> mobs.put(id.toString(), ""));
+        MobForge.TEMPLATES.all().forEach(template -> mobs.put(MobForge.id(template.id()).toString(),
+                template.name() == null ? "" : template.name()));
+        ekuzo.crazyworldprogression.config.Named.list(mobs).forEach(entry -> values.add("mob	" + entry));
         MobForge.abilities().all().keySet().forEach(id -> values.add("ability	" + id));
-        LootPoolService.all(server).keySet().forEach(id -> values.add("loot_pool	" + id));
-        BuildingService.buildings(server).forEach(building -> values.add("building	" + building.id()));
-        PortalService.portals(server).forEach(portal -> values.add("portal	" + portal.id()));
+        AdminSuggestions.lootPools(server, false).forEach(entry -> values.add("loot_pool	" + entry));
+        AdminSuggestions.buildings(server).forEach(entry -> values.add("building	" + entry));
+        AdminSuggestions.portals(server).forEach(entry -> values.add("portal	" + entry));
         CurrencyRegistry.values().stream().filter(currency -> currency.scope() == CurrencyDefinition.CurrencyScope.PLAYER)
-                .forEach(currency -> values.add("currency	" + currency.id()));
+                .forEach(currency -> values.add("currency	" + ekuzo.crazyworldprogression.config.Named.of(
+                        currency.id().toString(), currency.displayName())));
         for (AdvancementHolder advancement : server.getAdvancements().getAllAdvancements())
             if (!advancement.id().getPath().startsWith("recipes/")) values.add("advancement	" + advancement.id());
         server.reloadableRegistries().lookup().lookupOrThrow(Registries.LOOT_TABLE).listElementIds()

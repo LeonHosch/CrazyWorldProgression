@@ -52,7 +52,8 @@ public final class BossEncounterCommands {
                         .then(Commands.literal("add").then(encounterArgument()
                                 .then(Commands.argument("type", IdentifierArgument.id())
                                         .suggests((context, builder) -> SharedSuggestionProvider.suggestResource(
-                                                BuiltInRegistries.ENTITY_TYPE.keySet(), builder))
+                                                BuiltInRegistries.ENTITY_TYPE.keySet().stream().filter(BossEncounters::bossType)
+                                                        .toList(), builder))
                                         .executes(BossEncounterCommands::addBoss))))
                         .then(Commands.literal("remove").then(encounterArgument()
                                 .then(Commands.argument("index", IntegerArgumentType.integer(1))
@@ -199,7 +200,7 @@ public final class BossEncounterCommands {
         Encounter encounter = require(context);
         if (encounter == null) return 0;
         Identifier type = IdentifierArgument.getId(context, "type");
-        if (BuiltInRegistries.ENTITY_TYPE.getOptional(type).isEmpty()) {
+        if (!BossEncounters.bossType(type)) {
             context.getSource().sendFailure(Component.translatable("commands.crazy-world-progression.encounter.unknown_type", type.toString()));
             return 0;
         }

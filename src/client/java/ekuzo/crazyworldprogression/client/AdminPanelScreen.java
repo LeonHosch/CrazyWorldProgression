@@ -88,6 +88,16 @@ public final class AdminPanelScreen extends Screen {
     private long codeLastEditAt, codeChordUntil;
     private boolean codeBreakUndo, codeSwallowChar;
     private String codeSourceId = "script_source";
+    /** The code editor's field on pages that edit a YAML file (quests) instead of a MobForge script. */
+    private static final String YAML_SOURCE = "yaml_source";
+
+    /** Whether the open code editor holds YAML: no script completion, checked as YAML, colored as YAML. */
+    private boolean yamlCode() { return codeSourceId != null && codeSourceId.endsWith(YAML_SOURCE); }
+
+    /** Whether a field is a code editor's source: a MobForge script, or YAML (an id ending in yaml_source). */
+    private static boolean isSourceField(AdminPanelRegistry.AdminField field) {
+        return field.id().equals("script_source") || field.id().endsWith(YAML_SOURCE);
+    }
     private String codeLayoutValue;
     private List<List<ScriptEditorText.Span>> codeSpans = List.of();
     private int[] codeGuides = new int[0];
@@ -155,6 +165,7 @@ public final class AdminPanelScreen extends Screen {
         super(Component.literal("CWP Administration"));
         this.parent = parent;
         this.snapshot = withoutBackActions(categoryFiltered(snapshot));
+        if (!tabSaves.isEmpty()) footerSave = currentTabSave();
         if (snapshot.selectedModule().equals(lastModule) && pageId(snapshot).equals(lastPage)) {
             scroll = lastScroll;
         }
@@ -168,10 +179,11 @@ public final class AdminPanelScreen extends Screen {
                 || !pageId(this.snapshot).equals(pageId(snapshot));
         snapshot = withoutBackActions(categoryFiltered(snapshot));
         this.snapshot = snapshot;
+        if (changedPage) graphEditor = null;
+        if (!tabSaves.isEmpty()) footerSave = currentTabSave();
         Runnable pendingLeave = afterSave;
         afterSave = null;
-        if (!changedPage && snapshot.error() && snapshot.page() != null
-                && snapshot.page().layout() == AdminPanelRegistry.PageLayout.CODE) return;
+        if (!changedPage && snapshot.error() && snapshot.page() != null && codeView()) return;
         // "Save and leave": only leave when the save worked and the save itself did not already move on.
         if (pendingLeave != null && !snapshot.error() && !changedPage) {
             formValues.clear();
@@ -216,6 +228,8 @@ public final class AdminPanelScreen extends Screen {
         top = (height - panelHeight) / 2;
         left = shellLeft + SIDEBAR_WIDTH;
         panelWidth = shellWidth - SIDEBAR_WIDTH;
+        // Tabbed editors save the open tab: its Save becomes the footer's Save.
+        if (!tabSaves.isEmpty()) footerSave = currentTabSave();
         if (searchOpen) {
             buildSearchWidgets();
             return;
@@ -275,6 +289,144 @@ public final class AdminPanelScreen extends Screen {
     /** The footer's Save button and Ctrl+S. */
     private void save() {
         if (footerSave != null) activate(footerSave);
+    }
+
+    /** Save actions of a tabbed editor by the section they were in; the open tab's one is the footer's Save. */
+    private final Map<String, AdminPanelRegistry.AdminAction> tabSaves = new java.util.LinkedHashMap<>();
+
+    private AdminPanelRegistry.AdminAction currentTabSave() {
+        AdminPanelRegistry.EditorTab tab = openEditorTab();
+        if (tab == null) return null;
+        for (AdminPanelRegistry.EditorCard card : tab.cards()) {
+            AdminPanelRegistry.AdminAction action = tabSaves.get(card.section());
+            if (action != null) return action;
+        }
+        return null;
+    }
+
+    /** The open tab of an editor page with tabs, or null. */
+    private AdminPanelRegistry.EditorTab openEditorTab() {
+        if (snapshot == null || isDashboard() || snapshot.page().layout() != AdminPanelRegistry.PageLayout.EDITOR) return null;
+        return currentEditorTab(editorTabs());
+    }
+
+    /** Whether an entry belongs to the open tab (always, on pages without tabs). */
+    private boolean inOpenTab(AdminPanelRegistry.AdminEntry entry) {
+        AdminPanelRegistry.EditorTab tab = openEditorTab();
+        if (tab == null) return true;
+        String section = editorSection(entry);
+        return tab.cards().stream().anyMatch(card -> card.section().equals(section));
+    }
+
+    /** The source field the open code editor edits: on a CODE page, or in the open tab of a code tab. */
+    private AdminPanelRegistry.AdminField codeField() {
+        if (snapshot == null || isDashboard()) return null;
+        AdminPanelRegistry.AdminPage page = snapshot.page();
+        boolean tab = page.layout() == AdminPanelRegistry.PageLayout.EDITOR && openEditorTab() != null
+                && AdminPanelRegistry.VIEW_CODE.equals(openEditorTab().view());
+        if (page.layout() != AdminPanelRegistry.PageLayout.CODE && !tab) return null;
+        for (AdminPanelRegistry.AdminEntry entry : page.entries()) {
+            if (tab && !inOpenTab(entry)) continue;
+            for (AdminPanelRegistry.AdminField field : entry.fields()) if (isSourceField(field)) return field;
+        }
+        return null;
+    }
+
+    /** True while a code editor fills the page or the open tab. */
+    private boolean codeView() {
+        return codeField() != null;
+    }
+
+    /** The field the open graph tab edits, or null. */
+    private AdminPanelRegistry.AdminField graphField() {
+        AdminPanelRegistry.EditorTab tab = openEditorTab();
+        if (tab == null || !AdminPanelRegistry.VIEW_GRAPH.equals(tab.view())) return null;
+        for (AdminPanelRegistry.AdminEntry entry : snapshot.page().entries()) {
+            if (!inOpenTab(entry)) continue;
+            for (AdminPanelRegistry.AdminField field : entry.fields())
+                if (field.id().equals(AdminPanelRegistry.GRAPH_FIELD)) return field;
+        }
+        return null;
+    }
+
+    /** True while the quest graph fills the open tab. */
+    private boolean graphShown() {
+        return graphEditor != null && graphField() != null;
+    }
+
+    // ---- The visual graph of a graph tab (quests) ----
+
+    private QuestGraphEditor graphEditor;
+    /** The tab a page opened by a link (another quest's graph) starts on. */
+    private static String pendingEditorTab = "", pendingEditorTabPage = "";
+
+    private final QuestGraphEditor.Host graphHost = new QuestGraphEditor.Host() {
+        @Override
+        public <T extends net.minecraft.client.gui.components.AbstractWidget> T add(T widget) {
+            return addRenderableWidget(widget);
+        }
+
+        @Override
+        public void rebuild() { rebuildWidgets(); }
+
+        @Override
+        public void changed(String json) { formValues.put(AdminPanelRegistry.GRAPH_FIELD, json); }
+
+        @Override
+        public void openQuest(String questId) {
+            String prefix = graphLists().getOrDefault("@open", List.of()).stream().findFirst().orElse("");
+            if (prefix.isEmpty()) return;
+            String target = prefix + questId;
+            String tab = editorTab;
+            leave(() -> {
+                flushAutoSave();
+                pendingEditorTabPage = target;
+                pendingEditorTab = tab;
+                request(snapshot.selectedModule(), target);
+            });
+        }
+
+        @Override
+        public boolean typing() { return getFocused() instanceof EditBox; }
+
+        @Override
+        public void unfocus() { setFocused(null); }
+
+        @Override
+        public net.minecraft.client.gui.Font font() { return font; }
+    };
+
+    /** The graph field's suggestions as lists: "list\tvalue" entries by list name. */
+    private Map<String, List<String>> graphLists() {
+        Map<String, List<String>> lists = new java.util.LinkedHashMap<>();
+        AdminPanelRegistry.AdminField field = graphField();
+        if (field == null) return lists;
+        for (String entry : field.suggestions()) {
+            int tab = entry.indexOf('\t');
+            if (tab > 0) lists.computeIfAbsent(entry.substring(0, tab), ignored -> new ArrayList<>()).add(entry.substring(tab + 1));
+        }
+        return lists;
+    }
+
+    private static List<QuestGraphEditor.Link> graphLinks(List<String> values) {
+        List<QuestGraphEditor.Link> links = new ArrayList<>();
+        for (String value : values) {
+            String[] parts = value.split("\t", 3);
+            links.add(new QuestGraphEditor.Link(parts[0], parts.length > 1 ? parts[1] : "", parts.length > 2 ? parts[2] : ""));
+        }
+        return links;
+    }
+
+    private void buildGraphWidgets() {
+        AdminPanelRegistry.AdminField field = graphField();
+        String value = formValues.getOrDefault(field.id(), field.initialValue());
+        if (graphEditor == null || !graphEditor.questId().equals(snapshot.page().id())) {
+            Map<String, List<String>> lists = graphLists();
+            graphEditor = new QuestGraphEditor(graphHost, snapshot.page().id(), value, lists,
+                    graphLinks(lists.getOrDefault("before", List.of())), graphLinks(lists.getOrDefault("after", List.of())));
+        } else if (!value.equals(graphEditor.json())) graphEditor.load(value);
+        int y = contentTop() + 4;
+        graphEditor.init(left + 10, y, panelWidth - 20, top + panelHeight - FOOTER_HEIGHT - 6 - y);
     }
 
     /** Puts every field back to the value the page was opened with. */
@@ -348,6 +500,10 @@ public final class AdminPanelScreen extends Screen {
         // A single Save button of the page moves into the footer; pages with several keep them in their rows.
         long saves = page.entries().stream().flatMap(entry -> entry.actions().stream())
                 .filter(AdminPanelScreen::isSaveAction).count();
+        // Editors with several tabs that each save their own content (a form, a graph, a file): every Save leaves its
+        // row, and the open tab's one becomes the footer's Save.
+        tabSaves.clear();
+        boolean saveByTab = saves > 1 && page.layout() == AdminPanelRegistry.PageLayout.EDITOR && !page.editorTabs().isEmpty();
         List<AdminPanelRegistry.AdminEntry> entries = new ArrayList<>();
         List<AdminPanelRegistry.AdminEntry> danger = new ArrayList<>();
         for (AdminPanelRegistry.AdminEntry entry : page.entries()) {
@@ -359,6 +515,11 @@ public final class AdminPanelScreen extends Screen {
                         && action.targetPage() != null && !action.targetPage().isBlank();
                 if (saves == 1 && isSaveAction(action)) {
                     footerSave = action;
+                    changed = true;
+                    continue;
+                }
+                if (saveByTab && isSaveAction(action)) {
+                    tabSaves.putIfAbsent(entry.section().isBlank() ? editorSection(entry) : entry.section(), action);
                     changed = true;
                     continue;
                 }
@@ -675,13 +836,17 @@ public final class AdminPanelScreen extends Screen {
     private void buildModuleButtons() {
         AdminPanelRegistry.AdminPage page = snapshot.page();
         List<AdminPanelRegistry.AdminEntry> entries = page.entries();
+        if (codeView()) {
+            buildCodeWidgets();
+            return;
+        }
+        if (graphField() != null) {
+            buildGraphWidgets();
+            return;
+        }
         if (page.layout() == AdminPanelRegistry.PageLayout.EDITOR) {
             buildEditorWidgets();
             addSelectOptions();
-            return;
-        }
-        if (page.layout() == AdminPanelRegistry.PageLayout.CODE) {
-            buildCodeWidgets();
             return;
         }
         if (page.layout() == AdminPanelRegistry.PageLayout.PREVIEW_CARDS) {
@@ -717,10 +882,8 @@ public final class AdminPanelScreen extends Screen {
     }
 
     private void buildCodeWidgets() {
-        AdminPanelRegistry.AdminField source = snapshot.page().entries().stream()
-                .flatMap(entry -> entry.fields().stream())
-                .filter(field -> field.id().equals("script_source"))
-                .findFirst().orElseThrow();
+        AdminPanelRegistry.AdminField source = codeField();
+        boolean yaml = source.id().endsWith(YAML_SOURCE);
         int x = left + 14;
         int y = contentTop() + 18;
         int areaWidth = panelWidth - 28;
@@ -733,8 +896,8 @@ public final class AdminPanelScreen extends Screen {
         codeGutterX = x;
         int gutter = codeGutterWidth();
         codeBox = MultiLineEditBox.builder().setX(x + gutter).setY(y)
-                .setPlaceholder(Component.literal("script <id>"))
-                .build(font, editorWidth - gutter, editorHeight, Component.literal("MobForge script source"));
+                .setPlaceholder(Component.literal(yaml ? "id: my_quest" : "script <id>"))
+                .build(font, editorWidth - gutter, editorHeight, Component.literal(yaml ? "Quest file" : "MobForge script source"));
         codeBox.setCharacterLimit(source.maxLength());
         String full = formValues.getOrDefault(source.id(), source.initialValue());
         if (!full.equals(codeFolds.source())) {
@@ -769,6 +932,7 @@ public final class AdminPanelScreen extends Screen {
         addRenderableWidget(codeBox);
         int buttonY = y + editorHeight + 7;
         for (AdminPanelRegistry.AdminEntry entry : snapshot.page().entries()) {
+            if (!inOpenTab(entry)) continue;
             for (AdminPanelRegistry.AdminAction action : entry.actions()) {
                 int buttonWidth = 112;
                 int buttonX = action.wide()
@@ -805,7 +969,8 @@ public final class AdminPanelScreen extends Screen {
             }
             if (field.type() == AdminPanelRegistry.FieldType.SELECT) {
                 String value = formValues.computeIfAbsent(field.id(), ignored -> field.initialValue());
-                Button select = addRenderableWidget(AdminStyle.button(value + " ▾", AdminStyle.Kind.SELECT, ignored -> {
+                Button select = addRenderableWidget(AdminStyle.button(ekuzo.crazyworldprogression.config.Named.nameOf(field.suggestions(), value) + " ▾",
+                        AdminStyle.Kind.SELECT, ignored -> {
                     expandedSelect = field.id().equals(expandedSelect) ? null : field.id();
                     rebuildWidgets();
                 }, x, fieldY, fieldWidth, 20));
@@ -818,14 +983,19 @@ public final class AdminPanelScreen extends Screen {
                     Component.literal(field.label()));
             box.setMaxLength(field.maxLength());
             box.setHint(Component.literal(field.placeholder()));
-            box.setValue(formValues.getOrDefault(field.id(), field.initialValue()));
-            box.changed = !box.getValue().equals(field.initialValue());
+            // Names instead of IDs: the box shows a suggestion's name, the form keeps its ID.
+            String stored = formValues.getOrDefault(field.id(), field.initialValue());
+            String shownName = ekuzo.crazyworldprogression.config.Named.nameOf(field.suggestions(), stored);
+            // A name longer than the box allows would be cut and no longer find its ID: then the ID shows.
+            box.setValue(shownName.length() <= field.maxLength() ? shownName : stored);
+            box.changed = !stored.equals(field.initialValue());
             box.setResponder(value -> {
-                box.changed = !value.equals(field.initialValue());
-                formValues.put(field.id(), value);
+                String id = ekuzo.crazyworldprogression.config.Named.idOf(field.suggestions(), value);
+                box.changed = !id.equals(field.initialValue());
+                formValues.put(field.id(), id);
                 updateSuggestion(box, field, value);
                 updateDropdown(field, value);
-                queueAutoSave(field.id(), value, false);
+                queueAutoSave(field.id(), id, false);
             });
             updateSuggestion(box, field, box.getValue());
             editBoxes.put(field.id(), box);
@@ -838,14 +1008,14 @@ public final class AdminPanelScreen extends Screen {
     private void addSelectOptions() {
         if (selectAnchor == null) return;
         int optionHeight = 20;
-        int totalHeight = selectAnchor.field().suggestions().size() * optionHeight;
+        // Options always open downward, below the field.
         int y = selectAnchor.y() + 20;
-        if (y + totalHeight > top + panelHeight - FOOTER_HEIGHT) y = selectAnchor.y() - totalHeight;
         for (String option : selectAnchor.field().suggestions()) {
             int optionY = y;
-            addRenderableWidget(AdminStyle.button(option, AdminStyle.Kind.OPTION, ignored -> {
-                formValues.put(selectAnchor.field().id(), option);
-                queueAutoSave(selectAnchor.field().id(), option, true);
+            String optionId = ekuzo.crazyworldprogression.config.Named.id(option);
+            addRenderableWidget(AdminStyle.button(ekuzo.crazyworldprogression.config.Named.name(option), AdminStyle.Kind.OPTION, ignored -> {
+                formValues.put(selectAnchor.field().id(), optionId);
+                queueAutoSave(selectAnchor.field().id(), optionId, true);
                 expandedSelect = null;
                 rebuildWidgets();
             }, selectAnchor.x(), optionY, selectAnchor.width(), optionHeight));
@@ -880,6 +1050,19 @@ public final class AdminPanelScreen extends Screen {
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT && expandedSelect == null && !dropdownVisible()) {
             if (clickSidebar(event.x(), event.y())) return true;
         }
+        if (graphShown() && !searchOpen) {
+            if (graphEditor.menuOpen()) return graphEditor.clickMenu(event.x(), event.y());
+            if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT && graphEditor.clickDropdown(event.x(), event.y())) return true;
+            if (dropdownVisible() && event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+                int row = dropdownRowAt(event.x(), event.y());
+                if (row >= 0) {
+                    acceptDropdown(row);
+                    return true;
+                }
+            }
+            if (super.mouseClicked(event, doubleClick)) return true;
+            return graphEditor.mouseClicked(event.x(), event.y(), event.button());
+        }
         if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             if (clickCodeGutter(event.x(), event.y())) return true;
             int codeRow = codeMatchRowAt(event.x(), event.y());
@@ -897,11 +1080,10 @@ public final class AdminPanelScreen extends Screen {
             int count = selectAnchor.field().suggestions().size();
             int totalHeight = count * 20;
             int y = selectAnchor.y() + 20;
-            if (y + totalHeight > top + panelHeight - FOOTER_HEIGHT) y = selectAnchor.y() - totalHeight;
             if (event.x() >= selectAnchor.x() && event.x() < selectAnchor.x() + selectAnchor.width()
                     && event.y() >= y && event.y() < y + totalHeight) {
                 int index = ((int) event.y() - y) / 20;
-                String option = selectAnchor.field().suggestions().get(index);
+                String option = ekuzo.crazyworldprogression.config.Named.id(selectAnchor.field().suggestions().get(index));
                 formValues.put(selectAnchor.field().id(), option);
                 queueAutoSave(selectAnchor.field().id(), option, true);
                 expandedSelect = null;
@@ -914,12 +1096,18 @@ public final class AdminPanelScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        return super.mouseReleased(panelMouseEvent(event));
+        MouseButtonEvent panel = panelMouseEvent(event);
+        if (graphShown() && graphEditor.mouseReleased(panel.x(), panel.y())) return true;
+        return super.mouseReleased(panel);
     }
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-        return super.mouseDragged(panelMouseEvent(event), dragX / panelRenderScale, dragY / panelRenderScale);
+        MouseButtonEvent panel = panelMouseEvent(event);
+        if (graphShown() && graphEditor.dragging()
+                && graphEditor.mouseDragged(panel.x(), panel.y(), dragX / panelRenderScale, dragY / panelRenderScale))
+            return true;
+        return super.mouseDragged(panel, dragX / panelRenderScale, dragY / panelRenderScale);
     }
 
     private MouseButtonEvent panelMouseEvent(MouseButtonEvent event) {
@@ -991,6 +1179,11 @@ public final class AdminPanelScreen extends Screen {
 
     // Require a deliberate second click for destructive controls before sending them to the server.
     private void activate(AdminPanelRegistry.AdminAction action) {
+        // The graph checks its nodes first and shows what is wrong instead of sending a quest the server refuses.
+        if (action == footerSave && graphShown() && graphEditor.problemBeforeSave() != null) {
+            afterSave = null;
+            return;
+        }
         if (action.targetPage() != null && !action.targetPage().isBlank()) {
             leave(() -> {
                 flushAutoSave();
@@ -1029,7 +1222,7 @@ public final class AdminPanelScreen extends Screen {
     private void sendAction(AdminPanelRegistry.AdminAction action) {
         ekuzo.crazyworldprogression.client.CwpClientPayloads.send(new AdminPanelNetworking.ExecuteActionPayload(
                 snapshot.selectedModule(), snapshot.page().id(), action.id(),
-                AdminPanelNetworking.encodeValues(formValues)));
+                AdminPanelNetworking.encodeValues(outgoing(formValues, action))));
     }
 
     // Debounce text edits while applying discrete dropdown choices immediately.
@@ -1075,12 +1268,15 @@ public final class AdminPanelScreen extends Screen {
         graphics.fill(shellLeft + SIDEBAR_WIDTH - 1, top, shellLeft + SIDEBAR_WIDTH, top + panelHeight, 0xFF2A2F3A);
         graphics.fill(shellLeft, top, shellLeft + 2, top + panelHeight, 0xFF7C5CDA);
         renderSidebar(graphics, panelMouseX, panelMouseY);
+        renderMouseX = panelMouseX;
+        renderMouseY = panelMouseY;
         if (isDashboard()) renderDashboard(graphics);
         else renderEntries(graphics);
         renderHeader(graphics);
         renderFooter(graphics);
         if (searchOpen) renderSearch(graphics, panelMouseX, panelMouseY);
         super.extractRenderState(graphics, panelMouseX, panelMouseY, delta);
+        if (!searchOpen && !isDashboard() && graphShown()) graphEditor.renderOverlay(graphics, panelMouseX, panelMouseY);
         if (!searchOpen) renderChangedFields(graphics);
         if (isDashboard() && !searchOpen) renderModuleIcons(graphics);
         renderCodeText(graphics);
@@ -1089,6 +1285,9 @@ public final class AdminPanelScreen extends Screen {
         renderDropdown(graphics, (int) (mouseX / panelRenderScale), (int) (mouseY / panelRenderScale));
         graphics.pose().popMatrix();
     }
+
+    /** The mouse in panel units while a frame is drawn. */
+    private int renderMouseX, renderMouseY;
 
     /** Back (a widget) at the top left, then where the page lives, its title with a save-state chip, its subtitle. */
     private void renderHeader(GuiGraphicsExtractor graphics) {
@@ -1210,7 +1409,19 @@ public final class AdminPanelScreen extends Screen {
 
     // Render visible status entries with severity accents and concise secondary text.
     private void renderEntries(GuiGraphicsExtractor graphics) {
-        if (snapshot.page().layout() == AdminPanelRegistry.PageLayout.CODE) {
+        if (graphShown()) {
+            if (editorStripShown()) {
+                int lineY = top + HEADER_HEIGHT + EDITOR_TAB_STRIP;
+                graphics.fill(left + 10, lineY, left + panelWidth - 10, lineY + 1, AdminStyle.BORDER);
+            }
+            graphEditor.render(graphics, renderMouseX, renderMouseY);
+            return;
+        }
+        if (codeView()) {
+            if (editorStripShown()) {
+                int lineY = top + HEADER_HEIGHT + EDITOR_TAB_STRIP;
+                graphics.fill(left + 10, lineY, left + panelWidth - 10, lineY + 1, AdminStyle.BORDER);
+            }
             int headerWidth = panelWidth - 32;
             if (codeFindMode != 0 && codeFindBox != null) {
                 String label = codeFindMode == 1 ? "Find (Enter next, Shift+Enter back, Esc closes)" : "Go to line (Enter)";
@@ -1220,6 +1431,7 @@ public final class AdminPanelScreen extends Screen {
             }
             String header = codeProblem != null
                     ? "⚠ " + (codeProblem.line() > 0 ? "Line " + codeProblem.line() + ": " : "") + codeProblem.message()
+                    : yamlCode() ? "Tab indents · Ctrl+K C / U comment · Ctrl+F find · Ctrl+G line · Ctrl+P position · Ctrl+Z undo"
                     : "Tab completes · Ctrl+K C / U comment · Ctrl+F find · Ctrl+G line · Ctrl+P position · Ctrl+Z undo";
             if (headerWidth > 20)
                 graphics.text(font, Component.literal(trim(header, headerWidth)), left + 16, contentTop() + 4,
@@ -1485,7 +1697,8 @@ public final class AdminPanelScreen extends Screen {
         AdminPanelRegistry.AdminPage page = snapshot.page();
         if (!editorTabPage.equals(page.id())) {
             editorTabPage = page.id();
-            editorTab = "";
+            editorTab = page.id().equals(pendingEditorTabPage) ? pendingEditorTab : "";
+            pendingEditorTabPage = "";
             cardScroll.clear();
         }
         // A tab none of whose cards has rows on this page is left out.
@@ -1534,11 +1747,28 @@ public final class AdminPanelScreen extends Screen {
             int width = font.width(tab.label()) + 20;
             addRenderableWidget(AdminStyle.button(tab.label(), selected ? AdminStyle.Kind.TAB_SELECTED : AdminStyle.Kind.TAB,
                     ignored -> {
-                        editorTab = tab.id();
-                        cardScroll.clear();
-                        scroll = 0;
-                        expandedSelect = null;
-                        rebuildWidgets();
+                        if (tab == current) return;
+                        Runnable open = () -> {
+                            editorTab = tab.id();
+                            cardScroll.clear();
+                            scroll = 0;
+                            expandedSelect = null;
+                            closeDropdown();
+                            rebuildWidgets();
+                        };
+                        // Tabs that save their own content (form, graph, file) show the same quest: unsaved changes in
+                        // one are saved or dropped before another opens, so no tab shows an outdated copy.
+                        if (tabSaves.isEmpty() || !hasUnsavedChanges()) {
+                            open.run();
+                            return;
+                        }
+                        leave(() -> {
+                            formValues.clear();
+                            pendingAutoValues.clear();
+                            codeFolds.reset("");
+                            seedFormValues();
+                            open.run();
+                        });
                     }, x, y, width, EDITOR_TAB_STRIP - 2));
             x += width + 2;
         }
@@ -1725,7 +1955,7 @@ public final class AdminPanelScreen extends Screen {
         double total = 0;
         for (int index = 0; index < count; index++) {
             AdminPanelRegistry.AdminField field = fields.get(index);
-            int longest = field.suggestions().stream().mapToInt(font::width).max().orElse(0);
+            int longest = field.suggestions().stream().mapToInt(value -> font.width(ekuzo.crazyworldprogression.config.Named.name(value))).max().orElse(0);
             switch (field.type()) {
                 case SELECT -> {
                     weights[index] = 1.2;
@@ -1780,7 +2010,11 @@ public final class AdminPanelScreen extends Screen {
             navScroll = Math.max(0, Math.min(maxScroll, navScroll - (int) Math.signum(verticalAmount) * NAV_ROW_HEIGHT * 2));
             return true;
         }
-        if (!isDashboard() && snapshot.page().layout() == AdminPanelRegistry.PageLayout.EDITOR) {
+        if (graphShown()) {
+            graphEditor.mouseScrolled(mouseX, mouseY, verticalAmount);
+            return true;
+        }
+        if (!isDashboard() && snapshot.page().layout() == AdminPanelRegistry.PageLayout.EDITOR && !codeView()) {
             editorPlacements();
             // Over a card that holds more than it shows, the wheel scrolls that card.
             for (EditorBox box : editorBoxes) {
@@ -1859,6 +2093,8 @@ public final class AdminPanelScreen extends Screen {
             openSearch();
             return true;
         }
+        if (graphShown() && !dropdownVisible() && graphEditor.keyPressed(event.key(), getFocused() instanceof EditBox))
+            return true;
         if (codeBox != null && codeFindBox != null && codeFindBox.visible && codeFindBox.isFocused()
                 && codeFindKey(event)) return true;
         if (codeBox != null && codeBox.isFocused() && !updateCodeMatches().isEmpty()) {
@@ -1930,6 +2166,10 @@ public final class AdminPanelScreen extends Screen {
      */
     private void completeCode() {
         MultilineTextField field = ((MultiLineEditBoxAccessor) codeBox).cwp$textField();
+        if (yamlCode()) {
+            field.insertText("  ");
+            return;
+        }
         String source = field.value();
         int cursor = field.cursor();
         CodeInsertion insertion = pendingInsertion(source, cursor);
@@ -2011,7 +2251,7 @@ public final class AdminPanelScreen extends Screen {
      * Recomputed only when the typed text or the input changes.
      */
     private List<String> updateCodeMatches() {
-        if (codeBox == null || !codeBox.isFocused()) return codeMatches = List.of();
+        if (codeBox == null || !codeBox.isFocused() || yamlCode()) return codeMatches = List.of();
         MultilineTextField field = ((MultiLineEditBoxAccessor) codeBox).cwp$textField();
         String source = field.value();
         int cursor = field.cursor();
@@ -2038,7 +2278,11 @@ public final class AdminPanelScreen extends Screen {
     /** IDs for one value list: from the client's registries, the script itself, or what the server sent. */
     private List<String> codeValues(String list, String source) {
         if (ScriptSignatures.SCRIPT_VALUES.contains(list)) return ScriptSignatures.scriptValues(list, source);
-        if (!ScriptSignatures.CLIENT_VALUES.contains(list)) return codeValues.getOrDefault(list, List.of());
+        // Server lists can carry names: the editor offers and inserts the names (saving turns them into IDs).
+        if (!ScriptSignatures.CLIENT_VALUES.contains(list))
+            return withRegistryNames(codeValues.getOrDefault(list, List.of())).stream().map(ekuzo.crazyworldprogression.config.Named::name).toList();
+        if (list.equals("item") || list.equals("entity"))
+            return scriptLists(List.of()).get(list).stream().map(ekuzo.crazyworldprogression.config.Named::name).toList();
         return CLIENT_VALUE_CACHE.computeIfAbsent(list, ignored -> {
             var registry = switch (list) {
                 case "sound" -> BuiltInRegistries.SOUND_EVENT.keySet();
@@ -2094,8 +2338,8 @@ public final class AdminPanelScreen extends Screen {
         if (cursor == null) return null;
         int height = codeMatches.size() * DROPDOWN_ROW_HEIGHT;
         int x = Math.min(cursor[0], codeBox.getX() + codeBox.getWidth() - codeMatchWidth());
+        // Suggestions always open downward, below the line being typed.
         int y = cursor[1] + font.lineHeight + 2;
-        if (y + height > top + panelHeight - 4) y = cursor[1] - height - 2;
         return new int[] {Math.max(codeBox.getX(), x), y};
     }
 
@@ -2252,6 +2496,63 @@ public final class AdminPanelScreen extends Screen {
 
     // ---- Source editor: colors, problems, undo, find, comments and indentation ----
 
+    /** YAML colors: comments, keys, list dashes, numbers, booleans and quoted text. */
+    private static List<ScriptEditorText.Span> yamlHighlight(String line) {
+        List<ScriptEditorText.Span> spans = new ArrayList<>();
+        int length = line.length();
+        int comment = -1;
+        boolean quoted = false;
+        char quote = 0;
+        for (int i = 0; i < length; i++) {
+            char c = line.charAt(i);
+            if (quoted) { if (c == quote) quoted = false; continue; }
+            if (c == '"' || c == '\'') { quoted = true; quote = c; continue; }
+            if (c == '#' && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) { comment = i; break; }
+        }
+        int end = comment < 0 ? length : comment;
+        int index = 0;
+        while (index < end && line.charAt(index) == ' ') index++;
+        if (index < end && line.charAt(index) == '-' && (index + 1 == end || line.charAt(index + 1) == ' ')) {
+            spans.add(new ScriptEditorText.Span(0, index + 1, ScriptEditorText.Kind.KEYWORD));
+            index++;
+        } else if (index > 0) spans.add(new ScriptEditorText.Span(0, index, ScriptEditorText.Kind.TEXT));
+        int colon = -1;
+        for (int i = index; i < end; i++) {
+            char c = line.charAt(i);
+            if (c == '"' || c == '\'' || c == '{' || c == '[') break;
+            if (c == ':' && (i + 1 == end || line.charAt(i + 1) == ' ')) { colon = i; break; }
+        }
+        if (colon > index) {
+            spans.add(new ScriptEditorText.Span(index, colon, ScriptEditorText.Kind.ARGUMENT));
+            index = colon;
+        }
+        if (index < end) {
+            String value = line.substring(index, end).replaceFirst("^:", "").trim();
+            ScriptEditorText.Kind kind = value.startsWith("\"") || value.startsWith("'") ? ScriptEditorText.Kind.STRING
+                    : value.matches("-?[0-9]+(\\.[0-9]+)?") ? ScriptEditorText.Kind.NUMBER
+                    : value.equals("true") || value.equals("false") ? ScriptEditorText.Kind.KEYWORD
+                    : ScriptEditorText.Kind.TEXT;
+            spans.add(new ScriptEditorText.Span(index, end, kind));
+        }
+        if (comment >= 0) spans.add(new ScriptEditorText.Span(comment, length, ScriptEditorText.Kind.COMMENT));
+        return spans;
+    }
+
+    /** The first YAML syntax problem in the text, with its line, or null. */
+    private static ScriptEditorText.Problem yamlProblem(String source) {
+        try {
+            new org.yaml.snakeyaml.Yaml(new org.yaml.snakeyaml.constructor.SafeConstructor(
+                    new org.yaml.snakeyaml.LoaderOptions())).load(source);
+            return null;
+        } catch (org.yaml.snakeyaml.error.MarkedYAMLException exception) {
+            var mark = exception.getProblemMark();
+            String problem = exception.getProblem() == null ? "YAML error" : exception.getProblem();
+            return new ScriptEditorText.Problem(mark == null ? -1 : mark.getLine() + 1, problem);
+        } catch (RuntimeException exception) {
+            return new ScriptEditorText.Problem(-1, exception.getMessage() == null ? "YAML error" : exception.getMessage());
+        }
+    }
+
     private static int codeColor(ScriptEditorText.Kind kind) {
         return switch (kind) {
             case KEYWORD -> 0xFFC586C0;
@@ -2272,11 +2573,12 @@ public final class AdminPanelScreen extends Screen {
         String[] lines = value.split("\n", -1);
         codeSpans = new ArrayList<>(lines.length);
         codeGuides = new int[lines.length];
-        for (String line : lines) codeSpans.add(ScriptEditorText.highlight(line));
+        boolean yaml = yamlCode();
+        for (String line : lines) codeSpans.add(yaml ? yamlHighlight(line) : ScriptEditorText.highlight(line));
         int next = 0;
         for (int line = lines.length - 1; line >= 0; line--) {
             if (lines[line].isBlank()) codeGuides[line] = next;
-            else codeGuides[line] = next = ScriptEditorText.indent(lines[line]) / 4;
+            else codeGuides[line] = next = ScriptEditorText.indent(lines[line]) / (yaml ? 2 : 4);
         }
         // A blank line takes the smaller depth of the lines around it.
         int previous = 0;
@@ -2367,6 +2669,10 @@ public final class AdminPanelScreen extends Screen {
         String source = codeFolds.source();
         if (source.equals(codeProblemSource)) return;
         codeProblemSource = source;
+        if (yamlCode()) {
+            codeProblem = yamlProblem(source);
+            return;
+        }
         try {
             CODE_CHECK.decode(source);
             codeProblem = null;
@@ -2517,6 +2823,12 @@ public final class AdminPanelScreen extends Screen {
             if (hit instanceof BlockHitResult block && hit.getType() != HitResult.Type.MISS) pos = block.getBlockPos();
         }
         MultilineTextField field = ((MultiLineEditBoxAccessor) codeBox).cwp$textField();
+        if (yamlCode()) {
+            codeBreakUndo = true;
+            field.insertText("{x: " + pos.getX() + ", y: " + pos.getY() + ", z: " + pos.getZ() + "}");
+            codeBreakUndo = true;
+            return;
+        }
         int[] existing = ScriptEditorText.position(field.value(), field.cursor());
         if (existing != null) selectCode(field, existing[0], existing[1]);
         codeBreakUndo = true;
@@ -2698,6 +3010,29 @@ public final class AdminPanelScreen extends Screen {
         int x = codeHintX, y = codeHintY, right = codeHintX + codeHintWidth, bottom = codeHintY + codeHintHeight;
         graphics.fill(x, y, right, bottom, 0xFF1A1E26);
         graphics.fill(x, y, right, y + 1, 0xFF2C3240);
+        if (yamlCode()) {
+            HintWriter out = new HintWriter(graphics, x + 7, y + 6, codeHintWidth - 14, bottom - 4);
+            out.line("Quest file", 0xFFE1D8FF);
+            out.gap();
+            out.wrap("Top: id, title, description, chain, order, giver, requires, repeatable, hidden, daily, scope, start, "
+                    + "steps, rewards, outcomes.", 0xFFA7AFBA);
+            out.gap();
+            out.line("Step types", 0xFFAEB6C2);
+            out.wrap("talk (npc, complete: open/action), kill (entity, count), reach (location), deliver (npc, item, "
+                    + "count), harvest (crop, count), defend / escort (npc), dungeon_phase (dungeon, encounter), script.",
+                    0xFF8E96A3);
+            out.gap();
+            out.line("Every step", 0xFFAEB6C2);
+            out.wrap("id, text, type, location {x, y, z, radius}, rewards, next (a step id or end), outcome, reset_to.",
+                    0xFF8E96A3);
+            out.gap();
+            out.line("Rewards", 0xFFAEB6C2);
+            out.wrap("currency + amount, item + count, skill_xp + amount, reputation + amount, loot_pool, loot_table, "
+                    + "clan_xp.", 0xFF8E96A3);
+            out.gap();
+            out.wrap("The editor key holds the graph's node positions.", 0xFF8E96A3);
+            return;
+        }
         MultilineTextField field = ((MultiLineEditBoxAccessor) codeBox).cwp$textField();
         ScriptSignatures.Context context = ScriptSignatures.at(field.value(), field.cursor());
         HintWriter out = new HintWriter(graphics, x + 7, y + 6, codeHintWidth - 14, bottom - 4);
@@ -2869,7 +3204,143 @@ public final class AdminPanelScreen extends Screen {
      * Remembers the page as sent and returns what is shown: without the "Create …" card (the strip's "+" replaces
      * it) and, on a category tab, without the objects of other categories. Other cards (Active, info) always stay.
      */
+    /** A script's source arrives with IDs; the editor shows known ones as names (ScriptNames), saving turns them back. */
+    /** The in-game name of an item or entity type ID, or null when it is neither. */
+    private static String registryName(String id) {
+        return REGISTRY_NAMES.computeIfAbsent(id, key -> {
+            Identifier parsed = Identifier.tryParse(key);
+            if (parsed == null) return "";
+            if (BuiltInRegistries.ITEM.containsKey(parsed) && !parsed.getPath().equals("air"))
+                return new ItemStack(BuiltInRegistries.ITEM.getValue(parsed)).getHoverName().getString();
+            if (BuiltInRegistries.ENTITY_TYPE.containsKey(parsed))
+                return BuiltInRegistries.ENTITY_TYPE.getValue(parsed).getDescription().getString();
+            return "";
+        });
+    }
+
+    private static final Map<String, String> REGISTRY_NAMES = new HashMap<>();
+
+    /** Suggestions with names: item and entity IDs get their in-game name (entries with a name keep it). */
+    private static List<String> withRegistryNames(List<String> suggestions) {
+        boolean any = false;
+        for (String entry : suggestions)
+            if (!ekuzo.crazyworldprogression.config.Named.named(entry) && !registryName(entry).isEmpty()) { any = true; break; }
+        if (!any) return suggestions;
+        Map<String, String> names = new java.util.LinkedHashMap<>();
+        for (String entry : suggestions)
+            names.put(ekuzo.crazyworldprogression.config.Named.id(entry), ekuzo.crazyworldprogression.config.Named.named(entry) ? ekuzo.crazyworldprogression.config.Named.name(entry) : registryName(entry));
+        return ekuzo.crazyworldprogression.config.Named.list(names);
+    }
+
+    /** The script editor's value lists with names: the server's, plus items and entity types from the game. */
+    private static Map<String, List<String>> scriptLists(List<String> suggestions) {
+        Map<String, List<String>> lists = new HashMap<>();
+        ScriptNames.lists(suggestions).forEach((list, values) -> lists.put(list, withRegistryNames(values)));
+        lists.put("item", CLIENT_NAMED.computeIfAbsent("item", ignored -> withRegistryNames(
+                BuiltInRegistries.ITEM.keySet().stream().map(Identifier::toString).sorted().toList())));
+        lists.put("entity", CLIENT_NAMED.computeIfAbsent("entity", ignored -> withRegistryNames(
+                BuiltInRegistries.ENTITY_TYPE.keySet().stream().map(Identifier::toString).sorted().toList())));
+        return lists;
+    }
+
+    private static final Map<String, List<String>> CLIENT_NAMED = new HashMap<>();
+
+    private static AdminPanelNetworking.PanelSnapshot namedCode(AdminPanelNetworking.PanelSnapshot value) {
+        if (value == null || value.page() == null) return value;
+        AdminPanelRegistry.AdminPage source = value.page();
+        boolean changed = false;
+        // Several rows may use the same field ID (one "speed" per road block): each row gets its own value here
+        // ("speed#3"), and an action sends its own row's values under the plain ID (see outgoing).
+        Map<String, Integer> uses = new HashMap<>();
+        for (AdminPanelRegistry.AdminEntry entry : source.entries())
+            for (AdminPanelRegistry.AdminField field : entry.fields()) uses.merge(field.id(), 1, Integer::sum);
+        List<AdminPanelRegistry.AdminEntry> entries = new ArrayList<>();
+        int entryIndex = -1;
+        for (AdminPanelRegistry.AdminEntry entry : source.entries()) {
+            entryIndex++;
+            List<AdminPanelRegistry.AdminField> fields = new ArrayList<>();
+            boolean entryChanged = false;
+            for (AdminPanelRegistry.AdminField field : entry.fields()) {
+                if (uses.getOrDefault(field.id(), 0) > 1 && field.type() != AdminPanelRegistry.FieldType.READ_ONLY) {
+                    field = new AdminPanelRegistry.AdminField(field.id() + ROW_SCOPE + entryIndex, field.label(),
+                            field.placeholder(), field.initialValue(), field.maxLength(), field.suggestions(), field.type());
+                    entryChanged = true;
+                }
+                boolean plain = (field.type() == AdminPanelRegistry.FieldType.TEXT || field.type() == AdminPanelRegistry.FieldType.SELECT)
+                        && !field.id().equals("script_source") && !field.id().equals(AdminPanelRegistry.GRAPH_FIELD)
+                        && !field.id().endsWith(YAML_SOURCE);
+                if (plain && !field.suggestions().isEmpty()) {
+                    // Item and entity IDs in a suggestion list show their in-game names too.
+                    List<String> named = withRegistryNames(field.suggestions());
+                    if (named != field.suggestions()) {
+                        field = new AdminPanelRegistry.AdminField(field.id(), field.label(), field.placeholder(),
+                                field.initialValue(), field.maxLength(), named, field.type());
+                        entryChanged = true;
+                    }
+                }
+                if (field.id().equals("script_source")) {
+                    String shown = ScriptNames.toNames(field.initialValue(), scriptLists(field.suggestions()));
+                    if (!shown.equals(field.initialValue()) && shown.length() <= field.maxLength()) {
+                        field = new AdminPanelRegistry.AdminField(field.id(), field.label(), field.placeholder(), shown,
+                                field.maxLength(), field.suggestions(), field.type());
+                        entryChanged = true;
+                    }
+                }
+                fields.add(field);
+            }
+            if (entryChanged) {
+                changed = true;
+                entry = new AdminPanelRegistry.AdminEntry(entry.title(), entry.detail(), entry.tone(), fields, entry.actions(),
+                        entry.section(), entry.preview());
+            }
+            entries.add(entry);
+        }
+        if (!changed) return value;
+        return new AdminPanelNetworking.PanelSnapshot(value.modules(), value.selectedModule(),
+                new AdminPanelRegistry.AdminPage(source.id(), source.title(), source.subtitle(), source.tabs(), entries,
+                        source.layout(), source.autoAction(), source.editorTabs()), value.notice(), value.error(), value.navigation());
+    }
+
+    /** Marks a field ID that several rows of a page share, scoped to one row: "speed#3". */
+    private static final String ROW_SCOPE = "#";
+
+    /**
+     * What the server gets for an action: row-scoped fields go back to their plain ID, with the values of the row
+     * the action belongs to; the script source has its names turned back into IDs.
+     */
+    private Map<String, String> outgoing(Map<String, String> values, AdminPanelRegistry.AdminAction action) {
+        Map<String, String> plain = new java.util.HashMap<>();
+        values.forEach((key, value) -> {
+            if (!key.contains(ROW_SCOPE)) plain.put(key, value);
+        });
+        if (action != null && snapshot != null && snapshot.page() != null)
+            for (AdminPanelRegistry.AdminEntry entry : snapshot.page().entries()) {
+                if (!entry.actions().contains(action)) continue;
+                for (AdminPanelRegistry.AdminField field : entry.fields()) {
+                    int at = field.id().indexOf(ROW_SCOPE);
+                    if (at > 0) plain.put(field.id().substring(0, at), values.getOrDefault(field.id(), field.initialValue()));
+                }
+                break;
+            }
+        return outgoing(plain);
+    }
+
+    /** What the server gets: the script source with names turned back into IDs. */
+    private Map<String, String> outgoing(Map<String, String> values) {
+        String script = values.get("script_source");
+        if (script == null || snapshot == null || snapshot.page() == null) return values;
+        for (AdminPanelRegistry.AdminEntry entry : snapshot.page().entries())
+            for (AdminPanelRegistry.AdminField field : entry.fields())
+                if (field.id().equals("script_source")) {
+                    Map<String, String> copy = new java.util.HashMap<>(values);
+                    copy.put("script_source", ScriptNames.toIds(script, scriptLists(field.suggestions())));
+                    return copy;
+                }
+        return values;
+    }
+
     private AdminPanelNetworking.PanelSnapshot categoryFiltered(AdminPanelNetworking.PanelSnapshot value) {
+        value = namedCode(value);
         fullSnapshot = value;
         if (value == null || value.page() == null) return value;
         String page = value.selectedModule() + "|" + value.page().id();
@@ -2880,20 +3351,34 @@ public final class AdminPanelScreen extends Screen {
         if (!hasCategoryStrip()) return value;
         if (!categoryTabs().contains(categoryTab)) categoryTab = "";
         AdminPanelRegistry.AdminEntry create = createCard();
-        String shown = categoryTab.isEmpty() ? null
-                : categoryTab.equals(UNCATEGORIZED) ? UNCATEGORIZED : CATEGORY_PREFIX + categoryTab;
+        String shown = categoryTab.isEmpty() ? null : categoryTab;
         AdminPanelRegistry.AdminPage source = value.page();
         List<AdminPanelRegistry.AdminEntry> entries = source.entries().stream()
                 .filter(entry -> entry != create)
-                .filter(entry -> shown == null || !isCategorySection(entry.section()) || entry.section().equals(shown))
+                .filter(entry -> shown == null || !isCategorySection(entry.section())
+                        || categoryOf(entry.section()).equals(shown))
                 .toList();
         return new AdminPanelNetworking.PanelSnapshot(value.modules(), value.selectedModule(),
                 new AdminPanelRegistry.AdminPage(source.id(), source.title(), source.subtitle(), source.tabs(), entries,
                         source.layout(), source.autoAction(), source.editorTabs()), value.notice(), value.error(), value.navigation());
     }
 
+    /**
+     * A card filed under a category: "📁 Name", or "Uncategorized". Either may carry a group inside the category
+     * after " › " (such as the quests of one chain): "📁 Name › Group".
+     */
     private static boolean isCategorySection(String section) {
-        return section.startsWith(CATEGORY_PREFIX) || section.equals(UNCATEGORIZED);
+        return section.startsWith(CATEGORY_PREFIX) || section.equals(UNCATEGORIZED)
+                || section.startsWith(UNCATEGORIZED + SUBGROUP);
+    }
+
+    private static final String SUBGROUP = " › ";
+
+    /** The category of a category section, without the folder mark and the group inside it. */
+    private static String categoryOf(String section) {
+        String name = section.startsWith(CATEGORY_PREFIX) ? section.substring(CATEGORY_PREFIX.length()) : section;
+        int group = name.indexOf(SUBGROUP);
+        return group < 0 ? name : name.substring(0, group);
     }
 
     /** List pages whose cards can have categories, or that create objects, get the strip (always, even with none). */
@@ -2925,8 +3410,8 @@ public final class AdminPanelScreen extends Screen {
         java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
         boolean uncategorized = false;
         for (AdminPanelRegistry.AdminEntry entry : fullSnapshot.page().entries()) {
-            if (entry.section().startsWith(CATEGORY_PREFIX)) names.add(entry.section().substring(CATEGORY_PREFIX.length()));
-            else if (entry.section().equals(UNCATEGORIZED)) uncategorized = true;
+            if (entry.section().startsWith(CATEGORY_PREFIX)) names.add(categoryOf(entry.section()));
+            else if (isCategorySection(entry.section())) uncategorized = true;
         }
         List<String> tabs = new ArrayList<>(names);
         if (uncategorized) tabs.add(UNCATEGORIZED);
@@ -3061,7 +3546,7 @@ public final class AdminPanelScreen extends Screen {
     private static String completion(AdminPanelRegistry.AdminField field, String value) {
         if (field == null || value == null) return null;
         String normalized = value.toLowerCase(java.util.Locale.ROOT);
-        return field.suggestions().stream().filter(candidate ->
+        return field.suggestions().stream().map(ekuzo.crazyworldprogression.config.Named::name).filter(candidate ->
                 candidate.toLowerCase(java.util.Locale.ROOT).startsWith(normalized)).findFirst().orElse(null);
     }
 
@@ -3148,23 +3633,30 @@ public final class AdminPanelScreen extends Screen {
      */
     private void updateDropdown(AdminPanelRegistry.AdminField field, String value, boolean focused) {
         if (value == null) value = "";
-        boolean showAll = value.isBlank() || focused && field.suggestions().contains(value);
+        boolean exact = ekuzo.crazyworldprogression.config.Named.exact(field.suggestions(), value);
+        boolean showAll = value.isBlank() || focused && exact;
         if (field.type() != AdminPanelRegistry.FieldType.TEXT || field.suggestions().isEmpty()
-                || !showAll && field.suggestions().contains(value)) {
+                || !showAll && exact) {
             if (field.id().equals(dropdownField)) closeDropdown();
             return;
         }
+        EditBox anchor = editBoxes.get(field.id());
+        int rows = anchor == null ? DROPDOWN_ROWS : dropdownRows(anchor);
         if (showAll) {
-            dropdownMatches = field.suggestions().stream().limit(DROPDOWN_ROWS).toList();
+            dropdownMatches = field.suggestions().stream().limit(rows).toList();
             dropdownField = field.id();
-            dropdownIndex = Math.max(0, dropdownMatches.indexOf(value));
+            String typed = value;
+            dropdownIndex = 0;
+            for (int index = 0; index < dropdownMatches.size(); index++)
+                if (displayName(dropdownMatches.get(index)).equals(typed) || ekuzo.crazyworldprogression.config.Named.id(dropdownMatches.get(index)).equals(typed))
+                    dropdownIndex = index;
             return;
         }
         String query = value.trim().toLowerCase(java.util.Locale.ROOT);
         record Match(String candidate, int score) { }
         List<Match> matches = new ArrayList<>();
         for (String candidate : field.suggestions()) {
-            String id = candidate.toLowerCase(java.util.Locale.ROOT);
+            String id = ekuzo.crazyworldprogression.config.Named.id(candidate).toLowerCase(java.util.Locale.ROOT);
             String path = id.substring(id.indexOf(':') + 1);
             String name = displayName(candidate).toLowerCase(java.util.Locale.ROOT);
             int score = path.startsWith(query) || name.startsWith(query) ? 0
@@ -3175,13 +3667,14 @@ public final class AdminPanelScreen extends Screen {
         matches.sort(java.util.Comparator.comparingInt(Match::score)
                 .thenComparingInt(match -> match.candidate().length())
                 .thenComparing(Match::candidate));
-        dropdownMatches = matches.stream().limit(DROPDOWN_ROWS).map(Match::candidate).toList();
+        dropdownMatches = matches.stream().limit(rows).map(Match::candidate).toList();
         dropdownField = dropdownMatches.isEmpty() ? null : field.id();
         dropdownIndex = 0;
     }
 
     // Item IDs show their in-game name; other candidates show the ID itself.
     private String displayName(String candidate) {
+        if (ekuzo.crazyworldprogression.config.Named.named(candidate)) return ekuzo.crazyworldprogression.config.Named.name(candidate);
         return itemNameCache.computeIfAbsent(candidate, key -> {
             Identifier id = Identifier.tryParse(key);
             if (id != null && !BuiltInRegistries.ITEM.containsKey(id) && BuiltInRegistries.ENTITY_TYPE.containsKey(id))
@@ -3220,11 +3713,15 @@ public final class AdminPanelScreen extends Screen {
         return Math.max(box.getWidth(), 200);
     }
 
-    // Open below the field, or above it when the footer is too close.
+    // Suggestions always open downward, right below the field (fewer rows when the window ends sooner).
     private int dropdownTop(EditBox box) {
-        int height = dropdownMatches.size() * DROPDOWN_ROW_HEIGHT;
-        int below = box.getY() + box.getHeight() + 1;
-        return below + height > top + panelHeight - 4 ? box.getY() - height - 1 : below;
+        return box.getY() + box.getHeight() + 1;
+    }
+
+    /** How many suggestion rows fit below a field before the window's bottom edge (at least three). */
+    private int dropdownRows(EditBox box) {
+        int room = (height - 2 - dropdownTop(box)) / DROPDOWN_ROW_HEIGHT;
+        return Math.max(3, Math.min(DROPDOWN_ROWS, room));
     }
 
     private int dropdownRowAt(double x, double y) {
@@ -3241,7 +3738,8 @@ public final class AdminPanelScreen extends Screen {
         String value = dropdownMatches.get(row);
         closeDropdown();
         if (box == null) return;
-        box.setValue(value);
+        // A named entry puts its name in the box (the form keeps its ID); items and other IDs put the ID.
+        box.setValue(ekuzo.crazyworldprogression.config.Named.named(value) ? ekuzo.crazyworldprogression.config.Named.name(value) : value);
         box.moveCursorToEnd(false);
         closeDropdown();
     }
@@ -3257,7 +3755,8 @@ public final class AdminPanelScreen extends Screen {
         graphics.fill(x, y, x + width, y + height, 0xF0101318);
         int hovered = dropdownRowAt(mouseX, mouseY);
         for (int row = 0; row < dropdownMatches.size(); row++) {
-            String candidate = dropdownMatches.get(row);
+            String entry = dropdownMatches.get(row);
+            String candidate = ekuzo.crazyworldprogression.config.Named.id(entry);
             int rowY = y + row * DROPDOWN_ROW_HEIGHT;
             if (row == dropdownIndex || row == hovered)
                 graphics.fill(x, rowY, x + width, rowY + DROPDOWN_ROW_HEIGHT, row == dropdownIndex ? 0xFF33294D : 0xFF242A35);
@@ -3269,15 +3768,9 @@ public final class AdminPanelScreen extends Screen {
                 graphics.item(icon(item ? candidate : egg), x + 2, rowY + 1);
                 textX = x + 22;
             }
-            String name = displayName(candidate);
-            String label = trim(name, width - (textX - x) - 4);
+            // Only the name: the ID stays behind it (typing the ID still finds it).
+            String label = trim(displayName(entry), width - (textX - x) - 4);
             graphics.text(font, Component.literal(label), textX, rowY + 5, 0xFFF0F1F3, false);
-            if (!name.equals(candidate)) {
-                int idX = textX + font.width(label) + 6;
-                int room = x + width - 4 - idX;
-                if (room > 30) graphics.text(font, Component.literal(trim(candidate, room)), idX, rowY + 5,
-                        0xFF7D8590, false);
-            }
         }
     }
 

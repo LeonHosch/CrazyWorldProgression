@@ -128,6 +128,7 @@ public final class CwpAdminModule {
             tab(null, new AdminPanelRegistry.AdminTab(AdminPerformance.PAGE, "Performance", AdminPanelRegistry.LOGS, "Server")),
             tab(null, new AdminPanelRegistry.AdminTab(LOGS, "Server log", AdminPanelRegistry.LOGS, "Server")),
             tab(CwpModule.SKILL_TREES, new AdminPanelRegistry.AdminTab(SKILL_TREES, "Skill trees", AdminPanelRegistry.LOGS, "Progression")),
+            tab(CwpModule.EQUIPMENT, new AdminPanelRegistry.AdminTab(AdminEquipmentSetEditor.ROOT, "Equipment sets", AdminPanelRegistry.BUILD, "Progression")),
             tab(null, new AdminPanelRegistry.AdminTab(OVERVIEW, "CWP status", AdminPanelRegistry.LOGS, "Server"))).filter(java.util.Objects::nonNull).toList();
     /** Per admin: whether the server log shows only warnings and errors. */
     private static final Map<java.util.UUID, Boolean> LOG_PROBLEMS_ONLY = new java.util.HashMap<>();
@@ -150,6 +151,7 @@ public final class CwpAdminModule {
         if (AdminSmithingEditor.owns(pageId)) return CwpModule.SMITHING;
         if (AdminCrossbreedingEditor.owns(pageId)) return CwpModule.FARMING;
         if (AdminCookingEditor.owns(pageId)) return CwpModule.COOKING;
+        if (AdminEquipmentSetEditor.owns(pageId)) return CwpModule.EQUIPMENT;
         if (AdminFletchingEditor.owns(pageId)) return CwpModule.FLETCHING;
         if (AdminFishingEditor.owns(pageId)) return CwpModule.FISHING;
         if (AdminNpcEditor.owns(pageId) || AdminQuestEditor.owns(pageId)) return CwpModule.NPCS;
@@ -205,6 +207,7 @@ public final class CwpAdminModule {
         if (AdminSmithingEditor.owns(pageId)) return AdminSmithingEditor.page(player, pageId, TABS);
         if (AdminCrossbreedingEditor.owns(pageId)) return AdminCrossbreedingEditor.page(player, pageId, TABS);
         if (AdminCookingEditor.owns(pageId)) return AdminCookingEditor.page(player, pageId, TABS);
+        if (AdminEquipmentSetEditor.owns(pageId)) return AdminEquipmentSetEditor.page(player, pageId, TABS);
         if (AdminFletchingEditor.owns(pageId)) return AdminFletchingEditor.page(player, pageId, TABS);
         if (AdminNpcEditor.owns(pageId)) return AdminNpcEditor.page(player, pageId, TABS);
         if (AdminQuestEditor.owns(pageId)) return AdminQuestEditor.page(player, pageId, TABS);
@@ -364,7 +367,8 @@ public final class CwpAdminModule {
         for (Identifier id : PocketEditorService.pockets(server)) {
             PortalTemplateService.TemplateInfo template = PortalTemplateService.template(server, id);
             long instances = running.getOrDefault(id, 0L);
-            AdminPanelRegistry.AdminEntry entry = new AdminPanelRegistry.AdminEntry(AdminIds.display(id),
+            AdminPanelRegistry.AdminEntry entry = new AdminPanelRegistry.AdminEntry(
+                    AdminNames.get(server, "pocket", id.toString(), AdminIds.display(id)),
                     (template == null ? "Build space ready · no build saved yet"
                             : template.sizeX() + "×" + template.sizeY() + "×" + template.sizeZ())
                             + (instances > 0 ? " · " + instances + " running" : ""), instances > 0 ? GOOD : NORMAL, List.of(),
@@ -402,13 +406,13 @@ public final class CwpAdminModule {
     private static AdminPanelRegistry.AdminPage newPocketPage() {
         List<AdminPanelRegistry.AdminEntry> entries = new ArrayList<>();
         entries.add(AdminPanelRegistry.AdminEntry.editor("Pocket", "Identity", "One build dimension per pocket",
-                List.of(textField("template_id", "Pocket name", "", "my_pocket", 128, List.of())),
+                List.of(textField("pocket_name", "Name", "", "Forgotten Vault", 64, List.of())),
                 List.of(AdminPanelRegistry.AdminAction.wide("pocket.create", "Create pocket", false),
                         AdminPanelRegistry.AdminAction.navigate("Back to pockets", POCKETS))));
         entries.add(AdminPanelRegistry.AdminEntry.editor("Import", "Import a pocket",
                 "Put a .cwppack file into config/cwp/import, then run /cwp content import.", List.of(), List.of()));
         return new AdminPanelRegistry.AdminPage(POCKET_NEW, "Create pocket",
-                "Choose a pocket name, then enter its private build dimension.", TABS,
+                "Give it a name (its ID is made from it), then enter its private build dimension.", TABS,
                 entries, AdminPanelRegistry.PageLayout.EDITOR);
     }
 
@@ -422,8 +426,10 @@ public final class CwpAdminModule {
         entries.add(AdminPanelRegistry.AdminEntry.editor("Identity", "Identity",
                 (existing == null ? "No build saved yet. " : "")
                         + PocketEditorService.autoSaveStatus(server, requestedId),
-                List.of(AdminPanelRegistry.AdminField.readOnly("template_id", "Pocket name", AdminIds.display(requestedId))),
-                List.of()));
+                List.of(textField("pocket_name", "Name", AdminNames.get(server, "pocket", requestedId.toString(),
+                                AdminIds.display(requestedId)), "Forgotten Vault", 64, List.of()),
+                        AdminPanelRegistry.AdminField.readOnly("template_id", "ID (never changes)", AdminIds.display(requestedId))),
+                List.of(new AdminPanelRegistry.AdminAction("pocket.rename", "Rename", false))));
         entries.add(AdminPanelRegistry.AdminEntry.editor("Build dimension", "Build dimension",
                 "Enter this pocket to build and edit its blocks.", List.of(),
                 List.of(new AdminPanelRegistry.AdminAction("pocket.enter", "Enter", false),
@@ -460,7 +466,7 @@ public final class CwpAdminModule {
                             ? "Leads to coordinates in this world" : "Leads to " + inside.templateId(),
                     List.of(), List.of(AdminPanelRegistry.AdminAction.navigate("Edit", PORTAL_EDIT + inside.id()))));
         }
-        List<String> availableScripts = MobForge.SCRIPTS.all().stream().map(MobScript::id).toList();
+        List<String> availableScripts = AdminSuggestions.scripts();
         entries.add(AdminPanelRegistry.AdminEntry.editor("Mob scripts", "Create script",
                 "Build a timeline in this panel and attach it to this pocket when saved.", List.of(),
                 List.of(AdminPanelRegistry.AdminAction.navigate("New script",
@@ -468,8 +474,8 @@ public final class CwpAdminModule {
         if (!availableScripts.isEmpty()) {
             entries.add(AdminPanelRegistry.AdminEntry.editor("Mob scripts", "Attach existing script",
                     "Attached scripts start when a portal instance is created.",
-                    List.of(AdminPanelRegistry.AdminField.select("pocket_script", "Script",
-                            availableScripts.getFirst(), availableScripts)),
+                    List.of(new AdminPanelRegistry.AdminField("pocket_script", "Script (type to search)", "my_script", "",
+                            128, availableScripts)),
                     List.of(new AdminPanelRegistry.AdminAction("pocket.script.attach", "Attach", false))));
         }
         for (String scriptId : PocketEditorService.scripts(server, requestedId)) {
@@ -543,7 +549,8 @@ public final class CwpAdminModule {
                 List.of(AdminPanelRegistry.AdminAction.navigate("Create", BUILDING_NEW)), null)));
         Map<String, AdminPanelRegistry.AdminEntry> all = new java.util.LinkedHashMap<>();
         for (BuildingService.BuildingInfo building : BuildingService.buildings(player.level().getServer())) {
-            all.put(building.id().toString(), (new AdminPanelRegistry.AdminEntry(AdminIds.display(building.id()),
+            all.put(building.id().toString(), (new AdminPanelRegistry.AdminEntry(AdminNames.get(player.level().getServer(),
+                    "building", building.id().toString(), AdminIds.display(building.id())),
                     (building.empty() ? "No blocks yet" : building.sizeX() + " × " + building.sizeY() + " × "
                             + building.sizeZ() + " blocks") + " · by " + building.author(), NORMAL, List.of(),
                     List.of(AdminPanelRegistry.AdminAction.navigate("Edit", BUILDINGS + "/edit/" + building.id()),
@@ -572,8 +579,10 @@ public final class CwpAdminModule {
                 : building.sizeX() + " × " + building.sizeY() + " × " + building.sizeZ() + " blocks";
         List<AdminPanelRegistry.AdminEntry> entries = List.of(
                 AdminPanelRegistry.AdminEntry.editor("Identity", "Identity", size + " · by " + building.author(),
-                        List.of(AdminPanelRegistry.AdminField.readOnly("build_id", "Building name", AdminIds.display(id))),
-                        List.of()),
+                        List.of(textField("build_name", "Name", AdminNames.get(player.level().getServer(), "building",
+                                        id.toString(), AdminIds.display(id)), "Arena wall", 64, List.of()),
+                                AdminPanelRegistry.AdminField.readOnly("build_id", "ID (never changes)", AdminIds.display(id))),
+                        List.of(new AdminPanelRegistry.AdminAction("building.rename|" + id, "Rename", false))),
                 AdminPanelRegistry.AdminEntry.editor("Corners", "Corner 1", "",
                         cornerFields("1", first), List.of()),
                 AdminPanelRegistry.AdminEntry.editor("Corners", "Corner 2", "",
@@ -619,9 +628,9 @@ public final class CwpAdminModule {
     /** Creating a building asks only for its name; its blocks are chosen in its editor. */
     private static AdminPanelRegistry.AdminPage newBuildingPage(ServerPlayer player) {
         List<AdminPanelRegistry.AdminEntry> entries = List.of(
-                AdminPanelRegistry.AdminEntry.editor("Building", "Building name",
-                        "A permanent name. Blocks are chosen in its editor and can be changed any time.",
-                        List.of(textField("build_id", "Building name", "", "arena_wall", 128, List.of())),
+                AdminPanelRegistry.AdminEntry.editor("Building", "New building",
+                        "Its ID is made from this name and never changes; the name can. Blocks are chosen in its editor.",
+                        List.of(textField("build_name", "Name", "", "Arena wall", 64, List.of())),
                         List.of(AdminPanelRegistry.AdminAction.wide("building.create", "Create building", false),
                                 AdminPanelRegistry.AdminAction.navigate("Cancel", BUILDINGS))));
         return new AdminPanelRegistry.AdminPage(BUILDING_NEW, "Create building", "", TABS, entries,
@@ -638,7 +647,7 @@ public final class CwpAdminModule {
         String id = creating ? "" : portal.id().toString();
         String displayId = creating ? "" : AdminIds.display(portal.id());
         List<String> templates = templateSuggestions(server);
-        String template = creating ? templates.stream().filter(value -> !value.equals("Exit") && !value.equals("Coordinates"))
+        String template = creating ? templates.stream().map(ekuzo.crazyworldprogression.config.Named::id).filter(value -> !value.equals("Exit") && !value.equals("Coordinates"))
                 .findFirst().orElse("Exit") : portal.isExit() ? "Exit" : AdminIds.display(portal.templateId());
         if (!creating && portal.isCoordinates()) template = "Coordinates";
         Identifier currentPocket = PocketEditorService.pocketForDimension(server, player.level().dimension().identifier());
@@ -782,8 +791,8 @@ public final class CwpAdminModule {
     private static AdminPanelRegistry.AdminPage newPortalPage() {
         List<AdminPanelRegistry.AdminEntry> entries = List.of(
                 AdminPanelRegistry.AdminEntry.editor("Portal", "Portal name",
-                        "A permanent ID, for example forgotten_vault_gate. Everything else is set in its editor.",
-                        List.of(textField("portal_id", "Portal name", "", "forgotten_vault_gate", 128, List.of())),
+                        "Its ID is made from this name and never changes; the name can. Everything else is set in its editor.",
+                        List.of(textField("portal_name", "Name", "", "Forgotten Vault Gate", 64, List.of())),
                         List.of(AdminPanelRegistry.AdminAction.wide("portal.create", "Create portal", false),
                                 AdminPanelRegistry.AdminAction.navigate("Cancel", PORTALS))));
         return new AdminPanelRegistry.AdminPage(PORTAL_NEW, "Create portal", "", TABS, entries,
@@ -866,7 +875,7 @@ public final class CwpAdminModule {
     private static final String NO_KIT = "Empty inventory";
 
     private static String kitLabel(ekuzo.crazyworldprogression.creative.TestKits.Kit kit) {
-        return kit.displayName() + " (" + kit.id() + ")";
+        return ekuzo.crazyworldprogression.config.Named.of(kit.id(), kit.displayName());
     }
 
     private static ekuzo.crazyworldprogression.creative.TestKits.Kit kitFromLabel(MinecraftServer server, String label) {
@@ -881,9 +890,8 @@ public final class CwpAdminModule {
         List<AdminPanelRegistry.AdminEntry> entries = new ArrayList<>();
         entries.add(AdminPanelRegistry.AdminEntry.editor("Create", "Save my inventory as a kit",
                 "Fill your inventory (in build mode: your build inventory, with armor, offhand, accessories, buff food "
-                        + "and ammo) the way testers should start, then save it. The same ID replaces a kit.",
-                List.of(textField("kit_id", "Kit ID", "", "warrior_t1", 48, List.of()),
-                        textField("kit_name", "Name", "", "Warrior tier 1", 64, List.of())),
+                        + "and ammo) the way testers should start, then save it. Replace a kit's items with its own button.",
+                List.of(textField("kit_name", "Name", "", "Warrior tier 1", 64, List.of())),
                 List.of(new AdminPanelRegistry.AdminAction("kit.save", "Save kit", false))));
         var kits = ekuzo.crazyworldprogression.creative.TestKits.kits(server);
         if (kits.isEmpty()) entries.add(AdminPanelRegistry.AdminEntry.info("No kits yet",
@@ -893,10 +901,16 @@ public final class CwpAdminModule {
                     + kit.items().accessories().stream().filter(stack -> !stack.isEmpty()).count()
                     + kit.items().ammo().stream().filter(stack -> !stack.isEmpty()).count()
                     + (kit.items().food().isEmpty() ? 0 : 1);
-            List<AdminPanelRegistry.AdminAction> actions = ekuzo.crazyworldprogression.creative.TestKits.mayDelete(player, kit)
-                    ? List.of(new AdminPanelRegistry.AdminAction("kit.delete|" + kit.id(), "Delete", true)) : List.of();
-            entries.add(AdminPanelRegistry.AdminEntry.editor("Kits", kit.displayName(),
-                    kit.id() + " · " + items + " stacks", List.of(), actions));
+            List<AdminPanelRegistry.AdminAction> actions = new ArrayList<>();
+            boolean mine = ekuzo.crazyworldprogression.creative.TestKits.mayDelete(player, kit);
+            String name = kit.displayName();
+            if (mine) {
+                actions.add(new AdminPanelRegistry.AdminAction("kit.rename|" + kit.id(), "Rename", false));
+                actions.add(new AdminPanelRegistry.AdminAction("kit.replace|" + kit.id(), "Replace with my inventory", true));
+                actions.add(new AdminPanelRegistry.AdminAction("kit.delete|" + kit.id(), "Delete", true));
+            }
+            entries.add(AdminPanelRegistry.AdminEntry.editor("Kits", name, "ID " + kit.id() + " · " + items + " stacks",
+                    mine ? List.of(textField("kit_name_" + kit.id(), "Name", name, "", 64, List.of())) : List.of(), actions));
         }
         return new AdminPanelRegistry.AdminPage(KITS, "Kits", "Starting inventories for test runs", TABS, entries,
                 AdminPanelRegistry.PageLayout.EDITOR);
@@ -1056,8 +1070,9 @@ public final class CwpAdminModule {
         Map<String, AdminPanelRegistry.AdminEntry> all = new java.util.LinkedHashMap<>();
         for (MobScript script : MobForge.SCRIPTS.all()) {
             int runs = MobForge.SCRIPT_EXECUTOR.activeRuns(script.id());
-            AdminPanelRegistry.AdminEntry entry = new AdminPanelRegistry.AdminEntry(script.id(),
-                    script.steps().size() + " steps · " + runs + " running", runs > 0 ? GOOD : NORMAL, List.of(),
+            AdminPanelRegistry.AdminEntry entry = new AdminPanelRegistry.AdminEntry(
+                    AdminNames.get(server, "script", script.id(), script.id()),
+                    script.id() + " · " + script.steps().size() + " steps · " + runs + " running", runs > 0 ? GOOD : NORMAL, List.of(),
                     List.of(AdminPanelRegistry.AdminAction.navigate("Edit", MOB_SCRIPT_EDIT + script.id()),
                             new AdminPanelRegistry.AdminAction("mob.script.delete|" + script.id(), "Delete", true)), null);
             if (runs > 0) active.add(in("Active · running now", entry));
@@ -1136,14 +1151,16 @@ public final class CwpAdminModule {
             return AdminSmithingEditor.action(player, actionId, values);
         if (AdminCrossbreedingEditor.owns(pageId) && actionId.startsWith("crossbreeding."))
             return AdminCrossbreedingEditor.action(player, actionId, values);
+        if (AdminEquipmentSetEditor.owns(pageId) && actionId.startsWith("eqset."))
+            return AdminEquipmentSetEditor.action(player, actionId, values);
         if (AdminCookingEditor.owns(pageId) && actionId.startsWith("cooking."))
             return AdminCookingEditor.action(player, actionId, values);
         if (AdminFletchingEditor.owns(pageId) && actionId.startsWith("fletching."))
             return AdminFletchingEditor.action(player, actionId, values);
         if (AdminNpcEditor.owns(pageId) && actionId.startsWith("npc."))
             return AdminNpcEditor.action(player, actionId, values);
-        if (AdminQuestEditor.owns(pageId) && actionId.startsWith("quest."))
-            return AdminQuestEditor.action(player, actionId, values);
+        if (AdminQuestEditor.owns(pageId) && (actionId.startsWith("quest.") || actionId.startsWith("script.")))
+            return AdminQuestEditor.action(player, pageId, actionId, values);
         if (ekuzo.crazyworldprogression.encounter.BossEncounterAdmin.owns(pageId) && actionId.startsWith("encounter."))
             return ekuzo.crazyworldprogression.encounter.BossEncounterAdmin.action(player, pageId, actionId, values);
         if (AdminStatsEditor.owns(pageId) && actionId.startsWith("stat."))
@@ -1237,9 +1254,10 @@ public final class CwpAdminModule {
         }
         if (actionId.equals("pocket.create")) {
             if (!pageId.equals(POCKET_NEW)) throw new IllegalArgumentException("Open Create pocket first");
-            Identifier id = AdminIds.createAvailable(required(values, "template_id"),
-                    PocketEditorService.pockets(server));
+            String name = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("pocket_name"));
+            Identifier id = AdminIds.fromName(name, PocketEditorService.pockets(server));
             PocketEditorService.create(server, id);
+            AdminNames.set(server, "pocket", id.toString(), name);
             return AdminPanelRegistry.ActionResult.success("Created pocket " + id, POCKET_EDIT + id);
         }
         if (actionId.equals("building.select")) {
@@ -1262,10 +1280,38 @@ public final class CwpAdminModule {
             return AdminPanelRegistry.ActionResult.success("Saved new blocks for " + id, BUILDINGS + "/edit/" + id);
         }
         if (actionId.equals("building.create")) {
-            Identifier id = AdminIds.createAvailable(required(values, "build_id"),
+            String name = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("build_name"));
+            Identifier id = AdminIds.fromName(name,
                     BuildingService.buildings(server).stream().map(BuildingService.BuildingInfo::id).toList());
             BuildingService.create(server, id, player.getName().getString());
+            AdminNames.set(server, "building", id.toString(), name);
             return AdminPanelRegistry.ActionResult.success("Created building " + id, BUILDINGS + "/edit/" + id);
+        }
+        if (actionId.equals("pocket.rename")) {
+            Identifier id = pocketPageId(pageId);
+            String name = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("pocket_name"));
+            AdminNames.set(server, "pocket", id.toString(), name);
+            return AdminPanelRegistry.ActionResult.success("Renamed to " + name + " (ID stays " + AdminIds.display(id) + ")");
+        }
+        if (actionId.startsWith("building.rename|")) {
+            Identifier id = Identifier.parse(actionId.substring(actionId.indexOf('|') + 1));
+            String name = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("build_name"));
+            AdminNames.set(server, "building", id.toString(), name);
+            return AdminPanelRegistry.ActionResult.success("Renamed to " + name + " (ID stays " + AdminIds.display(id) + ")");
+        }
+        if (actionId.startsWith("kit.rename|")) {
+            String kitId = actionId.substring("kit.rename|".length());
+            String name = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("kit_name_" + kitId));
+            ekuzo.crazyworldprogression.creative.TestKits.rename(player, kitId, name);
+            return AdminPanelRegistry.ActionResult.success("Renamed kit to " + name, KITS);
+        }
+        if (actionId.startsWith("kit.replace|")) {
+            String kitId = actionId.substring("kit.replace|".length());
+            var old = ekuzo.crazyworldprogression.creative.TestKits.kits(server).stream()
+                    .filter(value -> value.id().equals(kitId)).findFirst().orElse(null);
+            if (old == null) return AdminPanelRegistry.ActionResult.failure("Unknown kit " + kitId);
+            var kit = ekuzo.crazyworldprogression.creative.TestKits.save(player, kitId, old.displayName());
+            return AdminPanelRegistry.ActionResult.success("Kit " + kit.displayName() + " now holds your inventory", KITS);
         }
         if (actionId.equals("pocket.enter")) {
             Identifier id = pocketPageId(pageId);
@@ -1288,8 +1334,10 @@ public final class CwpAdminModule {
             return AdminPanelRegistry.ActionResult.success("Test run started");
         }
         if (actionId.equals("kit.save")) {
-            String kitId = required(values, "kit_id").trim().toLowerCase(java.util.Locale.ROOT);
-            var kit = ekuzo.crazyworldprogression.creative.TestKits.save(player, kitId, values.getOrDefault("kit_name", ""));
+            String name = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("kit_name"));
+            String kitId = AdminIds.plainFromName(name, ekuzo.crazyworldprogression.creative.TestKits.kits(server).stream()
+                    .map(value -> value.id()).toList());
+            var kit = ekuzo.crazyworldprogression.creative.TestKits.save(player, kitId, name);
             return AdminPanelRegistry.ActionResult.success("Saved kit " + kit.displayName() + " from your inventory", KITS);
         }
         if (actionId.startsWith("kit.delete|")) {
@@ -1543,13 +1591,13 @@ public final class CwpAdminModule {
     // Create a reusable portal definition without a placement.
     private static AdminPanelRegistry.ActionResult createPortal(ServerPlayer player, Map<String, String> values) {
         MinecraftServer server = player.level().getServer();
-        Identifier id = AdminIds.createAvailable(required(values, "portal_id"),
+        Identifier id = AdminIds.fromName(required(values, "portal_name"),
                 PortalService.portals(server).stream().map(PortalDefinition::id).toList());
         // The create page asks only for the ID; every other setting starts at its default and is edited next.
         values = new java.util.HashMap<>(values);
         if (!values.containsKey("portal_template")) {
             List<String> templates = templateSuggestions(server);
-            String template = templates.stream().filter(value -> !value.equals("Exit") && !value.equals("Coordinates"))
+            String template = templates.stream().map(ekuzo.crazyworldprogression.config.Named::id).filter(value -> !value.equals("Exit") && !value.equals("Coordinates"))
                     .findFirst().orElse("Exit");
             if (PocketEditorService.pocketForDimension(server, player.level().dimension().identifier()) != null)
                 template = "Exit";
@@ -1868,9 +1916,7 @@ public final class CwpAdminModule {
 
     // Prefer a constrained template dropdown, falling back to text when no template exists yet.
     private static AdminPanelRegistry.AdminField templateField(String value, List<String> templates) {
-        return templates.isEmpty()
-                ? textField("portal_template", "Links to", value, "pocket_name", 128, templates)
-                : AdminPanelRegistry.AdminField.select("portal_template", "Links to", value, templates);
+        return textField("portal_template", "Links to (type to search)", value, "Exit, Coordinates or a pocket", 128, templates);
     }
 
     private static Identifier portalLink(MinecraftServer server, Map<String, String> values) {
@@ -2014,7 +2060,9 @@ public final class CwpAdminModule {
     // Return stable template ID completions for draft and portal-link fields.
     private static List<String> templateSuggestions(MinecraftServer server) {
         return java.util.stream.Stream.concat(java.util.stream.Stream.of("Exit", "Coordinates"),
-                PortalTemplateService.templates(server).stream().map(template -> AdminIds.display(template.id()))).toList();
+                PortalTemplateService.templates(server).stream().map(template -> ekuzo.crazyworldprogression.config.Named.of(
+                        AdminIds.display(template.id()), AdminNames.get(server, "pocket", template.id().toString(),
+                                AdminIds.display(template.id()))))).toList();
     }
 
     // Parse comma-separated full or abbreviated weekday names from the calendar editor.

@@ -57,10 +57,10 @@ public final class BossEncounterAdmin {
 
     private static AdminPanelRegistry.AdminPage creator(ServerPlayer player, List<AdminPanelRegistry.AdminTab> tabs) {
         List<AdminPanelRegistry.AdminEntry> rows = new ArrayList<>();
-        // Only the ID: name, area (a sphere around you to start), bosses and loot are set in its editor.
+        // Only the name (the ID is made from it): area (a sphere around you to start), bosses and loot are set in its editor.
         rows.add(AdminPanelRegistry.AdminEntry.editor("Encounter", "New boss encounter",
-                "The ID cannot change later. Everything else is set on the next page.",
-                List.of(text("encounter_id", "ID", "new_encounter", 64)),
+                "Its ID is made from the name and never changes; the name can. Everything else is set on the next page.",
+                List.of(text("name", "Name", "The Ember Hall", 64)),
                 List.of(AdminPanelRegistry.AdminAction.wide("encounter.create", "Create encounter", false),
                         AdminPanelRegistry.AdminAction.navigate("Back", PAGE))));
         return new AdminPanelRegistry.AdminPage(NEW, "Create boss encounter", "", tabs, rows,
@@ -107,25 +107,26 @@ public final class BossEncounterAdmin {
                 List.of(), List.of(AdminPanelRegistry.AdminAction.wide("encounter.save", "Save", false))));
         for (int i = 0; i < encounter.bosses.size(); i++) {
             Boss boss = encounter.bosses.get(i);
-            rows.add(AdminPanelRegistry.AdminEntry.editor("Bosses", (i + 1) + ". " + boss.type(),
+            rows.add(AdminPanelRegistry.AdminEntry.editor("Bosses", (i + 1) + ". " + BossEncounters.bossName(boss.type()),
                     String.format(Locale.ROOT, "%.1f %.1f %.1f", boss.x(), boss.y(), boss.z()), List.of(),
                     List.of(new AdminPanelRegistry.AdminAction("encounter.boss.remove|" + i, "Remove", true))));
         }
         rows.add(AdminPanelRegistry.AdminEntry.editor("Bosses", "Add boss", "Spawns where you stand, facing your way.",
-                List.of(new AdminPanelRegistry.AdminField("boss_type", "Entity type (type to search)", "",
-                        "minecraft:zombie", 128, BuiltInRegistries.ENTITY_TYPE.keySet().stream()
-                        .map(Identifier::toString).sorted().toList())),
+                List.of(new AdminPanelRegistry.AdminField("boss_type", "Boss: monster or MobForge mob (type to search)", "",
+                        "minecraft:zombie", 128, BossEncounters.bossSuggestions())),
                 List.of(new AdminPanelRegistry.AdminAction("encounter.boss.add", "Add at my position", false))));
         for (Identifier pool : encounter.lootPools) {
             boolean exists = LootPoolService.get(server, pool) != null;
-            rows.add(new AdminPanelRegistry.AdminEntry(pool.toString(), exists ? "Rolled for every player inside when all bosses die"
+            String poolName = exists ? LootPoolService.get(server, pool).name() : pool.toString();
+            rows.add(new AdminPanelRegistry.AdminEntry(poolName, exists ? pool + " · rolled for every player inside when all bosses die"
                     : "This loot pool no longer exists", exists ? GOOD : DANGER, List.of(),
                     List.of(new AdminPanelRegistry.AdminAction("encounter.loot.remove|" + pool, "Remove", true)), "Loot pools", null));
         }
-        List<String> pools = LootPoolService.all(server).keySet().stream().sorted().toList();
+        List<String> pools = ekuzo.crazyworldprogression.admin.AdminSuggestions.lootPools(server, false);
         rows.add(AdminPanelRegistry.AdminEntry.editor("Loot pools", "Attach loot pool", pools.isEmpty()
                         ? "No loot pools exist yet: make them in the loot pool editor." : "Each attached pool is rolled once per player.",
-                List.of(AdminPanelRegistry.AdminField.select("loot_pool", "Loot pool", pools.isEmpty() ? "" : pools.getFirst(), pools)),
+                List.of(new AdminPanelRegistry.AdminField("loot_pool", "Loot pool (type to search)", "my_mod:boss_chest", "",
+                        128, pools)),
                 List.of(new AdminPanelRegistry.AdminAction("encounter.loot.add", "Attach", false))));
         rows.add(AdminPanelRegistry.AdminEntry.editor("Actions", "Reset", "Fresh bosses now, lockouts lifted (also ends a cleared wait).",
                 List.of(), List.of(new AdminPanelRegistry.AdminAction("encounter.reset", "Reset", true),
@@ -145,11 +146,10 @@ public final class BossEncounterAdmin {
                                                         Map<String, String> values) {
         MinecraftServer server = player.level().getServer();
         if (actionId.equals("encounter.create")) {
-            String raw = values.getOrDefault("encounter_id", "").trim();
-            if (raw.isEmpty()) return AdminPanelRegistry.ActionResult.failure("Enter an ID");
-            Identifier id = BossEncounterCommands.parseId(raw);
-            if (BossEncounters.get(server, id) != null) return AdminPanelRegistry.ActionResult.failure("Encounter " + id + " already exists");
-            String name = values.getOrDefault("name", "").trim();
+            String name = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("name"));
+            java.util.Set<String> taken = new java.util.HashSet<>();
+            for (Encounter existing : BossEncounters.list(server)) taken.add(existing.id.getPath());
+            Identifier id = BossEncounterCommands.parseId(ekuzo.crazyworldprogression.config.Ids.unique(name, taken::contains));
             Map<String, String> created = new java.util.HashMap<>(values);
             created.putIfAbsent("dimension", player.level().dimension().identifier().toString());
             created.putIfAbsent("shape", "sphere");
@@ -159,7 +159,7 @@ public final class BossEncounterAdmin {
             created.putIfAbsent("size_x", "24");
             created.putIfAbsent("size_y", "16");
             created.putIfAbsent("size_z", "24");
-            BossEncounters.create(server, id, name.isEmpty() ? raw : name, area(created,
+            BossEncounters.create(server, id, name, area(created,
                     Identifier.parse(created.get("dimension").trim()), center(created)));
             return AdminPanelRegistry.ActionResult.success("Created encounter " + id, EDIT + id);
         }
@@ -184,17 +184,28 @@ public final class BossEncounterAdmin {
                 return AdminPanelRegistry.ActionResult.success(here ? "Moved the area to you" : "Saved encounter " + id);
             }
             case "encounter.boss.add" -> {
-                Identifier type = Identifier.parse(values.getOrDefault("boss_type", "").trim());
-                if (BuiltInRegistries.ENTITY_TYPE.getOptional(type).isEmpty())
-                    return AdminPanelRegistry.ActionResult.failure("Unknown entity type " + type);
+                String raw = values.getOrDefault("boss_type", "").trim();
+                // A template can be named by its ID alone ("deer" for mobforge:deer) when no entity type has it.
+                Identifier type = Identifier.tryParse(raw);
+                if (type != null && !raw.contains(":") && !BossEncounters.bossType(type))
+                    type = Identifier.tryBuild(BossEncounters.TEMPLATE_NAMESPACE, raw);
+                if (type == null || !BossEncounters.bossType(type))
+                    return AdminPanelRegistry.ActionResult.failure("A boss must be a monster or a MobForge mob: " + raw
+                            + " is neither (mounts, pets, animals and other entities can't be bosses)");
                 BossEncounters.addBoss(server, encounter, new Boss(type, player.getX(), player.getY(), player.getZ(), player.getYRot()));
-                return AdminPanelRegistry.ActionResult.success("Added " + type + " as boss " + encounter.bosses.size());
+                return AdminPanelRegistry.ActionResult.success("Added " + BossEncounters.bossName(type) + " as boss "
+                        + encounter.bosses.size());
             }
             case "encounter.loot.add" -> {
                 String raw = values.getOrDefault("loot_pool", "").trim();
-                if (raw.isEmpty()) return AdminPanelRegistry.ActionResult.failure("Pick a loot pool");
-                Identifier pool = Identifier.parse(raw);
-                if (LootPoolService.get(server, pool) == null) return AdminPanelRegistry.ActionResult.failure("Unknown loot pool " + pool);
+                if (raw.isEmpty()) return AdminPanelRegistry.ActionResult.failure("Type a loot pool");
+                // A pool can be named by its path alone when only one pool has it.
+                List<Identifier> named = raw.contains(":") ? List.of() : LootPoolService.all(server).keySet().stream()
+                        .map(Identifier::tryParse).filter(poolId -> poolId != null && poolId.getPath().equals(raw)).toList();
+                Identifier pool = named.size() == 1 ? named.getFirst() : Identifier.tryParse(raw);
+                if (pool == null || LootPoolService.get(server, pool) == null)
+                    return AdminPanelRegistry.ActionResult.failure(named.size() > 1 ? "Several loot pools are called " + raw
+                            + ": type mod:name" : "Unknown loot pool " + raw);
                 return BossEncounters.addLootPool(server, encounter, pool)
                         ? AdminPanelRegistry.ActionResult.success("Attached loot pool " + pool)
                         : AdminPanelRegistry.ActionResult.failure(pool + " is already attached");

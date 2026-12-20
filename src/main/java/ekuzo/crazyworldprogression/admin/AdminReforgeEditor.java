@@ -95,11 +95,10 @@ final class AdminReforgeEditor {
 
     private static AdminPanelRegistry.AdminPage create(List<AdminPanelRegistry.AdminTab> tabs) {
         return new AdminPanelRegistry.AdminPage(NEW, "Create " + systemName() + " tier",
-                "Choose a permanent name. Add costs and enchantments in its editor.", tabs,
+                "Give it a name; its ID is made from it and never changes. Add costs and enchantments in its editor.", tabs,
                 List.of(AdminPanelRegistry.AdminEntry.editor("Tier", "Identity",
                         "The name is what players see at the enchanting table.",
-                        List.of(field("id", "Tier name", "tier_1", "", List.of()),
-                                field("name", "Display name", "Apprentice", "", List.of())),
+                        List.of(field("name", "Name", "Apprentice", "", List.of())),
                         List.of(new AdminPanelRegistry.AdminAction("reforge.create", "Create", false),
                                 AdminPanelRegistry.AdminAction.navigate("Back", ROOT)))),
                 AdminPanelRegistry.PageLayout.EDITOR);
@@ -225,7 +224,8 @@ final class AdminReforgeEditor {
     static AdminPanelRegistry.ActionResult action(ServerPlayer player, String actionId, Map<String, String> values) {
         MinecraftServer server = player.level().getServer();
         if (actionId.equals("reforge.create")) {
-            Identifier id = AdminIds.createAvailable(values.get("id"),
+            String typed = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("name"));
+            Identifier id = AdminIds.fromName(typed,
                     ReforgeService.tiers(server).stream().map(ReforgeData.Tier::id).toList());
             String name = values.getOrDefault("name", "").trim();
             ReforgeService.createTier(server, id, name.isEmpty() ? id.getPath() : name);

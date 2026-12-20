@@ -127,6 +127,7 @@ public final class CwpAdminModule {
             tab(null, new AdminPanelRegistry.AdminTab(AdminPerformance.PAGE, "Performance", AdminPanelRegistry.LOGS, "Server")),
             tab(null, new AdminPanelRegistry.AdminTab(LOGS, "Server log", AdminPanelRegistry.LOGS, "Server")),
             tab(CwpModule.SKILL_TREES, new AdminPanelRegistry.AdminTab(SKILL_TREES, "Skill trees", AdminPanelRegistry.LOGS, "Progression")),
+            tab(CwpModule.EQUIPMENT, new AdminPanelRegistry.AdminTab(AdminEquipmentSetEditor.ROOT, "Equipment sets", AdminPanelRegistry.BUILD, "Progression")),
             tab(null, new AdminPanelRegistry.AdminTab(OVERVIEW, "CWP status", AdminPanelRegistry.LOGS, "Server"))).filter(java.util.Objects::nonNull).toList();
     /** Per admin: whether the server log shows only warnings and errors. */
     private static final Map<java.util.UUID, Boolean> LOG_PROBLEMS_ONLY = new java.util.HashMap<>();
@@ -149,6 +150,7 @@ public final class CwpAdminModule {
         if (AdminSmithingEditor.owns(pageId)) return CwpModule.SMITHING;
         if (AdminCrossbreedingEditor.owns(pageId)) return CwpModule.FARMING;
         if (AdminCookingEditor.owns(pageId)) return CwpModule.COOKING;
+        if (AdminEquipmentSetEditor.owns(pageId)) return CwpModule.EQUIPMENT;
         if (AdminFletchingEditor.owns(pageId)) return CwpModule.FLETCHING;
         if (AdminFishingEditor.owns(pageId)) return CwpModule.FISHING;
         if (AdminNpcEditor.owns(pageId) || AdminQuestEditor.owns(pageId)) return CwpModule.NPCS;
@@ -204,6 +206,7 @@ public final class CwpAdminModule {
         if (AdminSmithingEditor.owns(pageId)) return AdminSmithingEditor.page(player, pageId, TABS);
         if (AdminCrossbreedingEditor.owns(pageId)) return AdminCrossbreedingEditor.page(player, pageId, TABS);
         if (AdminCookingEditor.owns(pageId)) return AdminCookingEditor.page(player, pageId, TABS);
+        if (AdminEquipmentSetEditor.owns(pageId)) return AdminEquipmentSetEditor.page(player, pageId, TABS);
         if (AdminFletchingEditor.owns(pageId)) return AdminFletchingEditor.page(player, pageId, TABS);
         if (AdminNpcEditor.owns(pageId)) return AdminNpcEditor.page(player, pageId, TABS);
         if (AdminQuestEditor.owns(pageId)) return AdminQuestEditor.page(player, pageId, TABS);
@@ -1146,6 +1149,8 @@ public final class CwpAdminModule {
             return AdminSmithingEditor.action(player, actionId, values);
         if (AdminCrossbreedingEditor.owns(pageId) && actionId.startsWith("crossbreeding."))
             return AdminCrossbreedingEditor.action(player, actionId, values);
+        if (AdminEquipmentSetEditor.owns(pageId) && actionId.startsWith("eqset."))
+            return AdminEquipmentSetEditor.action(player, actionId, values);
         if (AdminCookingEditor.owns(pageId) && actionId.startsWith("cooking."))
             return AdminCookingEditor.action(player, actionId, values);
         if (AdminFletchingEditor.owns(pageId) && actionId.startsWith("fletching."))

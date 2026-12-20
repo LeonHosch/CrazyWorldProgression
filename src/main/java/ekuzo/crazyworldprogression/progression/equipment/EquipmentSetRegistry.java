@@ -42,6 +42,8 @@ import java.util.stream.Stream;
 public final class EquipmentSetRegistry {
     private static final List<Source> SOURCES = new ArrayList<>();
     private static volatile List<EquipmentSet> sets;
+    /** The sets as the mods ship them, before balancing overrides. */
+    private static volatile Map<Identifier, EquipmentSet> defaults = Map.of();
 
     private EquipmentSetRegistry() { }
 
@@ -70,6 +72,7 @@ public final class EquipmentSetRegistry {
     /** Parse every registered source again; a broken file is logged and skipped, the others still load. */
     public static synchronized void reload() {
         List<EquipmentSet> loaded = new ArrayList<>();
+        Map<Identifier, EquipmentSet> shipped = new java.util.LinkedHashMap<>();
         Set<Identifier> ids = new HashSet<>();
         for (Source source : SOURCES) {
             Path directory = FabricLoader.getInstance().getModContainer(source.modId())
@@ -84,7 +87,8 @@ public final class EquipmentSetRegistry {
                     try {
                         EquipmentSet set = read(file, source.namespace());
                         if (!ids.add(set.id())) throw new IllegalArgumentException("duplicate set id " + set.id());
-                        loaded.add(set);
+                        shipped.put(set.id(), set);
+                        loaded.add(withOverride(set));
                     } catch (IOException | RuntimeException exception) {
                         CrazyWorldProgression.LOGGER.error("Skipped equipment set {}: {}", file.getFileName(),
                                 exception.getMessage());
@@ -95,7 +99,104 @@ public final class EquipmentSetRegistry {
             }
         }
         sets = List.copyOf(loaded);
+        defaults = Map.copyOf(shipped);
         CrazyWorldProgression.LOGGER.info("Loaded {} equipment set(s)", loaded.size());
+    }
+
+    // ---- balancing: config/cwp/equipment-sets/NAMESPACE/ID.yml overrides the name and bonuses of a shipped set ----
+
+    /** Where balancing overrides live: config/cwp/equipment-sets. */
+    public static Path overrideDirectory() {
+        return ekuzo.crazyworldprogression.config.ConfigData.folder().getParent().resolve("equipment-sets");
+    }
+
+    public static Path overrideFile(Identifier id) {
+        return overrideDirectory().resolve(id.getNamespace()).resolve(id.getPath() + ".yml");
+    }
+
+    public static boolean overridden(Identifier id) { return Files.isRegularFile(overrideFile(id)); }
+
+    /** The set as its mod ships it (null for an unknown ID). */
+    public static EquipmentSet shipped(Identifier id) {
+        sets();
+        return defaults.get(id);
+    }
+
+    /** The set as it is used now (with its override). */
+    public static EquipmentSet get(Identifier id) {
+        for (EquipmentSet set : sets()) if (set.id().equals(id)) return set;
+        return null;
+    }
+
+    private static EquipmentSet withOverride(EquipmentSet set) {
+        Path file = overrideFile(set.id());
+        if (!Files.isRegularFile(file)) return set;
+        try {
+            return applyOverride(set, Files.readString(file));
+        } catch (IOException | RuntimeException exception) {
+            CrazyWorldProgression.LOGGER.error("Ignored the balancing of equipment set {} ({}): {}", set.id(), file,
+                    exception.getMessage());
+            return set;
+        }
+    }
+
+    /** The shipped set with the name and bonuses of an override's YAML (its pieces always stay the mod's). */
+    public static EquipmentSet applyOverride(EquipmentSet set, String yaml) {
+        LoaderOptions options = new LoaderOptions();
+        options.setAllowDuplicateKeys(false);
+        Object loaded = new Yaml(new SafeConstructor(options)).load(yaml);
+        if (!(loaded instanceof Map<?, ?> root)) throw new IllegalArgumentException("the root must be a mapping");
+        String name = root.get("name") instanceof String value && !value.isBlank() ? value : set.name();
+        if (!(root.get("bonuses") instanceof List<?> rawBonuses) || rawBonuses.isEmpty())
+            throw new IllegalArgumentException("bonuses must list at least one bonus");
+        List<Bonus> bonuses = new ArrayList<>();
+        for (Object raw : rawBonuses) {
+            if (!(raw instanceof Map<?, ?> bonus)) throw new IllegalArgumentException("each bonus needs pieces and stats");
+            int count = bonus.get("pieces") instanceof Number number ? number.intValue() : -1;
+            bonuses.add(new Bonus(count, stats(bonus.get("stats"), set.pieces().size(), count)));
+        }
+        bonuses.sort(java.util.Comparator.comparingInt(Bonus::pieces));
+        return new EquipmentSet(set.id(), name, set.pieces(), List.copyOf(bonuses));
+    }
+
+    /** YAML of a set's name and bonuses, the form an override file has. */
+    public static String overrideYaml(EquipmentSet set) {
+        StringBuilder text = new StringBuilder();
+        text.append("# Balancing of ").append(set.id()).append(": overrides the name and bonuses the mod ships.\n");
+        text.append("# Pieces stay the mod's: ").append(set.pieces()).append("\n");
+        text.append("name: ").append(quoted(set.name())).append("\n");
+        text.append("bonuses:\n");
+        for (Bonus bonus : set.bonuses()) {
+            text.append("  - pieces: ").append(bonus.pieces()).append("\n");
+            text.append("    stats:\n");
+            for (String stat : bonus.stats()) text.append("      - ").append(quoted(stat)).append("\n");
+        }
+        return text.toString();
+    }
+
+    private static String quoted(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    /** Saves an override (checked first: a broken one is not written) and loads the sets again. */
+    public static synchronized EquipmentSet saveOverride(Identifier id, String yaml) throws IOException {
+        EquipmentSet base = shipped(id);
+        if (base == null) throw new IllegalArgumentException("Unknown equipment set " + id);
+        EquipmentSet balanced = applyOverride(base, yaml);
+        Path file = overrideFile(id);
+        Files.createDirectories(file.getParent());
+        Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
+        Files.writeString(temporary, yaml);
+        Files.move(temporary, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        reload();
+        return balanced;
+    }
+
+    /** Removes an override: the set goes back to the mod's values. */
+    public static synchronized void resetOverride(Identifier id) throws IOException {
+        Files.deleteIfExists(overrideFile(id));
+        reload();
     }
 
     private static EquipmentSet read(Path file, String namespace) throws IOException {

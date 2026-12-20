@@ -110,6 +110,18 @@ public final class TestKits {
         return kit;
     }
 
+    /** Changes only the shown name; the ID and the items stay. */
+    public static Kit rename(ServerPlayer player, String id, String name) {
+        Data data = data(player.level().getServer());
+        Kit kit = data.kits.get(id);
+        if (kit == null) throw new IllegalArgumentException("Unknown kit " + id);
+        if (!mayDelete(player, kit)) throw new IllegalArgumentException("That kit belongs to another builder");
+        Kit renamed = new Kit(kit.id(), name.trim(), kit.author(), kit.items());
+        data.kits.put(id, renamed);
+        data.setDirty();
+        return renamed;
+    }
+
     public static boolean mayDelete(ServerPlayer player, Kit kit) {
         return ekuzo.crazyworldprogression.CwpPermissions.isAdmin(player) || kit.author().equals(player.getUUID().toString());
     }

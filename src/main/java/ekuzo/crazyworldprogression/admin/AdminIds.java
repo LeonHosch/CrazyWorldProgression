@@ -6,11 +6,34 @@ import net.minecraft.resources.Identifier;
 import java.util.Collection;
 import java.util.List;
 
-/** Plain names in CWP's admin editor; persisted IDs remain fully namespaced. */
-final class AdminIds {
+/**
+ * IDs in CWP's admin panel. Everything built in the panel gets its ID from the first name it is given
+ * ({@link #fromName}, rule in {@link ekuzo.crazyworldprogression.config.Ids}); the builder never types one and it never
+ * changes. Plain names are shown; persisted IDs remain fully namespaced.
+ */
+public final class AdminIds {
     private AdminIds() { }
 
-    static Identifier create(String raw) {
+    /** A new ID in CWP's namespace made from a name, unique among {@code existing} (compared by path). */
+    public static Identifier fromName(String name, Collection<Identifier> existing) {
+        return fromName(CrazyWorldProgression.MOD_ID, name, existing);
+    }
+
+    /** A new ID in the given namespace made from a name, unique among {@code existing} (compared by path). */
+    public static Identifier fromName(String namespace, String name, Collection<Identifier> existing) {
+        java.util.Set<String> paths = new java.util.HashSet<>();
+        existing.forEach(id -> paths.add(id.getPath()));
+        return Identifier.fromNamespaceAndPath(namespace,
+                ekuzo.crazyworldprogression.config.Ids.unique(ekuzo.crazyworldprogression.config.Ids.requireName(name), paths::contains));
+    }
+
+    /** A new plain ID (no namespace) made from a name, unique among {@code existing}. */
+    public static String plainFromName(String name, Collection<String> existing) {
+        java.util.Set<String> taken = new java.util.HashSet<>(existing);
+        return ekuzo.crazyworldprogression.config.Ids.unique(ekuzo.crazyworldprogression.config.Ids.requireName(name), taken::contains);
+    }
+
+    public static Identifier create(String raw) {
         String value = required(raw);
         Identifier id = Identifier.tryParse(value.contains(":") ? value
                 : CrazyWorldProgression.MOD_ID + ":" + value);
@@ -18,7 +41,7 @@ final class AdminIds {
         return id;
     }
 
-    static Identifier reference(String raw, Collection<Identifier> existing) {
+    public static Identifier reference(String raw, Collection<Identifier> existing) {
         String value = required(raw);
         if (value.contains(":")) return create(value);
         List<Identifier> matches = existing.stream().filter(id -> id.getPath().equals(value)).distinct().toList();
@@ -37,7 +60,7 @@ final class AdminIds {
         return id;
     }
 
-    static String display(Identifier id) {
+    public static String display(Identifier id) {
         return id.getNamespace().equals(CrazyWorldProgression.MOD_ID) || id.getNamespace().equals("cwp")
                 ? id.getPath() : id.toString();
     }

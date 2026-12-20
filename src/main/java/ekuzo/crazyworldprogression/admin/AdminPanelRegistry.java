@@ -284,7 +284,8 @@ public final class AdminPanelRegistry {
             if (id == null || id.isBlank() || label == null || placeholder == null || initialValue == null
                     || maxLength < 1 || type == null) throw new IllegalArgumentException("Invalid CWP admin field");
             suggestions = List.copyOf(suggestions);
-            if (type == FieldType.SELECT && (suggestions.isEmpty() || !suggestions.contains(initialValue))) {
+            if (type == FieldType.SELECT && (suggestions.isEmpty() || suggestions.stream().noneMatch(option ->
+                    ekuzo.crazyworldprogression.config.Named.id(option).equals(initialValue)))) {
                 throw new IllegalArgumentException("Select fields need options and an initial value from that list");
             }
         }

@@ -120,18 +120,21 @@ final class AdminScriptEditor {
      */
     private static List<String> valueLists(MinecraftServer server) {
         List<String> values = new ArrayList<>();
-        MobForge.TEMPLATES.all().forEach(template -> values.add("template	" + template.id()));
-        java.util.Set<String> mobs = new java.util.TreeSet<>();
-        MobForge.mobs().all().keySet().forEach(id -> mobs.add(id.toString()));
-        MobForge.TEMPLATES.all().forEach(template -> mobs.add(MobForge.id(template.id()).toString()));
-        BuiltInRegistries.ENTITY_TYPE.keySet().forEach(id -> mobs.add(id.toString()));
-        mobs.forEach(id -> values.add("mob	" + id));
+        // "list<TAB>id" or, for things with a name, "list<TAB>id<US>name" (Named): the code editor shows the names.
+        AdminSuggestions.mobs().forEach(entry -> values.add("template	" + entry));
+        java.util.Map<String, String> mobs = new java.util.TreeMap<>();
+        MobForge.mobs().all().keySet().forEach(id -> mobs.put(id.toString(), ""));
+        BuiltInRegistries.ENTITY_TYPE.keySet().forEach(id -> mobs.put(id.toString(), ""));
+        MobForge.TEMPLATES.all().forEach(template -> mobs.put(MobForge.id(template.id()).toString(),
+                template.name() == null ? "" : template.name()));
+        ekuzo.crazyworldprogression.config.Named.list(mobs).forEach(entry -> values.add("mob	" + entry));
         MobForge.abilities().all().keySet().forEach(id -> values.add("ability	" + id));
-        LootPoolService.all(server).keySet().forEach(id -> values.add("loot_pool	" + id));
-        BuildingService.buildings(server).forEach(building -> values.add("building	" + building.id()));
-        PortalService.portals(server).forEach(portal -> values.add("portal	" + portal.id()));
+        AdminSuggestions.lootPools(server, false).forEach(entry -> values.add("loot_pool	" + entry));
+        AdminSuggestions.buildings(server).forEach(entry -> values.add("building	" + entry));
+        AdminSuggestions.portals(server).forEach(entry -> values.add("portal	" + entry));
         CurrencyRegistry.values().stream().filter(currency -> currency.scope() == CurrencyDefinition.CurrencyScope.PLAYER)
-                .forEach(currency -> values.add("currency	" + currency.id()));
+                .forEach(currency -> values.add("currency	" + ekuzo.crazyworldprogression.config.Named.of(
+                        currency.id().toString(), currency.displayName())));
         for (AdvancementHolder advancement : server.getAdvancements().getAllAdvancements())
             if (!advancement.id().getPath().startsWith("recipes/")) values.add("advancement	" + advancement.id());
         server.reloadableRegistries().lookup().lookupOrThrow(Registries.LOOT_TABLE).listElementIds()

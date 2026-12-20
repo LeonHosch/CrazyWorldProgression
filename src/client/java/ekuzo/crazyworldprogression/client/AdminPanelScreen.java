@@ -1220,7 +1220,7 @@ public final class AdminPanelScreen extends Screen {
     private void sendAction(AdminPanelRegistry.AdminAction action) {
         ekuzo.crazyworldprogression.client.CwpClientPayloads.send(new AdminPanelNetworking.ExecuteActionPayload(
                 snapshot.selectedModule(), snapshot.page().id(), action.id(),
-                AdminPanelNetworking.encodeValues(formValues)));
+                AdminPanelNetworking.encodeValues(outgoing(formValues))));
     }
 
     // Debounce text edits while applying discrete dropdown choices immediately.
@@ -2276,7 +2276,9 @@ public final class AdminPanelScreen extends Screen {
     /** IDs for one value list: from the client's registries, the script itself, or what the server sent. */
     private List<String> codeValues(String list, String source) {
         if (ScriptSignatures.SCRIPT_VALUES.contains(list)) return ScriptSignatures.scriptValues(list, source);
-        if (!ScriptSignatures.CLIENT_VALUES.contains(list)) return codeValues.getOrDefault(list, List.of());
+        // Server lists can carry names: the editor offers and inserts the names (saving turns them into IDs).
+        if (!ScriptSignatures.CLIENT_VALUES.contains(list))
+            return codeValues.getOrDefault(list, List.of()).stream().map(ekuzo.crazyworldprogression.config.Named::name).toList();
         return CLIENT_VALUE_CACHE.computeIfAbsent(list, ignored -> {
             var registry = switch (list) {
                 case "sound" -> BuiltInRegistries.SOUND_EVENT.keySet();
@@ -3198,7 +3200,55 @@ public final class AdminPanelScreen extends Screen {
      * Remembers the page as sent and returns what is shown: without the "Create …" card (the strip's "+" replaces
      * it) and, on a category tab, without the objects of other categories. Other cards (Active, info) always stay.
      */
+    /** A script's source arrives with IDs; the editor shows known ones as names (ScriptNames), saving turns them back. */
+    private static AdminPanelNetworking.PanelSnapshot namedCode(AdminPanelNetworking.PanelSnapshot value) {
+        if (value == null || value.page() == null) return value;
+        AdminPanelRegistry.AdminPage source = value.page();
+        boolean changed = false;
+        List<AdminPanelRegistry.AdminEntry> entries = new ArrayList<>();
+        for (AdminPanelRegistry.AdminEntry entry : source.entries()) {
+            List<AdminPanelRegistry.AdminField> fields = new ArrayList<>();
+            boolean entryChanged = false;
+            for (AdminPanelRegistry.AdminField field : entry.fields()) {
+                if (field.id().equals("script_source")) {
+                    String shown = ScriptNames.toNames(field.initialValue(), ScriptNames.lists(field.suggestions()));
+                    if (!shown.equals(field.initialValue()) && shown.length() <= field.maxLength()) {
+                        field = new AdminPanelRegistry.AdminField(field.id(), field.label(), field.placeholder(), shown,
+                                field.maxLength(), field.suggestions(), field.type());
+                        entryChanged = true;
+                    }
+                }
+                fields.add(field);
+            }
+            if (entryChanged) {
+                changed = true;
+                entry = new AdminPanelRegistry.AdminEntry(entry.title(), entry.detail(), entry.tone(), fields, entry.actions(),
+                        entry.section(), entry.preview());
+            }
+            entries.add(entry);
+        }
+        if (!changed) return value;
+        return new AdminPanelNetworking.PanelSnapshot(value.modules(), value.selectedModule(),
+                new AdminPanelRegistry.AdminPage(source.id(), source.title(), source.subtitle(), source.tabs(), entries,
+                        source.layout(), source.autoAction(), source.editorTabs()), value.notice(), value.error(), value.navigation());
+    }
+
+    /** What the server gets: the script source with names turned back into IDs. */
+    private Map<String, String> outgoing(Map<String, String> values) {
+        String script = values.get("script_source");
+        if (script == null || snapshot == null || snapshot.page() == null) return values;
+        for (AdminPanelRegistry.AdminEntry entry : snapshot.page().entries())
+            for (AdminPanelRegistry.AdminField field : entry.fields())
+                if (field.id().equals("script_source")) {
+                    Map<String, String> copy = new java.util.HashMap<>(values);
+                    copy.put("script_source", ScriptNames.toIds(script, ScriptNames.lists(field.suggestions())));
+                    return copy;
+                }
+        return values;
+    }
+
     private AdminPanelNetworking.PanelSnapshot categoryFiltered(AdminPanelNetworking.PanelSnapshot value) {
+        value = namedCode(value);
         fullSnapshot = value;
         if (value == null || value.page() == null) return value;
         String page = value.selectedModule() + "|" + value.page().id();

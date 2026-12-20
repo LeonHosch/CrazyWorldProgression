@@ -650,7 +650,8 @@ final class QuestGraphEditor {
         AdminStyle.FlatEditBox box = new AdminStyle.FlatEditBox(host.font(), x, y + 10, w, 16, Component.literal(label));
         box.setMaxLength(max);
         // Names instead of IDs: the box shows a suggestion's name, the quest keeps its ID.
-        box.setValue(ekuzo.crazyworldprogression.config.Named.nameOf(values, value));
+        String name = ekuzo.crazyworldprogression.config.Named.nameOf(values, value);
+        box.setValue(name.length() <= max ? name : value);
         box.moveCursorToStart(false);
         box.setResponder(text -> {
             onChange.accept(ekuzo.crazyworldprogression.config.Named.idOf(values, text));

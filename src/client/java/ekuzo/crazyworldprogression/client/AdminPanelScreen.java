@@ -985,7 +985,9 @@ public final class AdminPanelScreen extends Screen {
             box.setHint(Component.literal(field.placeholder()));
             // Names instead of IDs: the box shows a suggestion's name, the form keeps its ID.
             String stored = formValues.getOrDefault(field.id(), field.initialValue());
-            box.setValue(ekuzo.crazyworldprogression.config.Named.nameOf(field.suggestions(), stored));
+            String shownName = ekuzo.crazyworldprogression.config.Named.nameOf(field.suggestions(), stored);
+            // A name longer than the box allows would be cut and no longer find its ID: then the ID shows.
+            box.setValue(shownName.length() <= field.maxLength() ? shownName : stored);
             box.changed = !stored.equals(field.initialValue());
             box.setResponder(value -> {
                 String id = ekuzo.crazyworldprogression.config.Named.idOf(field.suggestions(), value);
@@ -1220,7 +1222,7 @@ public final class AdminPanelScreen extends Screen {
     private void sendAction(AdminPanelRegistry.AdminAction action) {
         ekuzo.crazyworldprogression.client.CwpClientPayloads.send(new AdminPanelNetworking.ExecuteActionPayload(
                 snapshot.selectedModule(), snapshot.page().id(), action.id(),
-                AdminPanelNetworking.encodeValues(outgoing(formValues))));
+                AdminPanelNetworking.encodeValues(outgoing(formValues, action))));
     }
 
     // Debounce text edits while applying discrete dropdown choices immediately.
@@ -3247,11 +3249,23 @@ public final class AdminPanelScreen extends Screen {
         if (value == null || value.page() == null) return value;
         AdminPanelRegistry.AdminPage source = value.page();
         boolean changed = false;
+        // Several rows may use the same field ID (one "speed" per road block): each row gets its own value here
+        // ("speed#3"), and an action sends its own row's values under the plain ID (see outgoing).
+        Map<String, Integer> uses = new HashMap<>();
+        for (AdminPanelRegistry.AdminEntry entry : source.entries())
+            for (AdminPanelRegistry.AdminField field : entry.fields()) uses.merge(field.id(), 1, Integer::sum);
         List<AdminPanelRegistry.AdminEntry> entries = new ArrayList<>();
+        int entryIndex = -1;
         for (AdminPanelRegistry.AdminEntry entry : source.entries()) {
+            entryIndex++;
             List<AdminPanelRegistry.AdminField> fields = new ArrayList<>();
             boolean entryChanged = false;
             for (AdminPanelRegistry.AdminField field : entry.fields()) {
+                if (uses.getOrDefault(field.id(), 0) > 1 && field.type() != AdminPanelRegistry.FieldType.READ_ONLY) {
+                    field = new AdminPanelRegistry.AdminField(field.id() + ROW_SCOPE + entryIndex, field.label(),
+                            field.placeholder(), field.initialValue(), field.maxLength(), field.suggestions(), field.type());
+                    entryChanged = true;
+                }
                 boolean plain = (field.type() == AdminPanelRegistry.FieldType.TEXT || field.type() == AdminPanelRegistry.FieldType.SELECT)
                         && !field.id().equals("script_source") && !field.id().equals(AdminPanelRegistry.GRAPH_FIELD)
                         && !field.id().endsWith(YAML_SOURCE);
@@ -3285,6 +3299,30 @@ public final class AdminPanelScreen extends Screen {
         return new AdminPanelNetworking.PanelSnapshot(value.modules(), value.selectedModule(),
                 new AdminPanelRegistry.AdminPage(source.id(), source.title(), source.subtitle(), source.tabs(), entries,
                         source.layout(), source.autoAction(), source.editorTabs()), value.notice(), value.error(), value.navigation());
+    }
+
+    /** Marks a field ID that several rows of a page share, scoped to one row: "speed#3". */
+    private static final String ROW_SCOPE = "#";
+
+    /**
+     * What the server gets for an action: row-scoped fields go back to their plain ID, with the values of the row
+     * the action belongs to; the script source has its names turned back into IDs.
+     */
+    private Map<String, String> outgoing(Map<String, String> values, AdminPanelRegistry.AdminAction action) {
+        Map<String, String> plain = new java.util.HashMap<>();
+        values.forEach((key, value) -> {
+            if (!key.contains(ROW_SCOPE)) plain.put(key, value);
+        });
+        if (action != null && snapshot != null && snapshot.page() != null)
+            for (AdminPanelRegistry.AdminEntry entry : snapshot.page().entries()) {
+                if (!entry.actions().contains(action)) continue;
+                for (AdminPanelRegistry.AdminField field : entry.fields()) {
+                    int at = field.id().indexOf(ROW_SCOPE);
+                    if (at > 0) plain.put(field.id().substring(0, at), values.getOrDefault(field.id(), field.initialValue()));
+                }
+                break;
+            }
+        return outgoing(plain);
     }
 
     /** What the server gets: the script source with names turned back into IDs. */

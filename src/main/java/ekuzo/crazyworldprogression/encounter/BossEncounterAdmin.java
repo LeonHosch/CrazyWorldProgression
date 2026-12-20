@@ -107,14 +107,13 @@ public final class BossEncounterAdmin {
                 List.of(), List.of(AdminPanelRegistry.AdminAction.wide("encounter.save", "Save", false))));
         for (int i = 0; i < encounter.bosses.size(); i++) {
             Boss boss = encounter.bosses.get(i);
-            rows.add(AdminPanelRegistry.AdminEntry.editor("Bosses", (i + 1) + ". " + boss.type(),
+            rows.add(AdminPanelRegistry.AdminEntry.editor("Bosses", (i + 1) + ". " + BossEncounters.bossName(boss.type()),
                     String.format(Locale.ROOT, "%.1f %.1f %.1f", boss.x(), boss.y(), boss.z()), List.of(),
                     List.of(new AdminPanelRegistry.AdminAction("encounter.boss.remove|" + i, "Remove", true))));
         }
         rows.add(AdminPanelRegistry.AdminEntry.editor("Bosses", "Add boss", "Spawns where you stand, facing your way.",
-                List.of(new AdminPanelRegistry.AdminField("boss_type", "Entity type (type to search)", "",
-                        "minecraft:zombie", 128, BuiltInRegistries.ENTITY_TYPE.keySet().stream()
-                        .map(Identifier::toString).sorted().toList())),
+                List.of(new AdminPanelRegistry.AdminField("boss_type", "Boss: monster or MobForge mob (type to search)", "",
+                        "minecraft:zombie", 128, BossEncounters.bossSuggestions())),
                 List.of(new AdminPanelRegistry.AdminAction("encounter.boss.add", "Add at my position", false))));
         for (Identifier pool : encounter.lootPools) {
             boolean exists = LootPoolService.get(server, pool) != null;
@@ -185,11 +184,17 @@ public final class BossEncounterAdmin {
                 return AdminPanelRegistry.ActionResult.success(here ? "Moved the area to you" : "Saved encounter " + id);
             }
             case "encounter.boss.add" -> {
-                Identifier type = Identifier.parse(values.getOrDefault("boss_type", "").trim());
-                if (BuiltInRegistries.ENTITY_TYPE.getOptional(type).isEmpty())
-                    return AdminPanelRegistry.ActionResult.failure("Unknown entity type " + type);
+                String raw = values.getOrDefault("boss_type", "").trim();
+                // A template can be named by its ID alone ("deer" for mobforge:deer) when no entity type has it.
+                Identifier type = Identifier.tryParse(raw);
+                if (type != null && !raw.contains(":") && !BossEncounters.bossType(type))
+                    type = Identifier.tryBuild(BossEncounters.TEMPLATE_NAMESPACE, raw);
+                if (type == null || !BossEncounters.bossType(type))
+                    return AdminPanelRegistry.ActionResult.failure("A boss must be a monster or a MobForge mob: " + raw
+                            + " is neither (mounts, pets, animals and other entities can't be bosses)");
                 BossEncounters.addBoss(server, encounter, new Boss(type, player.getX(), player.getY(), player.getZ(), player.getYRot()));
-                return AdminPanelRegistry.ActionResult.success("Added " + type + " as boss " + encounter.bosses.size());
+                return AdminPanelRegistry.ActionResult.success("Added " + BossEncounters.bossName(type) + " as boss "
+                        + encounter.bosses.size());
             }
             case "encounter.loot.add" -> {
                 String raw = values.getOrDefault("loot_pool", "").trim();

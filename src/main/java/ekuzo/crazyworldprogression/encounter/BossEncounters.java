@@ -478,7 +478,70 @@ public final class BossEncounters {
         }
     }
 
+    /** A boss made from a MobForge template is stored as "mobforge:TEMPLATE_ID". */
+    static final String TEMPLATE_NAMESPACE = "mobforge";
+
+    /** Bosses are monsters (Echelon's too), never mounts, pets, animals or other entities; or MobForge templates. */
+    static boolean bossType(Identifier type) {
+        if (type.getNamespace().equals(TEMPLATE_NAMESPACE))
+            return ekuzo.crazyworldprogression.config.CwpModule.MOBFORGE.enabled()
+                    && ekuzo.crazyworldprogression.mobforge.MobForge.TEMPLATES.get(type.getPath()).isPresent();
+        EntityType<?> entityType = BuiltInRegistries.ENTITY_TYPE.getOptional(type).orElse(null);
+        return entityType != null && entityType.canSummon()
+                && entityType.getCategory() == net.minecraft.world.entity.MobCategory.MONSTER;
+    }
+
+    /** What the boss field offers: monster types (the client shows their names) and MobForge templates by name. */
+    static List<String> bossSuggestions() {
+        List<String> suggestions = new ArrayList<>();
+        BuiltInRegistries.ENTITY_TYPE.keySet().stream().filter(BossEncounters::bossType).map(Identifier::toString)
+                .sorted().forEach(suggestions::add);
+        if (ekuzo.crazyworldprogression.config.CwpModule.MOBFORGE.enabled())
+            ekuzo.crazyworldprogression.mobforge.MobForge.TEMPLATES.all().forEach(template -> {
+                if (Identifier.tryBuild(TEMPLATE_NAMESPACE, template.id()) == null) return;
+                String name = template.name() == null || template.name().isBlank() ? template.id() : template.name();
+                suggestions.add(ekuzo.crazyworldprogression.config.Named.of(TEMPLATE_NAMESPACE + ":" + template.id(), name));
+            });
+        return suggestions;
+    }
+
+    /** The boss's name: a template's name, or the entity type's ID. */
+    static String bossName(Identifier type) {
+        if (type.getNamespace().equals(TEMPLATE_NAMESPACE))
+            return ekuzo.crazyworldprogression.mobforge.MobForge.TEMPLATES.get(type.getPath())
+                    .map(template -> template.name() == null || template.name().isBlank() ? template.id() : template.name())
+                    .orElse(type.getPath() + " (missing template)");
+        return BuiltInRegistries.ENTITY_TYPE.getOptional(type).map(entityType -> entityType.getDescription().getString())
+                .orElse(type.toString());
+    }
+
+    private static Entity spawnTemplate(ServerLevel level, Boss boss) {
+        var template = ekuzo.crazyworldprogression.mobforge.MobForge.TEMPLATES.get(boss.type().getPath()).orElse(null);
+        if (template == null || !ekuzo.crazyworldprogression.config.CwpModule.MOBFORGE.enabled()) return null;
+        try {
+            return ekuzo.crazyworldprogression.mobforge.entity.MobForgeSpawner.spawn(level, template, boss.x(), boss.y(), boss.z());
+        } catch (RuntimeException exception) {
+            ekuzo.crazyworldprogression.CrazyWorldProgression.LOGGER.warn("Could not spawn boss template {}: {}",
+                    boss.type().getPath(), exception.getMessage());
+            return null;
+        }
+    }
+
     private static Entity spawn(ServerLevel level, Boss boss, Identifier encounter) {
+        if (boss.type().getNamespace().equals(TEMPLATE_NAMESPACE)) {
+            // MobForge spawns and adds the mob itself; it becomes a boss right after.
+            Entity entity = spawnTemplate(level, boss);
+            if (entity == null) return null;
+            entity.snapTo(boss.x(), boss.y(), boss.z(), boss.yaw(), 0.0F);
+            if (entity instanceof Mob mob) {
+                mob.setPersistenceRequired();
+                mob.setYHeadRot(boss.yaw());
+                mob.setYBodyRot(boss.yaw());
+            }
+            BOSSES.put(entity.getUUID(), encounter);
+            entity.addTag(TAG);
+            return entity;
+        }
         EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getOptional(boss.type()).orElse(null);
         if (type == null) return null;
         Entity entity = type.create(level, EntitySpawnReason.MOB_SUMMONED);

@@ -22,7 +22,7 @@ import net.minecraft.core.ClientAsset;
 
 /**
  * Draws a CWP NPC as a player: the definition's skin texture (or a default player skin picked by its UUID), wide or
- * slim arms, armor and held items. A downed NPC falls over sideways like a dying mob and stays lying there.
+ * slim arms, armor and held items, for NPCs without a body ({@link NpcEntityRenderer}). A downed NPC falls over sideways like a dying mob and stays lying there.
  */
 public final class NpcRenderer extends HumanoidMobRenderer<NpcEntity, AvatarRenderState, PlayerModel> {
     private final PlayerModel wide;
@@ -43,7 +43,7 @@ public final class NpcRenderer extends HumanoidMobRenderer<NpcEntity, AvatarRend
     }
 
     static void initialize() {
-        EntityRendererRegistry.register(Npcs.TYPE, NpcRenderer::new);
+        EntityRendererRegistry.register(Npcs.TYPE, NpcEntityRenderer::new);
     }
 
     @Override

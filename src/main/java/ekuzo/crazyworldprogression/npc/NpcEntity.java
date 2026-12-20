@@ -52,6 +52,8 @@ public class NpcEntity extends PathfinderMob {
     private static final EntityDataAccessor<String> SKIN = SynchedEntityData.defineId(NpcEntity.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<Boolean> SLIM = SynchedEntityData.defineId(NpcEntity.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Boolean> DOWNED = SynchedEntityData.defineId(NpcEntity.class, EntityDataSerializers.BOOLEAN);
+    /** The entity type it looks like (its definition's body), or empty for a person. */
+    private static final EntityDataAccessor<String> BODY = SynchedEntityData.defineId(NpcEntity.class, EntityDataSerializers.STRING);
 
     private String definitionId = "";
     private NpcSettings settings = NpcSettings.NORMAL;
@@ -66,6 +68,9 @@ public class NpcEntity extends PathfinderMob {
     private Vec3 fightAnchor;
     /** Client only: ticks since it fell over, for the fall animation. */
     private float fallTicks;
+    /** Ticks it stays hidden after its spawn effect, and until it is removed after its despawn effect. */
+    private int appearTicks, vanishTicks;
+    private boolean vanishing;
 
     public NpcEntity(EntityType<? extends NpcEntity> type, Level level) {
         super(type, level);
@@ -84,6 +89,7 @@ public class NpcEntity extends PathfinderMob {
         builder.define(SKIN, "");
         builder.define(SLIM, false);
         builder.define(DOWNED, false);
+        builder.define(BODY, "");
     }
 
     // ---- definition and settings ----
@@ -99,6 +105,54 @@ public class NpcEntity extends PathfinderMob {
     public boolean arrived() { return arrived; }
     public String skin() { return entityData.get(SKIN); }
     public boolean slim() { return entityData.get(SLIM); }
+    public String body() { return entityData.get(BODY); }
+    /** Hidden until its spawn effect is over, or about to be removed after its despawn effect. */
+    public boolean appearing() { return appearTicks > 0; }
+    public boolean vanishing() { return vanishing; }
+
+    /** The entity type its body looks like, or null for a person. */
+    public EntityType<?> bodyType() {
+        String body = body();
+        if (body.isEmpty()) return null;
+        Identifier id = Identifier.tryParse(body);
+        EntityType<?> type = id == null ? null : BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
+        return type == null || type == getType() ? null : type;
+    }
+
+    /** A body takes over the size of its mob (hitbox, eye height), so big bodies are clicked and hit where they are. */
+    @Override
+    protected net.minecraft.world.entity.EntityDimensions getDefaultDimensions(net.minecraft.world.entity.Pose pose) {
+        EntityType<?> type = bodyType();
+        return type != null ? type.getDimensions() : super.getDefaultDimensions(pose);
+    }
+
+    @Override
+    public void onSyncedDataUpdated(EntityDataAccessor<?> accessor) {
+        super.onSyncedDataUpdated(accessor);
+        if (BODY.equals(accessor)) refreshDimensions();
+    }
+
+    /** Stays hidden and still for {@code ticks} (its spawn effect plays meanwhile), then shows up. */
+    public void appearAfter(int ticks) {
+        if (ticks <= 0) return;
+        appearTicks = ticks;
+        setInvisible(true);
+        setCustomNameVisible(false);
+        getNavigation().stop();
+    }
+
+    /** Is removed after {@code ticks} (its despawn effect plays meanwhile); stands still and takes no harm until then. */
+    public void vanishAfter(int ticks) {
+        if (ticks <= 0) {
+            discard();
+            return;
+        }
+        vanishing = true;
+        vanishTicks = ticks;
+        setTarget(null);
+        getNavigation().stop();
+        forgetAsTarget();
+    }
 
     /** Client: how far the fall-over animation is (0 to 20 ticks). */
     public float fallTicks(float partialTick) { return downed() ? Math.min(20, fallTicks + partialTick) : 0; }
@@ -112,6 +166,11 @@ public class NpcEntity extends PathfinderMob {
         setCustomNameVisible(true);
         entityData.set(SKIN, definition.skin());
         entityData.set(SLIM, definition.slim());
+        String body = Npcs.bodyTypeId(definition.body());
+        if (!body.equals(body())) {
+            entityData.set(BODY, body);
+            refreshDimensions();
+        }
         var maxHealth = getAttribute(Attributes.MAX_HEALTH);
         if (maxHealth != null && maxHealth.getBaseValue() != definition.health()) maxHealth.setBaseValue(definition.health());
         if (fresh) {
@@ -141,8 +200,12 @@ public class NpcEntity extends PathfinderMob {
         };
     }
 
-    /** New settings; target and player are kept unless given (null). */
+    /**
+     * New settings; target and player are kept unless given (null). Switching to standing makes the target its new
+     * home, or without one the place where it is now (so it stays where a walk ended).
+     */
     public void configure(NpcSettings settings, Vec3 target, UUID player) {
+        boolean wasStanding = this.settings.movement() == NpcSettings.Movement.STAND;
         this.settings = settings;
         if (target != null) {
             walkTarget = target;
@@ -150,6 +213,7 @@ public class NpcEntity extends PathfinderMob {
         }
         if (player != null) followed = player;
         if (settings.movement() == NpcSettings.Movement.STAND && target != null) home = target;
+        else if (settings.movement() == NpcSettings.Movement.STAND && !wasStanding) home = position();
         if (settings.combat() == NpcSettings.Combat.PASSIVE) setTarget(null);
         if (settings.vulnerability() != NpcSettings.Vulnerability.DOWNABLE && downed()) revive(false);
         getNavigation().stop();
@@ -207,6 +271,19 @@ public class NpcEntity extends PathfinderMob {
             fallTicks = downed() ? Math.min(20, fallTicks + 1) : 0;
             return;
         }
+        if (vanishing) {
+            setDeltaMovement(getDeltaMovement().multiply(0, 1, 0));
+            if (--vanishTicks <= 0) discard();
+            return;
+        }
+        if (appearTicks > 0) {
+            setDeltaMovement(getDeltaMovement().multiply(0, 1, 0));
+            if (--appearTicks <= 0) {
+                setInvisible(false);
+                setCustomNameVisible(true);
+            }
+            return;
+        }
         if (downed()) {
             setDeltaMovement(getDeltaMovement().multiply(0, 1, 0));
             if (++downedTicks >= AUTO_REVIVE_TICKS) revive(false);
@@ -260,7 +337,7 @@ public class NpcEntity extends PathfinderMob {
     @Override
     public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
         boolean bypass = source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY);
-        if (!bypass && (downed() || settings.vulnerability() == NpcSettings.Vulnerability.INVULNERABLE)) return false;
+        if (!bypass && (downed() || appearing() || vanishing || settings.vulnerability() == NpcSettings.Vulnerability.INVULNERABLE)) return false;
         // Players never hurt friendly NPCs by accident; only hostile NPCs (aggressive and mortal) can be fought.
         if (!bypass && source.getEntity() instanceof Player && settings.combat() != NpcSettings.Combat.AGGRESSIVE
                 && settings.vulnerability() != NpcSettings.Vulnerability.MORTAL) return false;
@@ -269,11 +346,15 @@ public class NpcEntity extends PathfinderMob {
 
     @Override
     public boolean canBeSeenAsEnemy() {
-        return !downed() && settings.vulnerability() != NpcSettings.Vulnerability.INVULNERABLE && super.canBeSeenAsEnemy();
+        return !downed() && !appearing() && !vanishing && settings.vulnerability() != NpcSettings.Vulnerability.INVULNERABLE && super.canBeSeenAsEnemy();
     }
 
     @Override
     public boolean isPushable() { return false; }
+
+    /** No goals run while it waits for its spawn or despawn effect. */
+    @Override
+    protected boolean isImmobile() { return super.isImmobile() || appearing() || vanishing; }
 
     @Override
     public boolean removeWhenFarAway(double distance) { return false; }
@@ -294,7 +375,7 @@ public class NpcEntity extends PathfinderMob {
 
     @Override
     protected InteractionResult mobInteract(Player player, InteractionHand hand) {
-        if (hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
+        if (hand != InteractionHand.MAIN_HAND || appearing() || vanishing) return InteractionResult.PASS;
         if (player instanceof ServerPlayer serverPlayer) {
             if (downed()) Npcs.reviving(serverPlayer, this);
             else Npcs.talk(serverPlayer, this);
@@ -459,6 +540,9 @@ public class NpcEntity extends PathfinderMob {
         output.putBoolean("arrived", arrived);
         output.putString("skin", skin());
         output.putBoolean("slim", slim());
+        output.putString("body", body());
+        output.putInt("appear_ticks", appearTicks);
+        output.putInt("vanish_ticks", vanishing ? Math.max(1, vanishTicks) : 0);
     }
 
     @Override
@@ -481,6 +565,13 @@ public class NpcEntity extends PathfinderMob {
         arrived = input.getBooleanOr("arrived", false);
         entityData.set(SKIN, input.getStringOr("skin", ""));
         entityData.set(SLIM, input.getBooleanOr("slim", false));
+        entityData.set(BODY, input.getStringOr("body", ""));
+        appearTicks = 0;
+        appearAfter(input.getIntOr("appear_ticks", 0));
+        if (input.getIntOr("vanish_ticks", 0) > 0) {
+            vanishing = true;
+            vanishTicks = 1;
+        }
         if (input.getBooleanOr("downed", false)) {
             down(false);
             downedTicks = input.getIntOr("downed_ticks", 0);

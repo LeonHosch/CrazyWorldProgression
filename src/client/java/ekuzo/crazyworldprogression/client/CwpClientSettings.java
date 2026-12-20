@@ -28,6 +28,12 @@ public final class CwpClientSettings {
     public static boolean showTitles = true;
     public static boolean showPlayerNames = true;
     public static boolean showPlayersInSemiPrivateInstances = false;
+    /** The menu windows (journal, party, ...) let the world show through, without the vanilla blur behind them. */
+    public static boolean translucentMenus = true;
+    /** Once, move JourneyMap's map key off J (the journal's key); see JourneyMapKeyMove. */
+    public static boolean moveJourneyMapKey = true;
+    /** Set once the move was tried, so a key the player sets afterwards stays theirs. */
+    public static boolean journeyMapKeyMoved = false;
 
     private CwpClientSettings() { }
 
@@ -39,7 +45,7 @@ public final class CwpClientSettings {
 
     public static Component menuTitle() { return menuTitle; }
 
-    /** The pause menu buttons are added by PauseScreenSettingsMixin. */
+    /** The pause menu's menu button is added by PauseScreenSettingsMixin. */
     public static void initialize() {
         load();
     }
@@ -53,6 +59,8 @@ public final class CwpClientSettings {
         showTitles = true;
         showPlayerNames = true;
         showPlayersInSemiPrivateInstances = false;
+        translucentMenus = true;
+        moveJourneyMapKey = true;
     }
 
     private static void load() {
@@ -70,6 +78,9 @@ public final class CwpClientSettings {
             showPlayerNames = Boolean.parseBoolean(values.getProperty("showPlayerNames", "true"));
             showPlayersInSemiPrivateInstances = Boolean.parseBoolean(
                     values.getProperty("showPlayersInSemiPrivateInstances", "false"));
+            translucentMenus = Boolean.parseBoolean(values.getProperty("translucentMenus", "true"));
+            moveJourneyMapKey = Boolean.parseBoolean(values.getProperty("moveJourneyMapKey", "true"));
+            journeyMapKeyMoved = Boolean.parseBoolean(values.getProperty("journeyMapKeyMoved", "false"));
         } catch (IOException exception) {
             CrazyWorldProgression.LOGGER.warn("Could not read client settings", exception);
         }
@@ -85,6 +96,9 @@ public final class CwpClientSettings {
         values.setProperty("showTitles", Boolean.toString(showTitles));
         values.setProperty("showPlayerNames", Boolean.toString(showPlayerNames));
         values.setProperty("showPlayersInSemiPrivateInstances", Boolean.toString(showPlayersInSemiPrivateInstances));
+        values.setProperty("translucentMenus", Boolean.toString(translucentMenus));
+        values.setProperty("moveJourneyMapKey", Boolean.toString(moveJourneyMapKey));
+        values.setProperty("journeyMapKeyMoved", Boolean.toString(journeyMapKeyMoved));
         try {
             Files.createDirectories(FILE.getParent());
             try (OutputStream stream = Files.newOutputStream(FILE)) {

@@ -25,7 +25,7 @@ public final class RouteClient {
     private static final int REFRESH_TICKS = 20 * 20;
     private static final double LOOK_AHEAD = 10.0;
     /** Points around the last progress the closest point is looked for in. */
-    private static final int WINDOW = 400;
+    private static final int WINDOW = 1200;
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "CWP route planner");
         thread.setDaemon(true);
@@ -48,6 +48,7 @@ public final class RouteClient {
 
     public static void initialize() {
         ClientRoads.initialize();
+        TerrainCapture.initialize();
         WaypointClient.setSteering(RouteClient::steer);
         ClientTickEvents.END_CLIENT_TICK.register(RouteClient::tick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> clear());
@@ -74,6 +75,7 @@ public final class RouteClient {
 
     private static void tick(Minecraft client) {
         ticks++;
+        if (WaypointClient.active() != null) TerrainCapture.tick(client);
         if (client.level == null || client.player == null) return;
         WaypointClient.Waypoint goal = WaypointClient.active();
         if (goal == null || !client.level.dimension().identifier().equals(goal.dimension())) {
@@ -101,11 +103,12 @@ public final class RouteClient {
         RoadNetworking.SettingsPayload settings = ClientRoads.settings();
         RoutePlanner.Costs costs = RoutePlanner.costs(settings.defaultSpeed(), settings.offroadPenalty(),
                 settings.entryRange(), settings.bridgeGap());
+        Terrain terrain = TerrainCapture.snapshot();
         int goalX = (int) Math.floor(goal.x()), goalZ = (int) Math.floor(goal.z());
         WORKER.execute(() -> {
             List<RoutePlanner.Point> planned;
             try {
-                planned = List.copyOf(RoutePlanner.plan(roads, costs, startX, startZ, goalX, goalZ));
+                planned = List.copyOf(RoutePlanner.plan(roads, costs, terrain, startX, startZ, goalX, goalZ));
             } catch (RuntimeException exception) {
                 CrazyWorldProgression.LOGGER.warn("Could not plan a route: {}", exception.toString());
                 planned = null;

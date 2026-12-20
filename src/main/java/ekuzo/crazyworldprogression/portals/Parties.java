@@ -273,6 +273,7 @@ public final class Parties {
                     notifyParty(server, party, player.getGameProfile().name() + " joined the party.");
                 }
                 case "decline_invite" -> book.declineInvite(me, partyId(server, a));
+                case "cancel_request" -> book.cancelRequest(me, UUID.fromString(a));
                 case "accept_request" -> {
                     UUID target = playerId(server, a);
                     book.acceptRequest(me, target);
@@ -497,6 +498,8 @@ public final class Parties {
             entry.addProperty("visibility", party.visibility().name());
             entry.addProperty("requested", party.requests().contains(me));
             entry.addProperty("activity", activity(server, party));
+            // Friends and clan mates of the viewer lead or are in this party: the browser lists them first.
+            entry.addProperty("relation", relation(server, me, party));
             browser.add(entry);
         }
         root.add("browser", browser);
@@ -508,6 +511,15 @@ public final class Parties {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /** "friend" when a friend of the viewer is in the party, "clan" when a clan mate is, else "". */
+    private static String relation(MinecraftServer server, UUID viewer, PartyBook.Party party) {
+        var social = ekuzo.crazyworldprogression.social.SocialData.get(server);
+        for (UUID member : party.members()) if (social.friends(viewer, member)) return "friend";
+        var clan = social.clanOf(viewer);
+        if (clan != null) for (UUID member : party.members()) if (clan.members().contains(member)) return "clan";
+        return "";
+    }
 
     private static void notifyParty(MinecraftServer server, PartyBook.Party party, String message) {
         if (party == null) return;

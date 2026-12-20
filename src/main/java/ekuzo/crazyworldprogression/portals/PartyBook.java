@@ -179,6 +179,12 @@ public final class PartyBook {
         add(party, player);
     }
 
+    /** The player takes back their request to join a party. */
+    public void cancelRequest(UUID player, UUID partyId) {
+        Party party = parties.get(partyId);
+        if (party == null || !party.requests.remove(player)) throw new IllegalArgumentException("No request to withdraw");
+    }
+
     public void denyRequest(UUID leader, UUID player) {
         leading(leader).requests.remove(player);
     }

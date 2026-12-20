@@ -18,9 +18,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.ChatFormatting;
 import net.minecraft.advancements.AdvancementType;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.advancements.AdvancementTabType;
 import net.minecraft.client.gui.screens.advancements.AdvancementWidgetType;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
@@ -34,6 +32,8 @@ import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
+import ekuzo.crazyworldprogression.client.style.PanelStyle;
+import ekuzo.crazyworldprogression.client.style.UiText;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -42,21 +42,20 @@ import java.util.Map;
 
 import static ekuzo.crazyworldprogression.client.SkillTreeLayout.NODE_SIZE;
 
-public final class SkillTreeScreen extends Screen {
+/**
+ * The skill trees, a tab of the menu: the trees and the two stat sheets listed on the left (general, then personal),
+ * the selected tree on a canvas on the right. The mouse wheel zooms around the cursor, dragging with the left button
+ * moves the tree, holding a node unlocks it.
+ */
+public final class SkillTreeScreen extends MenuScreen {
     private static final String GLOBAL_STATS_TAB_ID = "__cwp_global_stats__";
     private static final String PERSONAL_STATS_TAB_ID = "__cwp_personal_stats__";
-    private static final Identifier WINDOW_TEXTURE =
-            Identifier.withDefaultNamespace("textures/gui/advancements/window.png");
     private static final Identifier GLOBAL_BACKGROUND =
             Identifier.withDefaultNamespace("textures/block/blackstone.png");
     private static final Identifier PERSONAL_BACKGROUND =
             Identifier.withDefaultNamespace("textures/block/deepslate_tiles.png");
-    private static final int WINDOW_WIDTH = 252;
-    private static final int WINDOW_HEIGHT = 140;
-    private static final int CANVAS_OFFSET_X = 9;
-    private static final int CANVAS_OFFSET_Y = 18;
-    private static final int CANVAS_WIDTH = 234;
-    private static final int CANVAS_HEIGHT = 113;
+    private static final int LIST_WIDTH = 118, LIST_ROW = 20, LIST_HEADING = 14;
+    private static final double MIN_ZOOM = 0.5D, MAX_ZOOM = 2.0D, ZOOM_STEP = 1.15D;
     private static final int CANVAS_MARGIN = 18;
     private static final int STAT_HEADER_HEIGHT = 14;
     private static final int STAT_ROW_HEIGHT = 12;
@@ -87,7 +86,8 @@ public final class SkillTreeScreen extends Screen {
     private static final long COMPLETION_POP_NANOSECONDS = 200_000_000L;
     private static final float PRESSED_NODE_SCALE = 0.90F;
     private static final float COMPLETION_NODE_SCALE = 1.15F;
-    private final Screen parent;
+    private int canvasLeft, canvasTop, CANVAS_WIDTH = 234, CANVAS_HEIGHT = 113;
+    private int listScroll;
     private final Map<String, NodePosition> nodePositions = new HashMap<>();
     private final Map<ConnectionKey, ConnectorRoute> connectorRoutes = new HashMap<>();
     private final Map<String, CanvasState> canvasStates = new HashMap<>();
@@ -110,8 +110,7 @@ public final class SkillTreeScreen extends Screen {
 
     // Create an advancement-style skill-tree screen that returns to its opening screen.
     public SkillTreeScreen(Screen parent, SkillTreeSnapshot snapshot) {
-        super(Component.translatable("screen.crazy-world-progression.skill_trees.title"));
-        this.parent = parent;
+        super(Component.translatable("screen.crazy-world-progression.skill_trees.title"), parent);
         this.snapshot = snapshot;
         this.selectedTreeId = GLOBAL_STATS_TAB_ID;
     }
@@ -143,14 +142,19 @@ public final class SkillTreeScreen extends Screen {
                 .anyMatch(skill -> skill.id().equals(skillId) && skill.unlocked());
     }
 
-    // Position the vanilla-sized window, add its Done button, and lay out the selected tree.
+    @Override
+    protected String tabId() { return "skills"; }
+
+    // Place the menu's standard window: the tab list on the left, the canvas on the right.
     @Override
     protected void init() {
-        leftPos = (width - WINDOW_WIDTH) / 2;
-        topPos = Math.max(32, (height - WINDOW_HEIGHT - 72) / 2);
-        addRenderableWidget(Button.builder(Component.translatable("gui.done"), ignored -> onClose())
-                .bounds(leftPos, topPos + WINDOW_HEIGHT + 28, WINDOW_WIDTH, 20)
-                .build());
+        beginWindow();
+        leftPos = menuLeft();
+        topPos = menuTop();
+        canvasLeft = leftPos + LIST_WIDTH + 16;
+        canvasTop = topPos + 24;
+        CANVAS_WIDTH = Math.max(60, menuWidth() - LIST_WIDTH - 24);
+        CANVAS_HEIGHT = Math.max(40, menuHeight() - 24 - 22);
         rebuildNodeLayout();
     }
 
@@ -179,22 +183,11 @@ public final class SkillTreeScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         currentMouseX = mouseX;
         currentMouseY = mouseY;
-        graphics.blit(
-                RenderPipelines.GUI_TEXTURED,
-                WINDOW_TEXTURE,
-                leftPos,
-                topPos,
-                0.0F,
-                0.0F,
-                WINDOW_WIDTH,
-                WINDOW_HEIGHT,
-                256,
-                256
-        );
-        drawCanvas(graphics);
-        drawTabs(graphics);
-        drawWindowText(graphics);
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        extractWindow(graphics, mouseX, mouseY, delta, content -> {
+            drawCanvas(content);
+            drawTabs(content);
+            drawWindowText(content);
+        });
         drawHoverContent(graphics, mouseX, mouseY);
     }
 
@@ -213,12 +206,20 @@ public final class SkillTreeScreen extends Screen {
         } else {
             CanvasState state = selectedCanvasState();
             drawTiledBackground(graphics, tree.type(), state.offsetX, state.offsetY);
+            // Everything of the tree is drawn at its own scale around the canvas origin: that is the zoom.
+            float originX = canvasX() + (float) Math.round(state.offsetX), originY = canvasY() + (float) Math.round(state.offsetY);
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(originX, originY);
+            graphics.pose().scale((float) state.zoom, (float) state.zoom);
+            graphics.pose().translate(-originX, -originY);
             drawConnections(graphics, tree, true);
             drawConnections(graphics, tree, false);
             drawBranchChoiceLabels(graphics, tree);
             drawNodes(graphics, tree);
+            graphics.pose().popMatrix();
         }
         graphics.disableScissor();
+        graphics.outline(canvasX - 1, canvasY - 1, CANVAS_WIDTH + 2, CANVAS_HEIGHT + 2, PanelStyle.get().rule());
     }
 
     // Tile a tree-specific vanilla block texture behind the panning nodes.
@@ -232,12 +233,15 @@ public final class SkillTreeScreen extends Screen {
                 graphics.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, 0.0F, 0.0F, 16, 16, 16, 16);
             }
         }
+        // Darkened, so the tree reads well against the window's glass.
+        graphics.fill(canvasX(), canvasY(), canvasX() + CANVAS_WIDTH, canvasY() + CANVAS_HEIGHT, 0x66000000);
     }
 
     // Draw a compact scrollable table for either the global or personal progression breakdown.
     private void drawStatSheet(GuiGraphicsExtractor graphics, StatSheetSnapshot sheet) {
         boolean personal = sheet.type() == SkillTreeType.PERSONAL;
-        int[] widths = personal ? new int[]{66, 36, 40, 46, 38} : new int[]{88, 46, 46, 46};
+        int column = 50, first = CANVAS_WIDTH - 2 * STAT_TABLE_PADDING - column * (personal ? 4 : 3);
+        int[] widths = personal ? new int[]{first, column, column, column, column} : new int[]{first, column, column, column};
         String[] headers = personal
                 ? new String[]{translated("stat_sheet.stat"), translated("stat_sheet.start"),
                 translated("stat_sheet.global"), translated("stat_sheet.personal"), translated("stat_sheet.total")}
@@ -497,8 +501,8 @@ public final class SkillTreeScreen extends Screen {
             if (position == null) {
                 continue;
             }
-            int x = nodeScreenX(position);
-            int y = nodeScreenY(position);
+            int x = localScreenX(position.x());
+            int y = localScreenY(position.y());
             drawScaledNode(graphics, skill, x, y);
         }
     }
@@ -590,46 +594,82 @@ public final class SkillTreeScreen extends Screen {
         }
     }
 
-    // Draw vanilla advancement tabs and their configured item icons around the window.
-    private void drawTabs(GuiGraphicsExtractor graphics) {
-        List<TabEntry> tabs = tabs();
-        for (int index = 0; index < tabs.size(); index++) {
-            TabPlacement placement = tabPlacement(tabs, index);
-            if (placement == null) {
-                continue;
+    /** One row of the tab list: a group heading (tab null) or a tab. */
+    private record ListRow(TabEntry tab, Component heading, int y, int height) { }
+
+    // The tab list's rows: each group's heading, then its stat sheet and trees.
+    private List<ListRow> listRows() {
+        List<ListRow> rows = new ArrayList<>();
+        int y = topPos + 8 - listScroll;
+        SkillTreeType group = null;
+        for (TabEntry tab : tabs()) {
+            if (tab.type() != group) {
+                group = tab.type();
+                rows.add(new ListRow(null, Component.translatable("screen.crazy-world-progression.skill_trees.group."
+                        + group.name().toLowerCase(Locale.ROOT)), y, LIST_HEADING));
+                y += LIST_HEADING;
             }
-            TabEntry tab = tabs.get(index);
-            boolean selected = tab.id().equals(selectedTreeId);
-            placement.type().extractRenderState(
-                    graphics,
-                    leftPos + placement.type().getX(placement.index()),
-                    topPos + placement.type().getY(placement.index()),
-                    selected,
-                    placement.index()
-            );
-            placement.type().extractIcon(graphics, leftPos, topPos, placement.index(), icon(tab.icon()));
+            rows.add(new ListRow(tab, displayedTabName(tab), y, LIST_ROW));
+            y += LIST_ROW;
         }
+        return rows;
     }
 
-    // Draw the screen title, selected tree name, highlighted balances, and king warning.
-    private void drawWindowText(GuiGraphicsExtractor graphics) {
-        graphics.centeredText(font, title, width / 2, topPos - 18, 0xFFFFFFFF);
-        TreeSnapshot tree = selectedTree();
-        if (tree != null) {
-            graphics.text(font, Component.literal(displayedTreeName(tree)), leftPos + 8, topPos + 6, 0xFF404040, false);
-        } else if (selectedStatSheet() != null) {
-            String key = selectedTreeId.equals(GLOBAL_STATS_TAB_ID)
-                    ? "stat_sheet.global_title"
-                    : "stat_sheet.personal_title";
-            graphics.text(font, Component.literal(translated(key)), leftPos + 8, topPos + 6, 0xFF404040, false);
-        }
+    private int listContentHeight() {
+        List<ListRow> rows = listRows();
+        return rows.isEmpty() ? 0 : rows.getLast().y() + rows.getLast().height() - rows.getFirst().y();
+    }
 
-        drawBalances(graphics, tree);
-        int messageY = topPos + WINDOW_HEIGHT + 52;
-        if (tree != null && !tree.purchaseDeniedReason().isBlank()) {
-            Component warning = Component.literal(tree.purchaseDeniedReason()).withStyle(ChatFormatting.RED);
-            graphics.centeredText(font, warning, width / 2, messageY, 0xFFFFFFFF);
+    private boolean isInsideList(double mouseX, double mouseY) {
+        return mouseX >= leftPos + 8 && mouseX < leftPos + 8 + LIST_WIDTH && mouseY >= topPos + 8 && mouseY < topPos + menuHeight() - 8;
+    }
+
+    // Draw the trees and stat sheets as a list beside the canvas, the selected one filled.
+    private void drawTabs(GuiGraphicsExtractor graphics) {
+        PanelStyle style = PanelStyle.get();
+        int x = leftPos + 8, top = topPos + 8, bottom = topPos + menuHeight() - 8;
+        style.divider(graphics, x + LIST_WIDTH + 4, top, bottom);
+        graphics.enableScissor(x - 1, top, x + LIST_WIDTH + 1, bottom);
+        for (ListRow row : listRows()) {
+            if (row.y() + row.height() < top || row.y() > bottom) continue;
+            if (row.tab() == null) {
+                style.marker(graphics, x, row.y() + 3, style.heading());
+                UiText.line(graphics, font, row.heading(), x + 9, row.y() + 3, LIST_WIDTH - 9, style.heading());
+                continue;
+            }
+            boolean selected = row.tab().id().equals(selectedTreeId);
+            boolean over = hovered(x, row.y(), LIST_WIDTH, row.height() - 2) && currentMouseY >= top && currentMouseY < bottom;
+            if (selected) {
+                style.selectedRow(graphics, x, row.y(), LIST_WIDTH, row.height() - 2);
+            } else if (over) graphics.fill(x, row.y(), x + LIST_WIDTH, row.y() + row.height() - 2, style.hover());
+            graphics.item(icon(row.tab().icon()), x + 2, row.y() + 1);
+            UiText.line(graphics, font, row.heading(), x + 21, row.y() + 5, LIST_WIDTH - 24,
+                    selected ? style.title() : style.text(), currentMouseX, currentMouseY);
         }
+        graphics.disableScissor();
+    }
+
+    // Draw the selected tree's name above the canvas, its balances, and the warning or controls below.
+    private void drawWindowText(GuiGraphicsExtractor graphics) {
+        PanelStyle style = PanelStyle.get();
+        TreeSnapshot tree = selectedTree();
+        int balanceWidth = tree == null ? 0 : highlightedContentWidth(currencyRowWidth(balanceCurrencies(tree))) + 6;
+        Component name = tree != null ? Component.literal(displayedTreeName(tree))
+                : Component.literal(translated(selectedTreeId.equals(GLOBAL_STATS_TAB_ID)
+                ? "stat_sheet.global_title" : "stat_sheet.personal_title"));
+        UiText.line(graphics, font, name, canvasX(), topPos + 9, CANVAS_WIDTH - balanceWidth, style.title(), currentMouseX, currentMouseY);
+        drawBalances(graphics, tree);
+        int footerY = canvasY() + CANVAS_HEIGHT + 7;
+        Component zoom = Component.literal(Math.round(selectedCanvasState().zoom * 100) + " %");
+        int zoomWidth = tree == null ? 0 : font.width(zoom) + 6;
+        if (tree != null) graphics.text(font, zoom, canvasX() + CANVAS_WIDTH - zoomWidth + 6, footerY, style.muted(), false);
+        if (tree != null && !tree.purchaseDeniedReason().isBlank())
+            UiText.line(graphics, font, Component.literal(tree.purchaseDeniedReason()), canvasX(), footerY,
+                    CANVAS_WIDTH - zoomWidth, style.bad(), currentMouseX, currentMouseY);
+        else UiText.line(graphics, font, Component.translatable(tree == null
+                        ? "screen.crazy-world-progression.skill_trees.controls.sheet"
+                        : "screen.crazy-world-progression.skill_trees.controls"), canvasX(), footerY, CANVAS_WIDTH - zoomWidth,
+                style.muted(), currentMouseX, currentMouseY);
     }
 
     // Draw the selected tree's relevant balances together inside one highlighted box.
@@ -640,8 +680,8 @@ public final class SkillTreeScreen extends Screen {
         List<CurrencyAmount> currencies = balanceCurrencies(tree);
         int contentWidth = currencyRowWidth(currencies);
         int badgeWidth = highlightedContentWidth(contentWidth);
-        int badgeX = (width - badgeWidth) / 2;
-        int badgeY = topPos + WINDOW_HEIGHT + 7;
+        int badgeX = canvasX() + CANVAS_WIDTH - badgeWidth;
+        int badgeY = topPos + 6;
         drawHighlightedBackground(graphics, badgeX, badgeY, badgeWidth, highlightedBadgeHeight());
         int currencyX = badgeX + HIGHLIGHT_BORDER_SIZE + HIGHLIGHT_CONTENT_PADDING;
         for (CurrencyAmount currency : currencies) {
@@ -674,24 +714,6 @@ public final class SkillTreeScreen extends Screen {
         if (hovered != null) {
             drawNodeHover(graphics, tree, hovered);
             return;
-        }
-        List<TabEntry> tabs = tabs();
-        for (int index = 0; index < tabs.size(); index++) {
-            TabPlacement placement = tabPlacement(tabs, index);
-            if (placement != null && placement.type().isMouseOver(
-                    leftPos,
-                    topPos,
-                    placement.index(),
-                    mouseX,
-                    mouseY
-            )) {
-                graphics.setTooltipForNextFrame(
-                        displayedTabName(tabs.get(index)),
-                        mouseX,
-                        mouseY
-                );
-                return;
-            }
         }
     }
 
@@ -745,11 +767,14 @@ public final class SkillTreeScreen extends Screen {
                 ? costY + font.lineHeight + 5
                 : description.isEmpty() ? Math.max(32, 17 + statusLines.size() * font.lineHeight + 5)
                         : bodyStart + descriptionHeight + 5;
+        int nodeSize = scaledNodeSize();
         int nodeX = nodeScreenX(position);
         int nodeY = nodeScreenY(position);
-        int hoverX = nodeX + NODE_SIZE / 2 - hoverWidth / 2;
+        int hoverX = nodeX + nodeSize / 2 - hoverWidth / 2;
         hoverX = Math.max(4, Math.min(width - hoverWidth - 4, hoverX));
-        int hoverY = nodeY + NODE_SIZE;
+        int hoverY = nodeY + nodeSize;
+        // Keep the card on screen: above the node when there is no room below it.
+        if (hoverY + hoverHeight > height - 4) hoverY = Math.max(4, nodeY - hoverHeight);
         drawHoverCardBackground(graphics, skill, hoverX, hoverY, hoverWidth, hoverHeight);
         drawNodeIcon(graphics, skill, hoverX + 4, hoverY + 4, true, 0.0D);
         graphics.text(font, Component.literal(displayedName), hoverX + 34, hoverY + 6, 0xFFFFFFFF, false);
@@ -1060,19 +1085,16 @@ public final class SkillTreeScreen extends Screen {
         if (super.mouseClicked(event, doubleClick)) {
             return true;
         }
-        List<TabEntry> tabs = tabs();
-        for (int index = 0; index < tabs.size(); index++) {
-            TabPlacement placement = tabPlacement(tabs, index);
-            if (placement != null && placement.type().isMouseOver(
-                    leftPos,
-                    topPos,
-                    placement.index(),
-                    event.x(),
-                    event.y()
-            )) {
-                selectTree(tabs.get(index).id());
-                return true;
-            }
+        if (event.button() == 0 && isInsideList(event.x(), event.y())) {
+            for (ListRow row : listRows())
+                if (row.tab() != null && event.y() >= row.y() && event.y() < row.y() + row.height() - 2) {
+                    if (!row.tab().id().equals(selectedTreeId)) {
+                        playUiSound(SoundEvents.UI_BUTTON_CLICK.value(), 1.0F, 0.6F);
+                        selectTree(row.tab().id());
+                    }
+                    return true;
+                }
+            return true;
         }
         if (event.button() == 0 && isInsideCanvas(event.x(), event.y())) {
             if (selectedStatSheet() != null) return true;
@@ -1197,7 +1219,14 @@ public final class SkillTreeScreen extends Screen {
             return true;
         }
         if (isInsideCanvas(mouseX, mouseY) && selectedTree() != null) {
-            selectedCanvasState().pan(horizontalAmount * 16.0D, verticalAmount * 16.0D);
+            // The wheel zooms around the cursor; moving the tree is done by dragging.
+            if (verticalAmount != 0.0D)
+                selectedCanvasState().zoomAt(mouseX, mouseY, verticalAmount > 0 ? ZOOM_STEP : 1.0D / ZOOM_STEP);
+            return true;
+        }
+        if (isInsideList(mouseX, mouseY)) {
+            int maximum = Math.max(0, listContentHeight() - (menuHeight() - 16));
+            listScroll = Math.max(0, Math.min(maximum, listScroll - (int) Math.round(verticalAmount * LIST_ROW)));
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
@@ -1228,7 +1257,8 @@ public final class SkillTreeScreen extends Screen {
             }
             int x = nodeScreenX(position);
             int y = nodeScreenY(position);
-            if (mouseX >= x && mouseX < x + NODE_SIZE && mouseY >= y && mouseY < y + NODE_SIZE) {
+            int size = scaledNodeSize();
+            if (mouseX >= x && mouseX < x + size && mouseY >= y && mouseY < y + size) {
                 return skill;
             }
         }
@@ -1258,29 +1288,6 @@ public final class SkillTreeScreen extends Screen {
         snapshot.trees().stream().filter(tree -> tree.type() == SkillTreeType.PERSONAL)
                 .forEach(tree -> tabs.add(new TabEntry(tree.id(), tree.type(), tree.icon(), "", tree)));
         return List.copyOf(tabs);
-    }
-
-    // Place global tabs on the left and personal tabs on the right of the window.
-    private static TabPlacement tabPlacement(List<TabEntry> tabs, int absoluteIndex) {
-        TabEntry tab = tabs.get(absoluteIndex);
-        int scopeIndex = 0;
-        for (int index = 0; index < absoluteIndex; index++) {
-            if (tabs.get(index).type() == tab.type()) {
-                scopeIndex++;
-            }
-        }
-        AdvancementTabType primary = tab.type() == SkillTreeType.GLOBAL
-                ? AdvancementTabType.LEFT
-                : AdvancementTabType.RIGHT;
-        if (scopeIndex < primary.getMax()) {
-            return new TabPlacement(primary, scopeIndex);
-        }
-
-        AdvancementTabType overflow = tab.type() == SkillTreeType.GLOBAL
-                ? AdvancementTabType.ABOVE
-                : AdvancementTabType.BELOW;
-        int overflowIndex = scopeIndex - primary.getMax();
-        return overflowIndex < overflow.getMax() ? new TabPlacement(overflow, overflowIndex) : null;
     }
 
     // Return the selected tab or null while no definitions are available.
@@ -1317,34 +1324,34 @@ public final class SkillTreeScreen extends Screen {
         return canvasStates.computeIfAbsent(selectedTreeId, ignored -> new CanvasState());
     }
 
-    // Convert a node's local horizontal position into a screen coordinate.
+    // Where a node is on screen, zoom included (for the mouse and the hover card).
     private int nodeScreenX(NodePosition position) {
-        return localScreenX(position.x());
+        CanvasState state = selectedCanvasState();
+        return canvasX() + (int) Math.round(state.offsetX + position.x() * state.zoom);
     }
 
-    // Convert a node's local vertical position into a screen coordinate.
     private int nodeScreenY(NodePosition position) {
-        return localScreenY(position.y());
+        CanvasState state = selectedCanvasState();
+        return canvasY() + (int) Math.round(state.offsetY + position.y() * state.zoom);
     }
 
-    // Convert any graph-local horizontal coordinate into a screen coordinate.
+    private int scaledNodeSize() { return Math.max(1, (int) Math.round(NODE_SIZE * selectedCanvasState().zoom)); }
+
+    // A graph coordinate where it is drawn: before the zoom, which the canvas applies around its origin.
     private int localScreenX(int localX) {
         return canvasX() + (int) Math.round(selectedCanvasState().offsetX) + localX;
     }
 
-    // Convert any graph-local vertical coordinate into a screen coordinate.
     private int localScreenY(int localY) {
         return canvasY() + (int) Math.round(selectedCanvasState().offsetY) + localY;
     }
 
-    // Return the left edge of the advancement canvas.
     private int canvasX() {
-        return leftPos + CANVAS_OFFSET_X;
+        return canvasLeft;
     }
 
-    // Return the top edge of the advancement canvas.
     private int canvasY() {
-        return topPos + CANVAS_OFFSET_Y;
+        return canvasTop;
     }
 
     // Test whether a pointer coordinate falls inside the clipped advancement canvas.
@@ -1353,18 +1360,6 @@ public final class SkillTreeScreen extends Screen {
                 && mouseX < canvasX() + CANVAS_WIDTH
                 && mouseY >= canvasY()
                 && mouseY < canvasY() + CANVAS_HEIGHT;
-    }
-
-    // Close back to the inventory or screen that originally opened this overlay.
-    @Override
-    public void onClose() {
-        minecraft.gui.setScreen(parent);
-    }
-
-    // Keep gameplay paused only when the parent screen would already pause it.
-    @Override
-    public boolean isPauseScreen() {
-        return parent != null && parent.isPauseScreen();
     }
 
     private record RenderedConnection(ConnectorRoute route, int color, int priority) {
@@ -1415,9 +1410,6 @@ public final class SkillTreeScreen extends Screen {
         }
     }
 
-    private record TabPlacement(AdvancementTabType type, int index) {
-    }
-
     private record TabEntry(String id, SkillTreeType type, String icon, String translationKey, TreeSnapshot tree) {
     }
 
@@ -1438,9 +1430,10 @@ public final class SkillTreeScreen extends Screen {
     ) {
     }
 
-    private static final class CanvasState {
+    private final class CanvasState {
         private double offsetX;
         private double offsetY;
+        private double zoom = 1.0D;
         private int minimumX;
         private int minimumY;
         private int maximumX;
@@ -1454,29 +1447,40 @@ public final class SkillTreeScreen extends Screen {
             this.maximumX = maximumX;
             this.maximumY = maximumY;
             if (!centered) {
-                offsetX = (CANVAS_WIDTH - minimumX - maximumX) / 2.0D;
-                offsetY = (CANVAS_HEIGHT - minimumY - maximumY) / 2.0D;
+                offsetX = (CANVAS_WIDTH - (minimumX + maximumX) * zoom) / 2.0D;
+                offsetY = (CANVAS_HEIGHT - (minimumY + maximumY) * zoom) / 2.0D;
                 centered = true;
             }
             clamp();
         }
 
-        // Apply a drag or wheel delta and keep the skill graph within useful pan limits.
+        // Move the graph by a drag.
         private void pan(double horizontalAmount, double verticalAmount) {
             offsetX += horizontalAmount;
             offsetY += verticalAmount;
             clamp();
         }
 
+        // Zoom in or out keeping the point under the cursor where it is.
+        private void zoomAt(double mouseX, double mouseY, double factor) {
+            double next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * factor));
+            if (Math.abs(next - zoom) < 1.0E-4D) return;
+            double localX = (mouseX - canvasX() - offsetX) / zoom, localY = (mouseY - canvasY() - offsetY) / zoom;
+            zoom = next;
+            offsetX = mouseX - canvasX() - localX * zoom;
+            offsetY = mouseY - canvasY() - localY * zoom;
+            clamp();
+        }
+
         // Keep large graphs reachable and keep small graphs centered in the window.
         private void clamp() {
-            offsetX = clampAxis(offsetX, minimumX, maximumX, CANVAS_WIDTH);
-            offsetY = clampAxis(offsetY, minimumY, maximumY, CANVAS_HEIGHT);
+            offsetX = clampAxis(offsetX, minimumX * zoom, maximumX * zoom, CANVAS_WIDTH);
+            offsetY = clampAxis(offsetY, minimumY * zoom, maximumY * zoom, CANVAS_HEIGHT);
         }
 
         // Clamp one axis or center it when its content is smaller than the canvas.
-        private static double clampAxis(double value, int minimum, int maximum, int viewportSize) {
-            int contentSize = maximum - minimum;
+        private static double clampAxis(double value, double minimum, double maximum, int viewportSize) {
+            double contentSize = maximum - minimum;
             if (contentSize + CANVAS_MARGIN * 2 <= viewportSize) {
                 return (viewportSize - minimum - maximum) / 2.0D;
             }

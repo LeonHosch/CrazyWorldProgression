@@ -200,7 +200,7 @@ public final class WaypointClient {
         var view = client.gameRenderer.mainCamera();
         Vec3 viewForward = vector(view.forwardVector());
         double worldPerPixel = 2.0 * HUD_DEPTH / (projectionY * guiHeight);
-        double screenX = graphics.guiWidth() / 2.0, screenY = guiHeight - 54.0;
+        double screenX = graphics.guiWidth() / 2.0, screenY = guiHeight - 84.0; // above the XP bar and the level number
 
         // The direction to the steering point, seen from the player's eyes, turns smoothly over time; only its level
         // part counts, measured against where the player looks (also level).

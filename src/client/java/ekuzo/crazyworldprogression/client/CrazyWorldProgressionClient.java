@@ -9,6 +9,9 @@ public class CrazyWorldProgressionClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		// The framework itself.
 		CwpClientSettings.initialize();
+		MenuTabs.initialize();
+		JourneyMapKeyMove.initialize();
+		AdvancementsMenuScreen.initialize();
 		AdminPanelClient.initialize();
 		AreaSelectionClient.initialize();
 		ekuzo.crazyworldprogression.client.map.MapData.initialize();
@@ -21,7 +24,10 @@ public class CrazyWorldProgressionClient implements ClientModInitializer {
 			ekuzo.crazyworldprogression.worldboundary.ClientBoundaryRadii.initialize();
 			ekuzo.crazyworldprogression.worldboundary.restriction.ClientRestrictions.initialize();
 		}
-		if (CwpModule.TITLES.enabled()) TitleClient.initialize();
+		if (CwpModule.TITLES.enabled()) {
+			TitleClient.initialize();
+			FishingJournalScreen.initializeTitles();
+		}
 		if (CwpModule.EQUIPMENT.enabled()) {
 			AscensionHud.initialize();
 			ChainLightningRenderer.initialize();

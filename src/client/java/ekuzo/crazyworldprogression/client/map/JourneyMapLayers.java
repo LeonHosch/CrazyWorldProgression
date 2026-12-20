@@ -53,6 +53,9 @@ final class JourneyMapLayers {
     private String questsShown = "";
     private int ticks;
 
+    /** Whether the road network is drawn on the map; off: only the route to the guide's goal is. */
+    private static final boolean SHOW_ROADS = false;
+
     JourneyMapLayers(IClientAPI api) { this.api = api; }
 
     /** Everything of CWP was removed from the map (JourneyMapIntegration redraws): draw these again too. */
@@ -82,7 +85,8 @@ final class JourneyMapLayers {
 
     private void roads(Minecraft client, ResourceKey<Level> dimension) throws Exception {
         ClientRoads.Snapshot roads = ClientRoads.snapshot();
-        if (!roads.dimension().equals(dimension.identifier().toString()))
+        // Roads are not drawn on the map by themselves: only the route is (it is planned along the roads).
+        if (!SHOW_ROADS || !roads.dimension().equals(dimension.identifier().toString()))
             roads = new ClientRoads.Snapshot(dimension.identifier().toString(), new Long2ObjectOpenHashMap<>(), 1, -1);
         if (roadsShown == null || !roadsShown.dimension().equals(roads.dimension())) {
             roadTiles.values().forEach(api::remove);

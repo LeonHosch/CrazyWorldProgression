@@ -12,7 +12,8 @@ public class CwpPanelStyle implements PanelStyle {
     @Override
     public void window(GuiGraphicsExtractor graphics, int x, int y, int width, int height) {
         graphics.fill(x - 1, y - 1, x + width + 1, y + height + 1, 0xFF7C5CDA);
-        graphics.fill(x, y, x + width, y + height, 0xF012151B);
+        graphics.fill(x, y, x + width, y + height, ekuzo.crazyworldprogression.client.CwpClientSettings.translucentMenus
+                ? 0xC812151B : 0xFF12151B);
     }
 
     @Override

@@ -25,8 +25,9 @@ public final class CoordinateLinks {
     private static final Pattern JM_X = Pattern.compile("\\bx\\s*:\\s*(-?\\d+)"), JM_Y = Pattern.compile("\\by\\s*:\\s*(-?\\d+)"),
             JM_Z = Pattern.compile("\\bz\\s*:\\s*(-?\\d+)"),
             JM_DIMENSION = Pattern.compile("\\bdim(?:ension)?\\s*:\\s*[\"'`]?([a-z0-9_.-]+:[a-z0-9_./-]+)");
+    /** "[x, y, z]" or "[x, y, z, dimension]", optionally named: "[Name: x, y, z]" (a shared saved place). */
     static final Pattern COORDINATES = Pattern.compile(
-            "\\[(-?\\d{1,8}), (-?\\d{1,4}), (-?\\d{1,8})(?:, ([a-z0-9_.-]+:[a-z0-9_./-]+))?]");
+            "\\[(?:([^\\[\\]:\\n]{1,32}): )?(-?\\d{1,8}), (-?\\d{1,4}), (-?\\d{1,8})(?:, ([a-z0-9_.-]+:[a-z0-9_./-]+))?]");
 
     private CoordinateLinks() { }
 
@@ -57,7 +58,7 @@ public final class CoordinateLinks {
             Style style = original;
             String guide = journeyMapGuide(original);
             if (guide != null) style = original.withClickEvent(new ClickEvent.RunCommand(guide))
-                    .withHoverEvent(new HoverEvent.ShowText(Component.literal("Navigate here")));
+                    .withHoverEvent(new HoverEvent.ShowText(Component.translatable("chat.crazy-world-progression.waypoint.navigate")));
             Matcher matcher = COORDINATES.matcher(text);
             int last = 0;
             while (matcher.find()) {
@@ -88,11 +89,22 @@ public final class CoordinateLinks {
                 + (y.find() ? y.group(1) : "64") + " " + z.group(1) + ".5";
     }
 
+    /**
+     * The link for one match. A named place shows only its name in chat ("⌖ Mine"); its coordinates are in the hover
+     * text. Plain coordinates show as they are.
+     */
     private static Component link(Matcher matcher, Style style) {
-        String dimension = matcher.group(4) == null ? OVERWORLD.toString() : matcher.group(4);
-        String command = "/cwpnavigate " + dimension + " " + matcher.group(1) + ".5 " + matcher.group(2) + " " + matcher.group(3) + ".5";
-        return Component.literal(matcher.group()).setStyle(style.withColor(0x55FFFF).withUnderlined(true)
+        String name = matcher.group(1) == null ? null : matcher.group(1).strip();
+        String dimension = matcher.group(5) == null ? OVERWORLD.toString() : matcher.group(5);
+        String command = "/cwpnavigate " + dimension + " " + matcher.group(2) + ".5 " + matcher.group(3) + " " + matcher.group(4) + ".5";
+        String coordinates = matcher.group(2) + ", " + matcher.group(3) + ", " + matcher.group(4)
+                + (matcher.group(5) == null ? "" : " (" + matcher.group(5) + ")");
+        Component hover = name == null || name.isEmpty()
+                ? Component.translatable("chat.crazy-world-progression.waypoint.navigate")
+                : Component.translatable("chat.crazy-world-progression.waypoint.named", name, coordinates);
+        String shown = name == null || name.isEmpty() ? matcher.group() : "⌖ " + name;
+        return Component.literal(shown).setStyle(style.withColor(0x55FFFF).withUnderlined(true)
                 .withClickEvent(new ClickEvent.RunCommand(command))
-                .withHoverEvent(new HoverEvent.ShowText(Component.literal("Navigate here"))));
+                .withHoverEvent(new HoverEvent.ShowText(hover)));
     }
 }

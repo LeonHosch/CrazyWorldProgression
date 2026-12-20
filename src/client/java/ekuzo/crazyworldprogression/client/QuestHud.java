@@ -38,7 +38,8 @@ final class QuestHud {
         List<FormattedCharSequence> lines = font.split(Component.literal(step), WIDTH - 6);
         int height = title.size() * 10 + lines.size() * 10 + 8;
         int x = graphics.guiWidth() - WIDTH - 10;
-        int y = graphics.guiHeight() / 3;
+        // Bottom right, clear of the minimap (top right) and of the hotbar, health and XP bar.
+        int y = graphics.guiHeight() - height - 80;
         graphics.fill(x - 4, y - 4, x + WIDTH + 4, y + height - 2, 0x66000000);
         graphics.fill(x - 4, y - 4, x - 3, y + height - 2, 0xFFFFD866);
         for (FormattedCharSequence line : title) {

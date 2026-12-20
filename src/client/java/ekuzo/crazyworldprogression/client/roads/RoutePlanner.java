@@ -22,6 +22,12 @@ import java.util.List;
 public final class RoutePlanner {
     private static final long START = Long.MIN_VALUE, GOAL = Long.MAX_VALUE;
     private static final int MAX_EXPANSIONS = 400_000;
+    /** How far around the start and the goal (blocks) the route may wander. */
+    private static final int SEARCH_MARGIN = 64;
+    /** Above 1 the search leans toward the goal: much faster, the route is a little less than perfect. */
+    private static final double HEURISTIC_WEIGHT = 1.3;
+    /** Of the road blocks near the start or the goal only this many (the nearest) are linked directly. */
+    private static final int NEAREST_ROADS = 300;
 
     private RoutePlanner() { }
 
@@ -37,27 +43,51 @@ public final class RoutePlanner {
 
     /** The cheapest route from (startX, startZ) to (goalX, goalZ): start, the road blocks walked, goal. */
     public static List<Point> plan(ClientRoads.Snapshot roads, Costs costs, int startX, int startZ, int goalX, int goalZ) {
+        return plan(roads, costs, Terrain.EMPTY, startX, startZ, goalX, goalZ);
+    }
+
+    /**
+     * As above, and off-road the route only goes where {@link Terrain} says a player can walk: it steps along the
+     * ground block by block, so it goes around cliffs, ravines, lava and water and follows stairs and slopes (steps of
+     * one block). Where the terrain is not known (chunks not loaded) the planner crosses it at a small extra cost.
+     */
+    public static List<Point> plan(ClientRoads.Snapshot roads, Costs costs, Terrain terrain, int startX, int startZ,
+                                   int goalX, int goalZ) {
         double direct = distance(startX, startZ, goalX, goalZ);
         double perBlockMin = Math.min(100.0 / Math.max(1, roads.maxSpeed()), costs.offroad());
         double reach = Math.min(costs.entryRange(), direct);
+        int minX = Math.min(startX, goalX) - SEARCH_MARGIN, maxX = Math.max(startX, goalX) + SEARCH_MARGIN;
+        int minZ = Math.min(startZ, goalZ) - SEARCH_MARGIN, maxZ = Math.max(startZ, goalZ) + SEARCH_MARGIN;
+        long startCell = cell(startX, startZ);
         Long2DoubleOpenHashMap g = new Long2DoubleOpenHashMap();
         g.defaultReturnValue(Double.POSITIVE_INFINITY);
         Long2LongOpenHashMap parent = new Long2LongOpenHashMap();
         parent.defaultReturnValue(START);
         Heap open = new Heap();
-        // Straight to the goal.
-        double best = direct * costs.offroad();
-        parent.put(GOAL, START);
-        // Off-road to the roads around the start, and the roads near the goal (with the walk from there).
+        // Straight to the goal, where that can be walked (the terrain is unknown: always).
+        double best = Double.POSITIVE_INFINITY;
+        double straight = terrain.line(startX, startZ, goalX, goalZ);
+        if (straight >= 0) {
+            best = (terrain.isEmpty() ? direct : straight) * costs.offroad();
+            parent.put(GOAL, START);
+        }
+        // The start itself: from there the route walks block by block, and to roads around it.
+        g.put(startCell, 0.0);
+        open.push(direct * perBlockMin * HEURISTIC_WEIGHT, startCell);
         Long2DoubleOpenHashMap exits = new Long2DoubleOpenHashMap();
-        forRoadsNear(roads, goalX, goalZ, reach, (x, z) -> exits.put(cell(x, z), distance(x, z, goalX, goalZ) * costs.offroad()));
-        forRoadsNear(roads, startX, startZ, reach, (x, z) -> {
+        forRoadsNear(roads, goalX, goalZ, reach, NEAREST_ROADS, (x, z) -> {
+            double walk = terrain.line(x, z, goalX, goalZ);
+            if (walk >= 0) exits.put(cell(x, z), (terrain.isEmpty() ? distance(x, z, goalX, goalZ) : walk) * costs.offroad());
+        });
+        forRoadsNear(roads, startX, startZ, reach, NEAREST_ROADS, (x, z) -> {
             long cell = cell(x, z);
-            double cost = distance(startX, startZ, x, z) * costs.offroad();
+            double walk = terrain.line(startX, startZ, x, z);
+            if (walk < 0) return;
+            double cost = (terrain.isEmpty() ? distance(startX, startZ, x, z) : walk) * costs.offroad();
             if (cost < g.get(cell)) {
                 g.put(cell, cost);
                 parent.put(cell, START);
-                open.push(cost + distance(x, z, goalX, goalZ) * perBlockMin, cell);
+                open.push(cost + distance(x, z, goalX, goalZ) * perBlockMin * HEURISTIC_WEIGHT, cell);
             }
         });
         int reachStep = costs.bridgeGap() + 1;
@@ -70,28 +100,60 @@ public final class RoutePlanner {
             if (!closed.add(cell)) continue;
             double gCell = g.get(cell);
             int x = cellX(cell), z = cellZ(cell);
-            double here = 100.0 / roads.speedAt(x, z);
+            int speed = roads.speedAt(x, z);
+            boolean onRoad = speed > 0;
+            double here = onRoad ? 100.0 / speed : costs.offroad();
             double exit = exits.getOrDefault(cell, Double.NaN);
             if (!Double.isNaN(exit) && gCell + exit < best) {
                 best = gCell + exit;
                 parent.put(GOAL, cell);
             }
-            for (int dx = -reachStep; dx <= reachStep; dx++)
-                for (int dz = -reachStep; dz <= reachStep; dz++) {
+            // Along the road, and across gaps of a few blocks between road blocks (a bridge or a break in the road).
+            if (onRoad) {
+                for (int dx = -reachStep; dx <= reachStep; dx++)
+                    for (int dz = -reachStep; dz <= reachStep; dz++) {
+                        if (dx == 0 && dz == 0) continue;
+                        int nx = x + dx, nz = z + dz;
+                        int nextSpeed = roads.speedAt(nx, nz);
+                        if (nextSpeed <= 0) continue;
+                        long next = cell(nx, nz);
+                        if (closed.contains(next)) continue;
+                        double length = Math.sqrt(dx * dx + dz * dz);
+                        boolean touching = Math.abs(dx) <= 1 && Math.abs(dz) <= 1;
+                        double step = touching ? length * (here + 100.0 / nextSpeed) / 2 : length * costs.offroad();
+                        double cost = gCell + step;
+                        if (cost >= g.get(next)) continue;
+                        g.put(next, cost);
+                        parent.put(next, cell);
+                        open.push(cost + distance(nx, nz, goalX, goalZ) * perBlockMin * HEURISTIC_WEIGHT, next);
+                    }
+            }
+            // Block by block along the ground: onto and off the road, and wherever there is none.
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dz = -1; dz <= 1; dz++) {
                     if (dx == 0 && dz == 0) continue;
                     int nx = x + dx, nz = z + dz;
-                    int speed = roads.speedAt(nx, nz);
-                    if (speed <= 0) continue;
-                    long next = cell(nx, nz);
-                    if (closed.contains(next)) continue;
-                    double length = Math.sqrt(dx * dx + dz * dz);
-                    boolean touching = Math.abs(dx) <= 1 && Math.abs(dz) <= 1;
-                    double step = touching ? length * (here + 100.0 / speed) / 2 : length * costs.offroad();
+                    if (nx < minX || nx > maxX || nz < minZ || nz > maxZ) continue;
+                    int nextSpeed = roads.speedAt(nx, nz);
+                    if (onRoad && nextSpeed > 0) continue; // road to road is handled above
+                    double factor = terrain.step(x, z, nx, nz);
+                    if (factor < 0) continue;
+                    double length = (dx != 0 && dz != 0) ? Math.sqrt(2) : 1.0;
+                    double there = nextSpeed > 0 ? 100.0 / nextSpeed : costs.offroad() * factor;
+                    double step = length * (here + there) / 2;
                     double cost = gCell + step;
-                    if (cost >= g.get(next)) continue;
+                    if (nx == goalX && nz == goalZ) {
+                        if (cost < best) {
+                            best = cost;
+                            parent.put(GOAL, cell);
+                        }
+                        continue;
+                    }
+                    long next = cell(nx, nz);
+                    if (closed.contains(next) || cost >= g.get(next)) continue;
                     g.put(next, cost);
                     parent.put(next, cell);
-                    open.push(cost + distance(nx, nz, goalX, goalZ) * perBlockMin, next);
+                    open.push(cost + distance(nx, nz, goalX, goalZ) * perBlockMin * HEURISTIC_WEIGHT, next);
                 }
         }
         List<Point> route = new ArrayList<>();
@@ -99,7 +161,7 @@ public final class RoutePlanner {
         long at = parent.get(GOAL);
         int guard = 0;
         while (at != START && guard++ < 1_000_000) {
-            route.add(new Point(cellX(at), cellZ(at), true));
+            if (at != startCell) route.add(new Point(cellX(at), cellZ(at), roads.speedAt(cellX(at), cellZ(at)) > 0));
             at = parent.get(at);
         }
         route.add(new Point(startX, startZ, false));
@@ -109,11 +171,12 @@ public final class RoutePlanner {
 
     private interface CellVisitor { void visit(int x, int z); }
 
-    private static void forRoadsNear(ClientRoads.Snapshot roads, int x, int z, double range, CellVisitor visitor) {
+    private static void forRoadsNear(ClientRoads.Snapshot roads, int x, int z, double range, int limit, CellVisitor visitor) {
         if (range <= 0) return;
         int minCx = (int) Math.floor((x - range) / 16), maxCx = (int) Math.floor((x + range) / 16);
         int minCz = (int) Math.floor((z - range) / 16), maxCz = (int) Math.floor((z + range) / 16);
         double rangeSquared = range * range;
+        List<int[]> found = new ArrayList<>();
         for (int cx = minCx; cx <= maxCx; cx++)
             for (int cz = minCz; cz <= maxCz; cz++) {
                 short[] speeds = roads.chunks().get(((long) cx << 32) | (cz & 0xFFFFFFFFL));
@@ -122,9 +185,15 @@ public final class RoutePlanner {
                     if (speeds[i] <= 0) continue;
                     int bx = (cx << 4) + (i & 15), bz = (cz << 4) + (i >> 4);
                     double dx = bx - x, dz = bz - z;
-                    if (dx * dx + dz * dz <= rangeSquared) visitor.visit(bx, bz);
+                    double squared = dx * dx + dz * dz;
+                    if (squared <= rangeSquared) found.add(new int[] {bx, bz, (int) Math.min(Integer.MAX_VALUE, squared)});
                 }
             }
+        if (found.size() > limit) {
+            found.sort((a, b) -> Integer.compare(a[2], b[2]));
+            found = found.subList(0, limit);
+        }
+        for (int[] block : found) visitor.visit(block[0], block[1]);
     }
 
     static double distance(double ax, double az, double bx, double bz) {

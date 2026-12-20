@@ -1045,6 +1045,7 @@ public final class AdminPanelScreen extends Screen {
         }
         if (graphShown() && !searchOpen) {
             if (graphEditor.menuOpen()) return graphEditor.clickMenu(event.x(), event.y());
+            if (event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT && graphEditor.clickDropdown(event.x(), event.y())) return true;
             if (dropdownVisible() && event.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
                 int row = dropdownRowAt(event.x(), event.y());
                 if (row >= 0) {

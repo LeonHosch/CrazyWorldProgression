@@ -125,7 +125,8 @@ public final class BossEncounterAdmin {
         List<String> pools = LootPoolService.all(server).keySet().stream().sorted().toList();
         rows.add(AdminPanelRegistry.AdminEntry.editor("Loot pools", "Attach loot pool", pools.isEmpty()
                         ? "No loot pools exist yet: make them in the loot pool editor." : "Each attached pool is rolled once per player.",
-                List.of(AdminPanelRegistry.AdminField.select("loot_pool", "Loot pool", pools.isEmpty() ? "" : pools.getFirst(), pools)),
+                List.of(new AdminPanelRegistry.AdminField("loot_pool", "Loot pool (type to search)", "my_mod:boss_chest", "",
+                        128, pools)),
                 List.of(new AdminPanelRegistry.AdminAction("encounter.loot.add", "Attach", false))));
         rows.add(AdminPanelRegistry.AdminEntry.editor("Actions", "Reset", "Fresh bosses now, lockouts lifted (also ends a cleared wait).",
                 List.of(), List.of(new AdminPanelRegistry.AdminAction("encounter.reset", "Reset", true),
@@ -192,9 +193,14 @@ public final class BossEncounterAdmin {
             }
             case "encounter.loot.add" -> {
                 String raw = values.getOrDefault("loot_pool", "").trim();
-                if (raw.isEmpty()) return AdminPanelRegistry.ActionResult.failure("Pick a loot pool");
-                Identifier pool = Identifier.parse(raw);
-                if (LootPoolService.get(server, pool) == null) return AdminPanelRegistry.ActionResult.failure("Unknown loot pool " + pool);
+                if (raw.isEmpty()) return AdminPanelRegistry.ActionResult.failure("Type a loot pool");
+                // A pool can be named by its path alone when only one pool has it.
+                List<Identifier> named = raw.contains(":") ? List.of() : LootPoolService.all(server).keySet().stream()
+                        .map(Identifier::tryParse).filter(poolId -> poolId != null && poolId.getPath().equals(raw)).toList();
+                Identifier pool = named.size() == 1 ? named.getFirst() : Identifier.tryParse(raw);
+                if (pool == null || LootPoolService.get(server, pool) == null)
+                    return AdminPanelRegistry.ActionResult.failure(named.size() > 1 ? "Several loot pools are called " + raw
+                            + ": type mod:name" : "Unknown loot pool " + raw);
                 return BossEncounters.addLootPool(server, encounter, pool)
                         ? AdminPanelRegistry.ActionResult.success("Attached loot pool " + pool)
                         : AdminPanelRegistry.ActionResult.failure(pool + " is already attached");

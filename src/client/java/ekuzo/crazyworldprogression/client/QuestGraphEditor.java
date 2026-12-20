@@ -414,6 +414,8 @@ final class QuestGraphEditor {
         this.height = height;
         suggestions.clear();
         labels.clear();
+        dropBox = null;
+        dropMatches = List.of();
         if (!framed) {
             framed = true;
             frameAll();
@@ -825,6 +827,27 @@ final class QuestGraphEditor {
 
     boolean keyPressed(int key, boolean typing) {
         if (key == GLFW.GLFW_KEY_ESCAPE && closeMenu()) return true;
+        if (typing && dropdownShown()) {
+            switch (key) {
+                case GLFW.GLFW_KEY_DOWN -> {
+                    dropIndex = (dropIndex + 1) % dropMatches.size();
+                    return true;
+                }
+                case GLFW.GLFW_KEY_UP -> {
+                    dropIndex = (dropIndex + dropMatches.size() - 1) % dropMatches.size();
+                    return true;
+                }
+                case GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER, GLFW.GLFW_KEY_TAB -> {
+                    acceptDropdown(dropIndex);
+                    return true;
+                }
+                case GLFW.GLFW_KEY_ESCAPE -> {
+                    dropMatches = List.of();
+                    return true;
+                }
+                default -> { }
+            }
+        }
         if (typing) {
             if (key == GLFW.GLFW_KEY_TAB) {
                 for (Map.Entry<EditBox, List<String>> entry : suggestions.entrySet()) {
@@ -1018,6 +1041,85 @@ final class QuestGraphEditor {
         String match = match(box);
         String value = box.getValue();
         box.setSuggestion(match == null || !match.startsWith(value) ? null : match.substring(value.length()));
+        updateDropdown(box);
+    }
+
+    // ---- searchable suggestion list under a side panel field (opens downward, like the panel's) ----
+
+    private static final int DROP_ROWS = 8, DROP_ROW = 14;
+    private EditBox dropBox;
+    private List<String> dropMatches = List.of();
+    private int dropIndex;
+
+    /** Matches of what is typed: names starting with it first (with or without the mod: part), then containing it. */
+    private void updateDropdown(EditBox box) {
+        String query = box.getValue().trim().toLowerCase(Locale.ROOT);
+        List<String> values = suggestions.getOrDefault(box, List.of());
+        dropBox = box;
+        dropIndex = 0;
+        if (query.isEmpty()) {
+            dropMatches = values.stream().limit(DROP_ROWS).toList();
+            return;
+        }
+        List<String> starts = new ArrayList<>(), contains = new ArrayList<>();
+        for (String candidate : values) {
+            String id = candidate.toLowerCase(Locale.ROOT), path = id.substring(id.indexOf(':') + 1);
+            if (id.equals(query)) continue;
+            if (path.startsWith(query) || id.startsWith(query)) starts.add(candidate);
+            else if (id.contains(query)) contains.add(candidate);
+        }
+        starts.sort(java.util.Comparator.comparingInt(String::length).thenComparing(String::compareTo));
+        starts.addAll(contains);
+        dropMatches = starts.stream().limit(DROP_ROWS).toList();
+    }
+
+    private boolean dropdownShown() {
+        return dropBox != null && dropBox.isFocused() && !dropMatches.isEmpty() && suggestions.containsKey(dropBox);
+    }
+
+    private int dropX() { return Math.max(left, Math.min(dropBox.getX(), left + width - dropWidth())); }
+
+    private int dropWidth() { return Math.max(dropBox.getWidth(), 150); }
+
+    private int dropTop() { return dropBox.getY() + dropBox.getHeight() + 1; }
+
+    private int dropRowAt(double mx, double my) {
+        if (!dropdownShown()) return -1;
+        int x = dropX(), y = dropTop();
+        if (mx < x || mx >= x + dropWidth() || my < y) return -1;
+        int row = (int) ((my - y) / DROP_ROW);
+        return row < dropMatches.size() ? row : -1;
+    }
+
+    /** A click on a suggestion takes it; true when the click was on one. */
+    boolean clickDropdown(double mx, double my) {
+        int row = dropRowAt(mx, my);
+        if (row < 0) return false;
+        acceptDropdown(row);
+        return true;
+    }
+
+    private void acceptDropdown(int row) {
+        EditBox box = dropBox;
+        String value = dropMatches.get(row);
+        dropMatches = List.of();
+        box.setValue(value);
+        box.moveCursorToEnd(false);
+        dropMatches = List.of();
+    }
+
+    private void drawDropdown(GuiGraphicsExtractor graphics, int mouseX, int mouseY, Font font) {
+        if (!dropdownShown()) return;
+        int x = dropX(), y = dropTop(), w = dropWidth(), h = dropMatches.size() * DROP_ROW;
+        graphics.fill(x - 1, y - 1, x + w + 1, y + h + 1, AdminStyle.ACCENT);
+        graphics.fill(x, y, x + w, y + h, 0xF0101318);
+        int hovered = dropRowAt(mouseX, mouseY);
+        for (int row = 0; row < dropMatches.size(); row++) {
+            int rowY = y + row * DROP_ROW;
+            if (row == dropIndex || row == hovered)
+                graphics.fill(x, rowY, x + w, rowY + DROP_ROW, row == dropIndex ? 0xFF33294D : 0xFF242A35);
+            graphics.text(font, Component.literal(trim(font, dropMatches.get(row), w - 8)), x + 4, rowY + 3, 0xFFF0F1F3, false);
+        }
     }
 
     // ---- drawing ----
@@ -1054,6 +1156,7 @@ final class QuestGraphEditor {
     void renderOverlay(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         Font font = host.font();
         for (Label label : labels) graphics.text(font, Component.literal(label.text()), label.x(), label.y() + 1, AdminStyle.LABEL, false);
+        drawDropdown(graphics, mouseX, mouseY, font);
         if (!menu.isEmpty()) drawMenu(graphics, mouseX, mouseY, font);
         Node hovered = inCanvas(mouseX, mouseY) ? nodeAt(worldX(mouseX), worldY(mouseY)) : null;
         if (hovered != null && hovered.linked()) {

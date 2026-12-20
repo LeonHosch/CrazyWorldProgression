@@ -342,6 +342,7 @@ final class AdminQuestEditor {
         // Graph: the whole quest as JSON for the node editor, with the lists its fields suggest and the linked quests.
         Links links = links(questId, quest, fields);
         List<String> graphLists = new ArrayList<>();
+        graphLists.add("@open\t" + EDIT);
         npcs.forEach(id -> graphLists.add("npcs\t" + id));
         otherQuests.forEach(id -> graphLists.add("quests\t" + id));
         dungeons(viewer.level().getServer()).forEach(id -> graphLists.add("dungeons\t" + id));

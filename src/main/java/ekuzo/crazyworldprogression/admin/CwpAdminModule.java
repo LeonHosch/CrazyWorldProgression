@@ -466,8 +466,8 @@ public final class CwpAdminModule {
         if (!availableScripts.isEmpty()) {
             entries.add(AdminPanelRegistry.AdminEntry.editor("Mob scripts", "Attach existing script",
                     "Attached scripts start when a portal instance is created.",
-                    List.of(AdminPanelRegistry.AdminField.select("pocket_script", "Script",
-                            availableScripts.getFirst(), availableScripts)),
+                    List.of(new AdminPanelRegistry.AdminField("pocket_script", "Script (type to search)", "my_script", "",
+                            128, availableScripts)),
                     List.of(new AdminPanelRegistry.AdminAction("pocket.script.attach", "Attach", false))));
         }
         for (String scriptId : PocketEditorService.scripts(server, requestedId)) {

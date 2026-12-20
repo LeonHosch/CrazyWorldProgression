@@ -268,7 +268,7 @@ public final class PortalTemplateService {
                     first = false;
                 }
                 if (!writer.ready(chunkX, chunkZ)
-                        || !neighboursReady(writer, chunkX, chunkZ, (x, z) -> cleared.test(x, firstSectionY, z))) break;
+                        || !neighboursReady(writer, chunkX, chunkZ)) break;
                 index++;
                 LevelChunk chunk = writer.chunk(chunkX, chunkZ);
                 int sectionIndex = chunk.getSectionIndexFromSectionY(sectionY);
@@ -324,7 +324,7 @@ public final class PortalTemplateService {
                     first = false;
                 }
                 if (!writer.ready(ChunkPos.getX(packed), ChunkPos.getZ(packed)) || !neighboursReady(writer,
-                        ChunkPos.getX(packed), ChunkPos.getZ(packed), (x, z) -> set.contains(ChunkPos.pack(x, z)))) break;
+                        ChunkPos.getX(packed), ChunkPos.getZ(packed))) break;
                 index++;
                 LevelChunk chunk = writer.chunk(ChunkPos.getX(packed), ChunkPos.getZ(packed));
                 LevelChunkSection section = chunk.getSection(sectionIndex);
@@ -358,16 +358,16 @@ public final class PortalTemplateService {
 
     /** Loads the ring of chunk columns around a rectangle in the background. */
     /**
-     * True when the chunks around a column that are not being cleared themselves are loaded. Until then the column
+     * True when the chunks around a column are loaded, the ones being cleared included. Until then the column
      * waits (they are asked for in the background): the light decision has to look at them, and an unloaded neighbour
      * counts as holding blocks, which would make clearing check light block by block for nothing.
      */
-    private static boolean neighboursReady(FastBlockWriter writer, int chunkX, int chunkZ,
-                                           java.util.function.BiPredicate<Integer, Integer> cleared) {
+    private static boolean neighboursReady(FastBlockWriter writer, int chunkX, int chunkZ) {
         boolean ready = true;
         for (int x = chunkX - 1; x <= chunkX + 1; x++)
             for (int z = chunkZ - 1; z <= chunkZ + 1; z++) {
-                if (cleared.test(x, z) || writer.ready(x, z)) continue;
+                // Chunks being cleared count too: the sections above and below the box in them are not cleared.
+                if (writer.ready(x, z)) continue;
                 writer.prefetch(x, z);
                 ready = false;
             }

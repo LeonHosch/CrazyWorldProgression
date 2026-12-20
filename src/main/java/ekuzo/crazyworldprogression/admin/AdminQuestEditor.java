@@ -171,13 +171,12 @@ final class AdminQuestEditor {
                 AdminPanelRegistry.AdminEntry.editor("Quest", "New quest",
                         "Makes config/cwp/quests/ID.yml with one step and opens it in the editor. A chain groups the quest "
                                 + "with the other quests of that chain (journal and this list).",
-                        List.of(AdminPanelRegistry.AdminField.text("new_quest_id", "Quest id", "the_missing_miller", 64),
-                                new AdminPanelRegistry.AdminField("new_quest_title", "Title", "The Missing Miller", "", 120, List.of()),
+                        List.of(new AdminPanelRegistry.AdminField("new_quest_title", "Title", "The Missing Miller", "", 120, List.of()),
                                 new AdminPanelRegistry.AdminField("new_quest_chain", "Chain (optional)", "Shadows over the town",
                                         "", 120, chains)),
                         List.of(AdminPanelRegistry.AdminAction.wide("quest.create", "Create quest", false),
                                 AdminPanelRegistry.AdminAction.navigate("Back to quests", ROOT))));
-        return new AdminPanelRegistry.AdminPage(NEW, "Create quest", "Choose an id; you can change everything else later.",
+        return new AdminPanelRegistry.AdminPage(NEW, "Create quest", "Give it a title; its ID is made from it and never changes.",
                 tabs, rows, AdminPanelRegistry.PageLayout.EDITOR);
     }
 
@@ -465,12 +464,10 @@ final class AdminQuestEditor {
     private static AdminPanelRegistry.ActionResult editAction(ServerPlayer viewer, String actionId, Map<String, String> values) {
         var server = viewer.level().getServer();
         if (actionId.equals("quest.create")) {
-            String id = values.getOrDefault("new_quest_id", "").trim().toLowerCase(Locale.ROOT).replace(' ', '_');
-            if (!QuestFiles.validId(id)) throw new IllegalArgumentException("Use lowercase letters, digits, _ - and . for the id");
-            if (QuestFiles.exists(id)) throw new IllegalArgumentException("A quest " + id + " already exists");
+            String title = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("new_quest_title"));
+            String id = ekuzo.crazyworldprogression.config.Ids.unique(title, QuestFiles::exists);
             Map<String, Object> fields = QuestFiles.load(QuestFiles.starter(id));
-            String title = values.getOrDefault("new_quest_title", "").trim();
-            if (!title.isEmpty()) fields.put("title", title);
+            fields.put("title", title);
             String chain = values.getOrDefault("new_quest_chain", "").trim();
             if (!chain.isEmpty()) {
                 fields.put("chain", chain);

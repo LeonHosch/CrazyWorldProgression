@@ -60,8 +60,12 @@ final class AdminMobEditor {
         String entityName = type == null ? "this entity" : type.getDescription().getString();
         List<AdminPanelRegistry.AdminEntry> rows = new ArrayList<>();
 
-        rows.add(row("Identity", "Mob", "The ID is fixed after creation; use Duplicate for a new ID.",
-                List.of(text("id", "ID", "my_mob", v, 64), text("name", "Display name", "shown above the mob", v, 256)),
+        rows.add(row("Identity", "Mob", draft.originId.isBlank()
+                        ? "Its ID is made from the name when you save (from the entity type without a name) and never changes."
+                        : "The ID never changes; the name can. Duplicate makes a new mob with its own ID.",
+                draft.originId.isBlank() ? List.of(text("name", "Name (shown above the mob)", "Ember Hound", v, 256))
+                        : List.of(AdminPanelRegistry.AdminField.readOnly("id", "ID (never changes)", draft.originId),
+                        text("name", "Name (shown above the mob)", "Ember Hound", v, 256)),
                 List.of(), null));
         rows.add(row("Identity", "Entity type", type == null ? "Type to search" : entityName + " · " + v.get("entity"),
                 List.of(new AdminPanelRegistry.AdminField("entity", "Entity type (type to search)", "zombie",
@@ -170,12 +174,21 @@ final class AdminMobEditor {
             return reshape ? AdminPanelRegistry.ActionResult.success("") : AdminPanelRegistry.ActionResult.silentSuccess();
         }
         if (actionId.equals("mob.duplicate")) {
-            String id = draft.fields.get("id");
-            draft.fields.put("id", id.endsWith("_copy") ? id + "_2" : id + "_copy");
+            String name = draft.fields.get("name").trim();
+            if (!name.isEmpty()) draft.fields.put("name", name + " (copy)");
             draft.originId = "";
             return AdminPanelRegistry.ActionResult.success("Duplicate ready; save to create it");
         }
         if (actionId.equals("mob.save")) {
+            // A new mob's ID is made from its name (or its entity type) once; a saved mob keeps its ID.
+            if (draft.originId.isBlank()) {
+                String name = draft.fields.get("name").trim();
+                EntityType<?> base = entityType(draft.fields.get("entity"));
+                String from = !name.isEmpty() ? name : base != null ? base.getDescription().getString() : "mob";
+                java.util.Set<String> taken = new java.util.HashSet<>();
+                MobForge.TEMPLATES.all().forEach(existing -> taken.add(existing.id()));
+                draft.fields.put("id", ekuzo.crazyworldprogression.config.Ids.unique(from, taken::contains));
+            } else draft.fields.put("id", draft.originId);
             MobTemplate template = draft.build();
             String pool = template.loot().lootPool();
             if (pool != null && ekuzo.crazyworldprogression.loot.LootPoolService.get(player.level().getServer(),

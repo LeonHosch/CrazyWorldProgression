@@ -57,10 +57,10 @@ public final class BossEncounterAdmin {
 
     private static AdminPanelRegistry.AdminPage creator(ServerPlayer player, List<AdminPanelRegistry.AdminTab> tabs) {
         List<AdminPanelRegistry.AdminEntry> rows = new ArrayList<>();
-        // Only the ID: name, area (a sphere around you to start), bosses and loot are set in its editor.
+        // Only the name (the ID is made from it): area (a sphere around you to start), bosses and loot are set in its editor.
         rows.add(AdminPanelRegistry.AdminEntry.editor("Encounter", "New boss encounter",
-                "The ID cannot change later. Everything else is set on the next page.",
-                List.of(text("encounter_id", "ID", "new_encounter", 64)),
+                "Its ID is made from the name and never changes; the name can. Everything else is set on the next page.",
+                List.of(text("name", "Name", "The Ember Hall", 64)),
                 List.of(AdminPanelRegistry.AdminAction.wide("encounter.create", "Create encounter", false),
                         AdminPanelRegistry.AdminAction.navigate("Back", PAGE))));
         return new AdminPanelRegistry.AdminPage(NEW, "Create boss encounter", "", tabs, rows,
@@ -146,11 +146,10 @@ public final class BossEncounterAdmin {
                                                         Map<String, String> values) {
         MinecraftServer server = player.level().getServer();
         if (actionId.equals("encounter.create")) {
-            String raw = values.getOrDefault("encounter_id", "").trim();
-            if (raw.isEmpty()) return AdminPanelRegistry.ActionResult.failure("Enter an ID");
-            Identifier id = BossEncounterCommands.parseId(raw);
-            if (BossEncounters.get(server, id) != null) return AdminPanelRegistry.ActionResult.failure("Encounter " + id + " already exists");
-            String name = values.getOrDefault("name", "").trim();
+            String name = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("name"));
+            java.util.Set<String> taken = new java.util.HashSet<>();
+            for (Encounter existing : BossEncounters.list(server)) taken.add(existing.id.getPath());
+            Identifier id = BossEncounterCommands.parseId(ekuzo.crazyworldprogression.config.Ids.unique(name, taken::contains));
             Map<String, String> created = new java.util.HashMap<>(values);
             created.putIfAbsent("dimension", player.level().dimension().identifier().toString());
             created.putIfAbsent("shape", "sphere");
@@ -160,7 +159,7 @@ public final class BossEncounterAdmin {
             created.putIfAbsent("size_x", "24");
             created.putIfAbsent("size_y", "16");
             created.putIfAbsent("size_z", "24");
-            BossEncounters.create(server, id, name.isEmpty() ? raw : name, area(created,
+            BossEncounters.create(server, id, name, area(created,
                     Identifier.parse(created.get("dimension").trim()), center(created)));
             return AdminPanelRegistry.ActionResult.success("Created encounter " + id, EDIT + id);
         }

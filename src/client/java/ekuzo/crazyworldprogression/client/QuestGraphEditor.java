@@ -79,6 +79,8 @@ final class QuestGraphEditor {
         Link link;
         double x, y;
         Node target;
+        /** Made in this editor and not saved yet: its ID still follows its text (after saving, the ID never changes). */
+        boolean fresh;
 
         Node(Kind kind, Map<String, Object> data) {
             this.kind = kind;
@@ -485,15 +487,15 @@ final class QuestGraphEditor {
     }
 
     private int buildStepPanel(Node node, int x, int y, int w) {
-        y = textField(x, y, w, "Id", node.id(), 64, List.of(), value -> {
-            String old = node.id();
-            String id = value.trim().toLowerCase(Locale.ROOT);
-            node.data.put("id", id);
-            for (Node other : nodes)
-                if (other.kind == Kind.STEP && !old.isEmpty() && old.equals(text(other.data, "reset_to"))) other.data.put("reset_to", id);
-            changed();
+        // The ID is made from the step's text while the step is new, then never changes (saved progress uses it).
+        labels.add(new Label("ID " + node.id() + (node.fresh ? "  (follows the text until saved)" : "  (never changes)"), x, y));
+        y += 12;
+        y = textField(x, y, w, "Text (journal)", text(node.data, "text"), 300, List.of(), value -> {
+            set(node.data, "text", value);
+            if (node.fresh && !value.isBlank()) renameStep(node, ekuzo.crazyworldprogression.config.Ids.unique(
+                    value.length() > 32 ? value.substring(0, 32) : value,
+                    id -> !id.equals(node.id()) && stepById(id) != null));
         });
-        y = textField(x, y, w, "Text (journal)", text(node.data, "text"), 300, List.of(), value -> set(node.data, "text", value));
         String type = node.type();
         host.add(AdminStyle.button("Type: " + type + "  ▸", AdminStyle.Kind.SELECT, ignored -> {
             String next = TYPES.get((TYPES.indexOf(node.type()) + 1) % TYPES.size());
@@ -721,6 +723,16 @@ final class QuestGraphEditor {
         host.rebuild();
     }
 
+    /** Gives a new step another ID and moves every reference to it along. */
+    private void renameStep(Node node, String id) {
+        String old = node.id();
+        if (old.equals(id)) return;
+        node.data.put("id", id);
+        for (Node other : nodes)
+            if (other.kind == Kind.STEP && !old.isEmpty() && old.equals(text(other.data, "reset_to"))) other.data.put("reset_to", id);
+        changed();
+    }
+
     private Node addStep(String type, double x, double y) {
         Map<String, Object> data = new LinkedHashMap<>();
         String base = type.equals("dungeon_phase") ? "phase" : type;
@@ -755,6 +767,7 @@ final class QuestGraphEditor {
             default -> { }
         }
         Node node = new Node(Kind.STEP, data);
+        node.fresh = true;
         node.x = x;
         node.y = y;
         // Wire it in after the selected step, so building in a row stays quick.

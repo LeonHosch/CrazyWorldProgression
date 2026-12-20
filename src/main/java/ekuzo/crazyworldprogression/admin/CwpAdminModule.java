@@ -1065,8 +1065,9 @@ public final class CwpAdminModule {
         Map<String, AdminPanelRegistry.AdminEntry> all = new java.util.LinkedHashMap<>();
         for (MobScript script : MobForge.SCRIPTS.all()) {
             int runs = MobForge.SCRIPT_EXECUTOR.activeRuns(script.id());
-            AdminPanelRegistry.AdminEntry entry = new AdminPanelRegistry.AdminEntry(script.id(),
-                    script.steps().size() + " steps · " + runs + " running", runs > 0 ? GOOD : NORMAL, List.of(),
+            AdminPanelRegistry.AdminEntry entry = new AdminPanelRegistry.AdminEntry(
+                    AdminNames.get(server, "script", script.id(), script.id()),
+                    script.id() + " · " + script.steps().size() + " steps · " + runs + " running", runs > 0 ? GOOD : NORMAL, List.of(),
                     List.of(AdminPanelRegistry.AdminAction.navigate("Edit", MOB_SCRIPT_EDIT + script.id()),
                             new AdminPanelRegistry.AdminAction("mob.script.delete|" + script.id(), "Delete", true)), null);
             if (runs > 0) active.add(in("Active · running now", entry));

@@ -122,11 +122,10 @@ final class AdminLootPoolEditor {
 
     private static AdminPanelRegistry.AdminPage create(List<AdminPanelRegistry.AdminTab> tabs) {
         return new AdminPanelRegistry.AdminPage(NEW, "Create loot pool",
-                "Choose a permanent name. You can add items and nested pools after creating it.", tabs,
+                "Give it a name; its ID is made from it and never changes. Add items and nested pools after creating it.", tabs,
                 List.of(AdminPanelRegistry.AdminEntry.editor("Loot pool", "Identity",
-                        "The name is stored under CWP's namespace; external mods use mod:name.",
-                        List.of(field("id", "Pool name", "raid_rewards", "", List.of()),
-                                field("name", "Display name", "Raid rewards", "", List.of())),
+                        "Scripts and other mods refer to it by its ID (cwp:raid_rewards for \"Raid rewards\").",
+                        List.of(field("name", "Name", "Raid rewards", "", List.of())),
                         List.of(new AdminPanelRegistry.AdminAction("loot.create", "Create", false),
                                 AdminPanelRegistry.AdminAction.navigate("Back", ROOT)))),
                 AdminPanelRegistry.PageLayout.EDITOR);
@@ -537,11 +536,10 @@ final class AdminLootPoolEditor {
             return AdminPanelRegistry.ActionResult.success("Reset " + mob + " to its vanilla drops", EDIT + pool);
         }
         if (actionId.equals("loot.create")) {
-            Identifier id = AdminIds.createAvailable(values.get("id"),
+            String name = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("name"));
+            Identifier id = AdminIds.fromName(name,
                     LootPoolService.all(server).values().stream().map(LootPoolData.Pool::id).toList());
-            if (LootPoolService.get(server, id) != null) throw new IllegalArgumentException("Loot pool already exists: " + id);
-            String name = values.getOrDefault("name", "").trim();
-            LootPoolService.save(server, new LootPoolData.Pool(id, name.isEmpty() ? id.getPath() : name, "all", List.of()));
+            LootPoolService.save(server, new LootPoolData.Pool(id, name, "all", List.of()));
             return AdminPanelRegistry.ActionResult.success("Created loot pool " + id, EDIT + id);
         }
         String[] parts = actionId.split("\\|");

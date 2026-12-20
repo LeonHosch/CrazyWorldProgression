@@ -103,13 +103,12 @@ final class AdminNpcEditor {
 
     private static AdminPanelRegistry.AdminPage newPage(List<AdminPanelRegistry.AdminTab> tabs) {
         List<AdminPanelRegistry.AdminEntry> rows = List.of(AdminPanelRegistry.AdminEntry.editor("NPC", "New NPC",
-                "Makes config/cwp/npcs/ID.yml and opens it in the editor. Tick the dialog box to also make a dialog for it.",
-                List.of(AdminPanelRegistry.AdminField.text("new_npc_id", "NPC id", "gate_guard", 64),
-                        new AdminPanelRegistry.AdminField("new_npc_name", "Name", "Gate Guard", "", 120, List.of()),
+                "Its file is named after its ID, made from the name. Tick the dialog box to also make a dialog for it.",
+                List.of(new AdminPanelRegistry.AdminField("new_npc_name", "Name", "Gate Guard", "", 120, List.of()),
                         AdminPanelRegistry.AdminField.select("new_npc_dialog", "With a dialog", "Yes", YES_NO)),
                 List.of(AdminPanelRegistry.AdminAction.wide("npc.create", "Create NPC", false),
                         AdminPanelRegistry.AdminAction.navigate("Back to NPCs", ROOT))));
-        return new AdminPanelRegistry.AdminPage(NEW, "Create NPC", "Choose an id; you can change everything else later.",
+        return new AdminPanelRegistry.AdminPage(NEW, "Create NPC", "Give it a name; its ID is made from it and never changes.",
                 tabs, rows, AdminPanelRegistry.PageLayout.EDITOR);
     }
 
@@ -262,17 +261,16 @@ final class AdminNpcEditor {
             return AdminPanelRegistry.ActionResult.success("Loaded " + count + " NPC definition(s)");
         }
         if (actionId.equals("npc.create")) {
-            String id = values.getOrDefault("new_npc_id", "").trim().toLowerCase(Locale.ROOT).replace(' ', '_');
-            if (!DefinitionFiles.validId(id)) throw new IllegalArgumentException("Use lowercase letters, digits, _ - and . for the id");
-            if (FILES.exists(id)) throw new IllegalArgumentException("An NPC " + id + " already exists");
-            String name = values.getOrDefault("new_npc_name", "").trim();
+            String name = ekuzo.crazyworldprogression.config.Ids.requireName(values.get("new_npc_name"));
+            String id = ekuzo.crazyworldprogression.config.Ids.unique(name, FILES::exists);
             Map<String, Object> fields = new LinkedHashMap<>();
-            fields.put("name", name.isEmpty() ? id.replace('_', ' ') : name);
+            fields.put("name", name);
             fields.put("mode", "normal");
             fields.put("health", 20);
             if (values.getOrDefault("new_npc_dialog", "Yes").equals("Yes")) {
-                if (!DIALOGS.exists(id)) DIALOGS.save(server, id, dialogStarter(id, String.valueOf(fields.get("name"))));
-                fields.put("dialog", id);
+                String dialog = ekuzo.crazyworldprogression.config.Ids.unique(name, DIALOGS::exists);
+                DIALOGS.save(server, dialog, dialogStarter(dialog, name));
+                fields.put("dialog", dialog);
             }
             FILES.save(server, id, fields);
             return AdminPanelRegistry.ActionResult.success("Created NPC " + id, EDIT + id);
@@ -302,7 +300,8 @@ final class AdminNpcEditor {
             case "npc.dialog_create" -> {
                 String id = known(parts[1]);
                 Map<String, Object> fields = FILES.fields(id);
-                String dialog = DIALOGS.exists(id) ? id + "_dialog" : id;
+                String dialog = ekuzo.crazyworldprogression.config.Ids.unique(text(fields, "name").isEmpty() ? id
+                        : text(fields, "name"), DIALOGS::exists);
                 DIALOGS.save(server, dialog, dialogStarter(dialog, text(fields, "name")));
                 fields.put("dialog", dialog);
                 FILES.save(server, id, fields);

@@ -1170,7 +1170,8 @@ final class QuestGraphEditor {
         graphics.text(font, Component.literal(trim(font, bottom, width - 12)), left + 6, top + height - STATUS_BAR + 3,
                 fresh ? (statusError ? 0xFFFF7A7A : 0xFF8FE3A1) : AdminStyle.HINT, false);
         // Graph boundaries: a thin frame so the tab reads as one area.
-        AdminStyle.card(graphics, left - 1, top - 1, left + width + 1, top + height + 1, 0x00000000, AdminStyle.BORDER);
+        // (A frame only: card() fills the whole box with the border colour first, which covered the graph.)
+        AdminStyle.frame(graphics, left - 1, top - 1, left + width + 1, top + height + 1, AdminStyle.BORDER);
     }
 
     /** Field labels and the context menu; drawn after the panel's widgets. */

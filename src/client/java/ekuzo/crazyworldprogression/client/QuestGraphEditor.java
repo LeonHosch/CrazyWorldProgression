@@ -649,10 +649,11 @@ final class QuestGraphEditor {
     private int textField(int x, int y, int w, String label, String value, int max, List<String> values, Consumer<String> onChange) {
         AdminStyle.FlatEditBox box = new AdminStyle.FlatEditBox(host.font(), x, y + 10, w, 16, Component.literal(label));
         box.setMaxLength(max);
-        box.setValue(value);
+        // Names instead of IDs: the box shows a suggestion's name, the quest keeps its ID.
+        box.setValue(ekuzo.crazyworldprogression.config.Named.nameOf(values, value));
         box.moveCursorToStart(false);
         box.setResponder(text -> {
-            onChange.accept(text);
+            onChange.accept(ekuzo.crazyworldprogression.config.Named.idOf(values, text));
             updateSuggestion(box);
         });
         host.add(box);
@@ -1042,10 +1043,15 @@ final class QuestGraphEditor {
     private String match(EditBox box) {
         String value = box.getValue().trim().toLowerCase(Locale.ROOT);
         if (value.isEmpty()) return null;
-        for (String candidate : suggestions.getOrDefault(box, List.of()))
-            if (candidate.startsWith(value) && !candidate.equals(value)) return candidate;
-        for (String candidate : suggestions.getOrDefault(box, List.of()))
-            if (candidate.contains(":") && candidate.substring(candidate.indexOf(':') + 1).startsWith(value)) return candidate;
+        for (String entry : suggestions.getOrDefault(box, List.of())) {
+            String candidate = ekuzo.crazyworldprogression.config.Named.name(entry);
+            if (candidate.toLowerCase(Locale.ROOT).startsWith(value) && !candidate.equalsIgnoreCase(value)) return candidate;
+        }
+        for (String entry : suggestions.getOrDefault(box, List.of())) {
+            String candidate = ekuzo.crazyworldprogression.config.Named.id(entry);
+            if (!ekuzo.crazyworldprogression.config.Named.named(entry) && candidate.contains(":") && candidate.substring(candidate.indexOf(':') + 1).startsWith(value))
+                return candidate;
+        }
         return null;
     }
 
@@ -1076,12 +1082,13 @@ final class QuestGraphEditor {
         }
         List<String> starts = new ArrayList<>(), contains = new ArrayList<>();
         for (String candidate : values) {
-            String id = candidate.toLowerCase(Locale.ROOT), path = id.substring(id.indexOf(':') + 1);
-            if (id.equals(query)) continue;
-            if (path.startsWith(query) || id.startsWith(query)) starts.add(candidate);
-            else if (id.contains(query)) contains.add(candidate);
+            String id = ekuzo.crazyworldprogression.config.Named.id(candidate).toLowerCase(Locale.ROOT), path = id.substring(id.indexOf(':') + 1);
+            String name = ekuzo.crazyworldprogression.config.Named.name(candidate).toLowerCase(Locale.ROOT);
+            if (id.equals(query) || name.equals(query)) continue;
+            if (path.startsWith(query) || id.startsWith(query) || name.startsWith(query)) starts.add(candidate);
+            else if (id.contains(query) || name.contains(query)) contains.add(candidate);
         }
-        starts.sort(java.util.Comparator.comparingInt(String::length).thenComparing(String::compareTo));
+        starts.sort(java.util.Comparator.comparingInt((String entry) -> ekuzo.crazyworldprogression.config.Named.name(entry).length()).thenComparing(String::compareTo));
         starts.addAll(contains);
         dropMatches = starts.stream().limit(DROP_ROWS).toList();
     }
@@ -1116,7 +1123,7 @@ final class QuestGraphEditor {
         EditBox box = dropBox;
         String value = dropMatches.get(row);
         dropMatches = List.of();
-        box.setValue(value);
+        box.setValue(ekuzo.crazyworldprogression.config.Named.name(value));
         box.moveCursorToEnd(false);
         dropMatches = List.of();
     }
@@ -1131,7 +1138,7 @@ final class QuestGraphEditor {
             int rowY = y + row * DROP_ROW;
             if (row == dropIndex || row == hovered)
                 graphics.fill(x, rowY, x + w, rowY + DROP_ROW, row == dropIndex ? 0xFF33294D : 0xFF242A35);
-            graphics.text(font, Component.literal(trim(font, dropMatches.get(row), w - 8)), x + 4, rowY + 3, 0xFFF0F1F3, false);
+            graphics.text(font, Component.literal(trim(font, ekuzo.crazyworldprogression.config.Named.name(dropMatches.get(row)), w - 8)), x + 4, rowY + 3, 0xFFF0F1F3, false);
         }
     }
 

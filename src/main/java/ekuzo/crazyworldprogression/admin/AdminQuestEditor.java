@@ -294,8 +294,10 @@ final class AdminQuestEditor {
         Map<String, Object> fields = QuestFiles.fields(questId);
         QuestDefinition quest = QuestService.DEFINITIONS.get(questId);
         List<AdminPanelRegistry.AdminEntry> rows = new ArrayList<>();
-        List<String> npcs = ekuzo.crazyworldprogression.npc.Npcs.DEFINITIONS.ids();
-        List<String> otherQuests = QuestService.DEFINITIONS.ids().stream().filter(id -> !id.equals(questId)).toList();
+        // Names instead of IDs: suggestions carry both, the fields show names and save IDs.
+        List<String> npcs = AdminSuggestions.npcs();
+        List<String> otherQuests = AdminSuggestions.quests().stream()
+                .filter(entry -> !ekuzo.crazyworldprogression.config.Named.id(entry).equals(questId)).toList();
         List<String> chains = new ArrayList<>(new TreeSet<>(QuestService.DEFINITIONS.all().stream()
                 .map(other -> other.journal().chain()).filter(chain -> !chain.isBlank()).toList()));
         rows.add(AdminPanelRegistry.AdminEntry.editor("Quest", "Quest",
@@ -346,7 +348,7 @@ final class AdminQuestEditor {
         otherQuests.forEach(id -> graphLists.add("quests\t" + id));
         dungeons(viewer.level().getServer()).forEach(id -> graphLists.add("dungeons\t" + id));
         if (CwpModule.MOBFORGE.enabled())
-            ekuzo.crazyworldprogression.mobforge.MobForge.TEMPLATES.all().forEach(template -> graphLists.add("templates\t" + template.id()));
+            AdminSuggestions.mobs().forEach(entry -> graphLists.add("templates\t" + entry));
         links.before().forEach((id, why) -> graphLists.add("before\t" + id + "\t" + title(id) + "\t" + why));
         links.after().forEach((id, why) -> graphLists.add("after\t" + id + "\t" + title(id) + "\t" + why));
         String graphJson = GSON.toJson(QuestFiles.toJson(fields));
@@ -451,13 +453,11 @@ final class AdminQuestEditor {
     }
 
     private static List<String> dungeons(MinecraftServer server) {
-        TreeSet<String> dungeons = new TreeSet<>();
+        Map<String, String> dungeons = new java.util.LinkedHashMap<>();
         if (CwpModule.PORTALS.enabled())
-            ekuzo.crazyworldprogression.portals.PortalService.portals(server).forEach(portal -> {
-                dungeons.add(portal.id().toString());
-                dungeons.add(portal.id().getPath());
-            });
-        return List.copyOf(dungeons);
+            ekuzo.crazyworldprogression.portals.PortalService.portals(server).forEach(portal ->
+                    dungeons.put(portal.id().getPath(), portal.effectiveDisplayName()));
+        return ekuzo.crazyworldprogression.config.Named.list(dungeons);
     }
 
     /** Editor actions (create, the three saves, start here, delete), or null for the other quest actions. */

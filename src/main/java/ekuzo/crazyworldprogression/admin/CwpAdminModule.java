@@ -461,7 +461,7 @@ public final class CwpAdminModule {
                             ? "Leads to coordinates in this world" : "Leads to " + inside.templateId(),
                     List.of(), List.of(AdminPanelRegistry.AdminAction.navigate("Edit", PORTAL_EDIT + inside.id()))));
         }
-        List<String> availableScripts = MobForge.SCRIPTS.all().stream().map(MobScript::id).toList();
+        List<String> availableScripts = AdminSuggestions.scripts();
         entries.add(AdminPanelRegistry.AdminEntry.editor("Mob scripts", "Create script",
                 "Build a timeline in this panel and attach it to this pocket when saved.", List.of(),
                 List.of(AdminPanelRegistry.AdminAction.navigate("New script",
@@ -642,7 +642,7 @@ public final class CwpAdminModule {
         String id = creating ? "" : portal.id().toString();
         String displayId = creating ? "" : AdminIds.display(portal.id());
         List<String> templates = templateSuggestions(server);
-        String template = creating ? templates.stream().filter(value -> !value.equals("Exit") && !value.equals("Coordinates"))
+        String template = creating ? templates.stream().map(ekuzo.crazyworldprogression.config.Named::id).filter(value -> !value.equals("Exit") && !value.equals("Coordinates"))
                 .findFirst().orElse("Exit") : portal.isExit() ? "Exit" : AdminIds.display(portal.templateId());
         if (!creating && portal.isCoordinates()) template = "Coordinates";
         Identifier currentPocket = PocketEditorService.pocketForDimension(server, player.level().dimension().identifier());
@@ -870,7 +870,7 @@ public final class CwpAdminModule {
     private static final String NO_KIT = "Empty inventory";
 
     private static String kitLabel(ekuzo.crazyworldprogression.creative.TestKits.Kit kit) {
-        return kit.displayName() + " (" + kit.id() + ")";
+        return ekuzo.crazyworldprogression.config.Named.of(kit.id(), kit.displayName());
     }
 
     private static ekuzo.crazyworldprogression.creative.TestKits.Kit kitFromLabel(MinecraftServer server, String label) {
@@ -1588,7 +1588,7 @@ public final class CwpAdminModule {
         values = new java.util.HashMap<>(values);
         if (!values.containsKey("portal_template")) {
             List<String> templates = templateSuggestions(server);
-            String template = templates.stream().filter(value -> !value.equals("Exit") && !value.equals("Coordinates"))
+            String template = templates.stream().map(ekuzo.crazyworldprogression.config.Named::id).filter(value -> !value.equals("Exit") && !value.equals("Coordinates"))
                     .findFirst().orElse("Exit");
             if (PocketEditorService.pocketForDimension(server, player.level().dimension().identifier()) != null)
                 template = "Exit";
@@ -1907,9 +1907,7 @@ public final class CwpAdminModule {
 
     // Prefer a constrained template dropdown, falling back to text when no template exists yet.
     private static AdminPanelRegistry.AdminField templateField(String value, List<String> templates) {
-        return templates.isEmpty()
-                ? textField("portal_template", "Links to", value, "pocket_name", 128, templates)
-                : AdminPanelRegistry.AdminField.select("portal_template", "Links to", value, templates);
+        return textField("portal_template", "Links to (type to search)", value, "Exit, Coordinates or a pocket", 128, templates);
     }
 
     private static Identifier portalLink(MinecraftServer server, Map<String, String> values) {
@@ -2053,7 +2051,9 @@ public final class CwpAdminModule {
     // Return stable template ID completions for draft and portal-link fields.
     private static List<String> templateSuggestions(MinecraftServer server) {
         return java.util.stream.Stream.concat(java.util.stream.Stream.of("Exit", "Coordinates"),
-                PortalTemplateService.templates(server).stream().map(template -> AdminIds.display(template.id()))).toList();
+                PortalTemplateService.templates(server).stream().map(template -> ekuzo.crazyworldprogression.config.Named.of(
+                        AdminIds.display(template.id()), AdminNames.get(server, "pocket", template.id().toString(),
+                                AdminIds.display(template.id()))))).toList();
     }
 
     // Parse comma-separated full or abbreviated weekday names from the calendar editor.

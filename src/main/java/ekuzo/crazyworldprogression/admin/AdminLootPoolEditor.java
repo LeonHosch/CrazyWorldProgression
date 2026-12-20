@@ -95,8 +95,7 @@ final class AdminLootPoolEditor {
                         + "\"Reset to vanilla\" leaves only the mob's vanilla drops entry.",
                 List.of(field("mob", "Mob", "minecraft:zombie", "", List.copyOf(attached.keySet())),
                         field("pool", "Loot pool", "crazy-world-progression:my_pool", "",
-                                pools.values().stream().filter(pool -> !LootPoolService.nested(pools, pool.id()))
-                                        .map(pool -> pool.id().toString()).sorted().toList())),
+                                AdminSuggestions.lootPools(server, true))),
                 List.of(new AdminPanelRegistry.AdminAction("loot.mob_attach", "Attach", false))));
         attached.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
             Identifier type = Identifier.parse(entry.getKey());

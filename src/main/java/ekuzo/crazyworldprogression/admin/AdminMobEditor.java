@@ -262,9 +262,7 @@ final class AdminMobEditor {
     }
 
     private static List<String> lootPools(MinecraftServer server) {
-        var pools = ekuzo.crazyworldprogression.loot.LootPoolService.all(server);
-        return pools.values().stream().filter(pool -> !ekuzo.crazyworldprogression.loot.LootPoolService.nested(pools, pool.id()))
-                .map(pool -> pool.id().toString()).sorted().toList();
+        return AdminSuggestions.lootPools(server, true);
     }
 
     private static List<String> entityIds() {

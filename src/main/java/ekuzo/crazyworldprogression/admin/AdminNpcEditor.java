@@ -135,7 +135,7 @@ final class AdminNpcEditor {
                                 ? text(fields, "mode") : "normal", NpcSettings.MODES),
                         field("health", "Health", text(fields, "health"), "20", 8, List.of()),
                         field("dialog", "Dialog (type to search)", text(fields, "dialog"), "guard_intro", 64,
-                                DialogService.DEFINITIONS.ids()),
+                                AdminSuggestions.dialogs()),
                         field("reputation", "Reputation (empty, true, or min max)", reputation(fields.get("reputation")),
                                 "true", 40, List.of("true"))),
                 List.of()));

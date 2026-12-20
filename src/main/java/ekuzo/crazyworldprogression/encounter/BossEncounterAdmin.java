@@ -118,11 +118,12 @@ public final class BossEncounterAdmin {
                 List.of(new AdminPanelRegistry.AdminAction("encounter.boss.add", "Add at my position", false))));
         for (Identifier pool : encounter.lootPools) {
             boolean exists = LootPoolService.get(server, pool) != null;
-            rows.add(new AdminPanelRegistry.AdminEntry(pool.toString(), exists ? "Rolled for every player inside when all bosses die"
+            String poolName = exists ? LootPoolService.get(server, pool).name() : pool.toString();
+            rows.add(new AdminPanelRegistry.AdminEntry(poolName, exists ? pool + " · rolled for every player inside when all bosses die"
                     : "This loot pool no longer exists", exists ? GOOD : DANGER, List.of(),
                     List.of(new AdminPanelRegistry.AdminAction("encounter.loot.remove|" + pool, "Remove", true)), "Loot pools", null));
         }
-        List<String> pools = LootPoolService.all(server).keySet().stream().sorted().toList();
+        List<String> pools = ekuzo.crazyworldprogression.admin.AdminSuggestions.lootPools(server, false);
         rows.add(AdminPanelRegistry.AdminEntry.editor("Loot pools", "Attach loot pool", pools.isEmpty()
                         ? "No loot pools exist yet: make them in the loot pool editor." : "Each attached pool is rolled once per player.",
                 List.of(new AdminPanelRegistry.AdminField("loot_pool", "Loot pool (type to search)", "my_mod:boss_chest", "",

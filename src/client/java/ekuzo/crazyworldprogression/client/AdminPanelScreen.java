@@ -969,7 +969,8 @@ public final class AdminPanelScreen extends Screen {
             }
             if (field.type() == AdminPanelRegistry.FieldType.SELECT) {
                 String value = formValues.computeIfAbsent(field.id(), ignored -> field.initialValue());
-                Button select = addRenderableWidget(AdminStyle.button(value + " ▾", AdminStyle.Kind.SELECT, ignored -> {
+                Button select = addRenderableWidget(AdminStyle.button(ekuzo.crazyworldprogression.config.Named.nameOf(field.suggestions(), value) + " ▾",
+                        AdminStyle.Kind.SELECT, ignored -> {
                     expandedSelect = field.id().equals(expandedSelect) ? null : field.id();
                     rebuildWidgets();
                 }, x, fieldY, fieldWidth, 20));
@@ -982,14 +983,17 @@ public final class AdminPanelScreen extends Screen {
                     Component.literal(field.label()));
             box.setMaxLength(field.maxLength());
             box.setHint(Component.literal(field.placeholder()));
-            box.setValue(formValues.getOrDefault(field.id(), field.initialValue()));
-            box.changed = !box.getValue().equals(field.initialValue());
+            // Names instead of IDs: the box shows a suggestion's name, the form keeps its ID.
+            String stored = formValues.getOrDefault(field.id(), field.initialValue());
+            box.setValue(ekuzo.crazyworldprogression.config.Named.nameOf(field.suggestions(), stored));
+            box.changed = !stored.equals(field.initialValue());
             box.setResponder(value -> {
-                box.changed = !value.equals(field.initialValue());
-                formValues.put(field.id(), value);
+                String id = ekuzo.crazyworldprogression.config.Named.idOf(field.suggestions(), value);
+                box.changed = !id.equals(field.initialValue());
+                formValues.put(field.id(), id);
                 updateSuggestion(box, field, value);
                 updateDropdown(field, value);
-                queueAutoSave(field.id(), value, false);
+                queueAutoSave(field.id(), id, false);
             });
             updateSuggestion(box, field, box.getValue());
             editBoxes.put(field.id(), box);
@@ -1006,9 +1010,10 @@ public final class AdminPanelScreen extends Screen {
         int y = selectAnchor.y() + 20;
         for (String option : selectAnchor.field().suggestions()) {
             int optionY = y;
-            addRenderableWidget(AdminStyle.button(option, AdminStyle.Kind.OPTION, ignored -> {
-                formValues.put(selectAnchor.field().id(), option);
-                queueAutoSave(selectAnchor.field().id(), option, true);
+            String optionId = ekuzo.crazyworldprogression.config.Named.id(option);
+            addRenderableWidget(AdminStyle.button(ekuzo.crazyworldprogression.config.Named.name(option), AdminStyle.Kind.OPTION, ignored -> {
+                formValues.put(selectAnchor.field().id(), optionId);
+                queueAutoSave(selectAnchor.field().id(), optionId, true);
                 expandedSelect = null;
                 rebuildWidgets();
             }, selectAnchor.x(), optionY, selectAnchor.width(), optionHeight));
@@ -1076,7 +1081,7 @@ public final class AdminPanelScreen extends Screen {
             if (event.x() >= selectAnchor.x() && event.x() < selectAnchor.x() + selectAnchor.width()
                     && event.y() >= y && event.y() < y + totalHeight) {
                 int index = ((int) event.y() - y) / 20;
-                String option = selectAnchor.field().suggestions().get(index);
+                String option = ekuzo.crazyworldprogression.config.Named.id(selectAnchor.field().suggestions().get(index));
                 formValues.put(selectAnchor.field().id(), option);
                 queueAutoSave(selectAnchor.field().id(), option, true);
                 expandedSelect = null;
@@ -1948,7 +1953,7 @@ public final class AdminPanelScreen extends Screen {
         double total = 0;
         for (int index = 0; index < count; index++) {
             AdminPanelRegistry.AdminField field = fields.get(index);
-            int longest = field.suggestions().stream().mapToInt(font::width).max().orElse(0);
+            int longest = field.suggestions().stream().mapToInt(value -> font.width(ekuzo.crazyworldprogression.config.Named.name(value))).max().orElse(0);
             switch (field.type()) {
                 case SELECT -> {
                     weights[index] = 1.2;
@@ -3399,7 +3404,7 @@ public final class AdminPanelScreen extends Screen {
     private static String completion(AdminPanelRegistry.AdminField field, String value) {
         if (field == null || value == null) return null;
         String normalized = value.toLowerCase(java.util.Locale.ROOT);
-        return field.suggestions().stream().filter(candidate ->
+        return field.suggestions().stream().map(ekuzo.crazyworldprogression.config.Named::name).filter(candidate ->
                 candidate.toLowerCase(java.util.Locale.ROOT).startsWith(normalized)).findFirst().orElse(null);
     }
 
@@ -3486,9 +3491,10 @@ public final class AdminPanelScreen extends Screen {
      */
     private void updateDropdown(AdminPanelRegistry.AdminField field, String value, boolean focused) {
         if (value == null) value = "";
-        boolean showAll = value.isBlank() || focused && field.suggestions().contains(value);
+        boolean exact = ekuzo.crazyworldprogression.config.Named.exact(field.suggestions(), value);
+        boolean showAll = value.isBlank() || focused && exact;
         if (field.type() != AdminPanelRegistry.FieldType.TEXT || field.suggestions().isEmpty()
-                || !showAll && field.suggestions().contains(value)) {
+                || !showAll && exact) {
             if (field.id().equals(dropdownField)) closeDropdown();
             return;
         }
@@ -3497,14 +3503,18 @@ public final class AdminPanelScreen extends Screen {
         if (showAll) {
             dropdownMatches = field.suggestions().stream().limit(rows).toList();
             dropdownField = field.id();
-            dropdownIndex = Math.max(0, dropdownMatches.indexOf(value));
+            String typed = value;
+            dropdownIndex = 0;
+            for (int index = 0; index < dropdownMatches.size(); index++)
+                if (displayName(dropdownMatches.get(index)).equals(typed) || ekuzo.crazyworldprogression.config.Named.id(dropdownMatches.get(index)).equals(typed))
+                    dropdownIndex = index;
             return;
         }
         String query = value.trim().toLowerCase(java.util.Locale.ROOT);
         record Match(String candidate, int score) { }
         List<Match> matches = new ArrayList<>();
         for (String candidate : field.suggestions()) {
-            String id = candidate.toLowerCase(java.util.Locale.ROOT);
+            String id = ekuzo.crazyworldprogression.config.Named.id(candidate).toLowerCase(java.util.Locale.ROOT);
             String path = id.substring(id.indexOf(':') + 1);
             String name = displayName(candidate).toLowerCase(java.util.Locale.ROOT);
             int score = path.startsWith(query) || name.startsWith(query) ? 0
@@ -3522,6 +3532,7 @@ public final class AdminPanelScreen extends Screen {
 
     // Item IDs show their in-game name; other candidates show the ID itself.
     private String displayName(String candidate) {
+        if (ekuzo.crazyworldprogression.config.Named.named(candidate)) return ekuzo.crazyworldprogression.config.Named.name(candidate);
         return itemNameCache.computeIfAbsent(candidate, key -> {
             Identifier id = Identifier.tryParse(key);
             if (id != null && !BuiltInRegistries.ITEM.containsKey(id) && BuiltInRegistries.ENTITY_TYPE.containsKey(id))
@@ -3585,7 +3596,8 @@ public final class AdminPanelScreen extends Screen {
         String value = dropdownMatches.get(row);
         closeDropdown();
         if (box == null) return;
-        box.setValue(value);
+        // A named entry puts its name in the box (the form keeps its ID); items and other IDs put the ID.
+        box.setValue(ekuzo.crazyworldprogression.config.Named.named(value) ? ekuzo.crazyworldprogression.config.Named.name(value) : value);
         box.moveCursorToEnd(false);
         closeDropdown();
     }
@@ -3601,7 +3613,8 @@ public final class AdminPanelScreen extends Screen {
         graphics.fill(x, y, x + width, y + height, 0xF0101318);
         int hovered = dropdownRowAt(mouseX, mouseY);
         for (int row = 0; row < dropdownMatches.size(); row++) {
-            String candidate = dropdownMatches.get(row);
+            String entry = dropdownMatches.get(row);
+            String candidate = ekuzo.crazyworldprogression.config.Named.id(entry);
             int rowY = y + row * DROPDOWN_ROW_HEIGHT;
             if (row == dropdownIndex || row == hovered)
                 graphics.fill(x, rowY, x + width, rowY + DROPDOWN_ROW_HEIGHT, row == dropdownIndex ? 0xFF33294D : 0xFF242A35);
@@ -3613,7 +3626,7 @@ public final class AdminPanelScreen extends Screen {
                 graphics.item(icon(item ? candidate : egg), x + 2, rowY + 1);
                 textX = x + 22;
             }
-            String name = displayName(candidate);
+            String name = displayName(entry);
             String label = trim(name, width - (textX - x) - 4);
             graphics.text(font, Component.literal(label), textX, rowY + 5, 0xFFF0F1F3, false);
             if (!name.equals(candidate)) {

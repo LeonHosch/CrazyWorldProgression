@@ -27,8 +27,13 @@ public final class RestrictionNetworking {
 
     // Send one complete authoritative snapshot to a connected player.
     static void send(ServerPlayer player, int boundaryLevel, List<Restriction> restrictions) {
+        ekuzo.crazyworldprogression.CwpPayloads.send(player, payload(boundaryLevel, restrictions));
+    }
+
+    // Encode one snapshot, for sending the same one to several players.
+    static RestrictionSnapshotPayload payload(int boundaryLevel, List<Restriction> restrictions) {
         WireSnapshot snapshot = new WireSnapshot(boundaryLevel, restrictions.stream().map(WireRestriction::from).toList());
-        ekuzo.crazyworldprogression.CwpPayloads.send(player, new RestrictionSnapshotPayload(GSON.toJson(snapshot)));
+        return new RestrictionSnapshotPayload(GSON.toJson(snapshot));
     }
 
     // Decode a received snapshot for client rendering and prediction.

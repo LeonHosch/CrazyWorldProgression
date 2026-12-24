@@ -86,8 +86,8 @@ public final class BuildMode {
             enforce(player);
         });
         ServerTickEvents.END_SERVER_TICK.register(server -> {
-            if (server.getTickCount() % 20 != 0) return;
-            for (ServerPlayer player : List.copyOf(server.getPlayerList().getPlayers())) enforce(player);
+            for (ServerPlayer player : List.copyOf(server.getPlayerList().getPlayers()))
+                if (ekuzo.crazyworldprogression.cleanup.PlayerCadence.due(server, player, 20)) enforce(player);
         });
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) ->
                 !(entity instanceof ServerPlayer player && active(player)));

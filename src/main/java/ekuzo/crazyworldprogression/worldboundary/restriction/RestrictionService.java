@@ -610,8 +610,21 @@ public final class RestrictionService {
         synchronized (RUNTIMES) {
             RUNTIMES.put(server, current);
         }
-        server.getPlayerList().getPlayers().forEach(player ->
-                RestrictionNetworking.send(player, current.boundaryLevel(), forPlayer(server, player, current.restrictions())));
+        // An instance starting or ending changes the projections, but often not one restriction (its pocket has none).
+        // Then every client already has the right snapshot, and resending it to every player is wasted traffic.
+        if (previous != null && previous.boundaryLevel() == boundaryLevel && previous.restrictions().equals(restrictions))
+            return;
+        // Players without their own states all get the same snapshot: encode it once.
+        RestrictionNetworking.RestrictionSnapshotPayload shared = null;
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            List<Restriction> own = forPlayer(server, player, current.restrictions());
+            if (own != current.restrictions()) {
+                RestrictionNetworking.send(player, current.boundaryLevel(), own);
+                continue;
+            }
+            if (shared == null) shared = RestrictionNetworking.payload(current.boundaryLevel(), current.restrictions());
+            ekuzo.crazyworldprogression.CwpPayloads.send(player, shared);
+        }
         CrazyWorldProgression.LOGGER.info("Indexed {} solid Restriction/restrictions ({} keep-out, {} keep-in) and {} "
                         + "block-protected restriction/restrictions out of {} at Advanced World Boundary level {}", solidIndex.restrictionCount(),
                 keepOutIndex.restrictionCount(), keepInIndex.restrictionCount(), interactionIndex.restrictionCount(),
